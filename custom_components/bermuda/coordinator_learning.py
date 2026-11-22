@@ -29,6 +29,7 @@ from .const import (
     CONF_LEARNING_ENABLED,
     CONF_LEARNING_SUSTAINED,
     CONF_LEARNING_THRESHOLD,
+    CONF_ROOM_DOORS,
     DEFAULT_LEARNING_ENABLED,
     DEFAULT_LEARNING_SUSTAINED,
     DEFAULT_LEARNING_THRESHOLD,
@@ -42,7 +43,7 @@ from .const import (
     REPAIR_TRAIN_PREFIX,
 )
 from .device_kind import device_kind, ha_device_name
-from .room_filter import RoomFilter, room_evidence
+from .room_filter import RoomFilter, doors_by_room, room_evidence
 from .room_learning import (
     ConfidenceResult,
     ConfidenceTracker,
@@ -262,7 +263,9 @@ class BermudaLearningMixin:
         scanner_areas.update({a.scanner_address: a.area_id for a in device.adverts.values() if a.area_id})
         candidates = set(scanner_areas.values()) | set(rooms)
         pattern = dict(match_rooms(readings, rooms).scores) if rooms else {}
-        shown = room_filter.update(room_evidence(readings, scanner_areas, pattern, candidates, self._empty_areas))
+        doors = doors_by_room(self.options.get(CONF_ROOM_DOORS, []))
+        evidence = room_evidence(readings, scanner_areas, pattern, candidates, self._empty_areas, doors=doors)
+        shown = room_filter.update(evidence, doors, monotonic_time_coarse())
         if shown is None or shown == device.area_id:
             return
         in_room = [a.rssi_distance for a in device.adverts.values() if a.area_id == shown and a.rssi_distance]

@@ -50,9 +50,13 @@ from .const import (
     CONF_ATTENUATION,
     CONF_DEVICES,
     CONF_DEVTRACK_TIMEOUT,
+    CONF_LEARNING_ENABLED,
+    CONF_LEARNING_SUSTAINED,
+    CONF_LEARNING_THRESHOLD,
     CONF_MAX_RADIUS,
     CONF_MAX_VELOCITY,
     CONF_REF_POWER,
+    CONF_ROOM_DOORS,
     CONF_RSSI_OFFSET,
     CONF_RSSI_OFFSETS,
     CONF_SCANNER,
@@ -261,6 +265,10 @@ class BermudaDataUpdateCoordinator(
                 CONF_REF_POWER,
                 CONF_SMOOTHING_SAMPLES,
                 CONF_RSSI_OFFSETS,
+                CONF_LEARNING_ENABLED,
+                CONF_LEARNING_THRESHOLD,
+                CONF_LEARNING_SUSTAINED,
+                CONF_ROOM_DOORS,
             ):
                 self.options[key] = val
 

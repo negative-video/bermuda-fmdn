@@ -347,6 +347,7 @@
         "menu_options": {
           "globalopts": "Advanced numbers",
           "area_entities": "Presence sensors",
+          "doors": "Doors between rooms",
           "enrol_private": "Enrol a phone by key (advanced)"
         }
       },
@@ -510,6 +511,13 @@
         "description": "Tick the places to forget.",
         "data": {
           "places": "Places"
+        }
+      },
+      "doors": {
+        "title": "Doors between rooms",
+        "description": "Tick each pair of rooms you can walk straight between. The room estimate then expects a device to move through these doors rather than jump through walls, and a room without a proxy (eg a hallway) can be recognised once trained. Leave everything unticked to treat every room as next to every other.",
+        "data": {
+          "room_doors": "Doors"
         }
       }
     },

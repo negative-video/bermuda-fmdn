@@ -18,6 +18,7 @@ from bluetooth_data_tools import monotonic_time_coarse
 from homeassistant.config_entries import OptionsFlow
 from homeassistant.const import CONF_NAME
 from homeassistant.data_entry_flow import section
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.selector import (
     BooleanSelector,
     EntitySelector,
@@ -50,6 +51,7 @@ from .const import (
     CONF_MAX_RADIUS,
     CONF_MAX_VELOCITY,
     CONF_REF_POWER,
+    CONF_ROOM_DOORS,
     CONF_SMOOTHING_SAMPLES,
     CONF_TRACK_CATEGORIES,
     CONF_UPDATE_INTERVAL,
@@ -411,7 +413,7 @@ class BermudaOptionsFlowHandler(CalibrationFlowMixin, LearnFlowMixin, PlacesFlow
         """Everything that is not about choosing devices."""
         return self.async_show_menu(
             step_id="settings",
-            menu_options=["globalopts", "area_entities", "enrol_private"],
+            menu_options=["globalopts", "area_entities", "doors", "enrol_private"],
         )
 
     async def async_step_manage(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -558,6 +560,25 @@ class BermudaOptionsFlowHandler(CalibrationFlowMixin, LearnFlowMixin, PlacesFlow
             }
         )
         return self.async_show_form(step_id="enrol_private", data_schema=data_schema, errors=errors)
+
+    async def async_step_doors(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Which rooms you can walk straight between (the room filter moves devices through these)."""
+        if user_input is not None:
+            self.options[CONF_ROOM_DOORS] = sorted(user_input.get(CONF_ROOM_DOORS, []))
+            return await self._update_options()
+        areas = sorted(ar.async_get(self.hass).async_list_areas(), key=lambda a: a.name.casefold())
+        options = [
+            SelectOptionDict(value=f"{a.id}|{b.id}", label=f"{a.name} ↔ {b.name}")
+            for i, a in enumerate(areas)
+            for b in areas[i + 1 :]
+        ]
+        valid = {o["value"] for o in options}
+        flipped = {"|".join(reversed(v.split("|"))): v for v in valid}
+        current = [
+            p if p in valid else flipped[p] for p in self.options.get(CONF_ROOM_DOORS, []) if p in valid | set(flipped)
+        ]
+        data_schema = vol.Schema({vol.Optional(CONF_ROOM_DOORS, default=current): self._list_selector(options)})
+        return self.async_show_form(step_id="doors", data_schema=data_schema)
 
     async def async_step_area_entities(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Select presence entities and the global default virtual distance."""

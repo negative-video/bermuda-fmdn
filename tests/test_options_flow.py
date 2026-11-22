@@ -269,6 +269,30 @@ async def test_options_area_entities_empty_skips_distance_step(
     assert setup_bermuda_entry.options.get(CONF_AREA_ENTITIES) == []
 
 
+async def test_options_doors_lists_room_pairs_and_saves(hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry):
+    """Doors: one tick-box per pair of rooms; ticked pairs are stored, a reversed stored pair still shows."""
+    reg = ar.async_get(hass)
+    bed, hall = reg.async_create("Bedroom"), reg.async_create("Hallway")
+    reg.async_create("Kitchen")
+    hass.config_entries.async_update_entry(
+        setup_bermuda_entry, options={**setup_bermuda_entry.options, "room_doors": [f"{hall.id}|{bed.id}"]}
+    )
+    result = await hass.config_entries.options.async_init(setup_bermuda_entry.entry_id)
+    result = await goto_setting(hass, result, "doors")
+    assert result["step_id"] == "doors"
+    key = next(iter(result["data_schema"].schema))
+    assert key.default() == [f"{bed.id}|{hall.id}"]
+    labels = [o["label"] for o in result["data_schema"].schema[key].config["options"]]
+    assert "Bedroom ↔ Hallway" in labels
+    assert len(labels) == len(reg.async_list_areas()) * (len(reg.async_list_areas()) - 1) // 2
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"room_doors": [f"{bed.id}|{hall.id}"]}
+    )
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert setup_bermuda_entry.options.get("room_doors") == [f"{bed.id}|{hall.id}"]
+
+
 # --------------------------------------------------------------------------- #
 # BermudaOptionsFlowHandler._get_options_translation                          #
 # --------------------------------------------------------------------------- #

@@ -330,7 +330,7 @@ async def test_main_menu_is_short_and_settings_hold_the_rest(hass, setup_bermuda
     result = await _menu(hass, setup_bermuda_entry, "manage")
     assert result["menu_options"] == ["tracked", "hidden", "categories"]
     result = await _menu(hass, setup_bermuda_entry, "settings")
-    assert result["menu_options"] == ["globalopts", "area_entities", "enrol_private"]
+    assert result["menu_options"] == ["globalopts", "area_entities", "doors", "enrol_private"]
 
 
 async def test_add_lists_strongest_first_with_tick_boxes_and_adds_what_is_ticked(hass, setup_bermuda_entry):
