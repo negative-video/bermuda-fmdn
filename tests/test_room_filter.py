@@ -204,7 +204,7 @@ def test_learn_level_only_while_sure_and_not_too_often():
     for t in range(1000, 2000, 5):
         f.belief = {"dining_room": 0.95}
         f.learn_level({"din": -84.0}, float(t))
-    assert len(f.levels["dining_room"]) == 120  # capped
+    assert len(f.levels["dining_room"]) == 240  # no wall clock given: nothing rolled into hours yet
     g = RoomFilter()
     g.levels = {"kitchen": [-80.0] * 5}
     assert g.usual_levels() == {}  # too few samples to trust
@@ -285,3 +285,47 @@ def test_closed_room_keeps_its_share_where_it_was():
     assert abs(sum(after.values()) - 1) < 1e-12
     inside = _predict({"front_garden": 1.0, "hallway": 0.0, "living_room": 0.0}, doors, frozenset({"front_garden"}))
     assert inside["hallway"] > 0  # leaving a gated room is always allowed
+
+
+def test_a_phone_beside_a_proxy_is_never_the_hallway():
+    """S23 on the sofa 30 cm from the living-room proxy, living room untrained, hallway trained."""
+    live = {"lr": -62.0, "bath": -88.0, "bed": -88.0, "din": -93.0}
+    ev = room_evidence(live, AREAS, {"hallway": 0.51}, ALL_ROOMS, doors=HOUSE)
+    assert ev["living_room"] > ev["hallway"]
+    assert ev["hallway"] <= -6.0
+    # A tag lying in the hallway leads by only a few dB: no penalty.
+    tag = {"lr": -78.0, "bath": -85.0, "bed": -94.0, "din": -98.0}
+    ev = room_evidence(tag, AREAS, {"hallway": 0.5}, ALL_ROOMS, doors=HOUSE)
+    assert ev["hallway"] == -1.0 - 0.5
+
+
+def test_usual_loudness_rolls_into_hours_and_forgets_after_a_week():
+    from custom_components.bermuda.room_filter import LEVEL_DAYS, LEVEL_HOUR
+
+    f = RoomFilter()
+    f.shown, f.belief = "dining_room", {"dining_room": 0.95}
+    wall = 1_000_000.0
+    # Ten hours confidently in the dining room at about -84, one bad hour at -60.
+    for hour in range(11):
+        level = -60.0 if hour == 5 else -84.0
+        for i in range(0, int(LEVEL_HOUR), 60):
+            f.learn_level({"din": level}, wall + hour * LEVEL_HOUR + i, wall + hour * LEVEL_HOUR + i)
+    changed = f.learn_level({}, 0.0, wall + 11 * LEVEL_HOUR + 1)
+    assert changed
+    assert len(f.hours["dining_room"]) == 11
+    assert f.usual_levels() == {"dining_room": -84.0}  # the bad hour is outvoted
+    # A week later with nothing new: all of it is dropped.
+    assert f.learn_level({}, 0.0, wall + (LEVEL_DAYS + 1) * 86400)
+    assert f.usual_levels() == {}
+    # An hour with too few readings is not kept.
+    g = RoomFilter()
+    g.shown, g.belief = "kitchen", {"kitchen": 0.95}
+    g.learn_level({"kit": -80.0}, 0.0, wall)
+    assert not g.learn_level({}, 0.0, wall + LEVEL_HOUR + 1)
+    assert "kitchen" not in g.hours
+    g.hours["kitchen"] = [[wall, -80.0, 30.0]]
+    g.forget_levels("kitchen")
+    assert g.usual_levels() == {}
+    g.hours["kitchen"] = [[wall, -80.0, 30.0]]
+    g.forget_levels()
+    assert not g.hours

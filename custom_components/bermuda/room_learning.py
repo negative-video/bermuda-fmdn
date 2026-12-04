@@ -42,7 +42,7 @@ from .const import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping, Sequence
+    from collections.abc import Callable, Collection, Mapping, Sequence
 
     from homeassistant.core import HomeAssistant
 
@@ -325,6 +325,46 @@ def match_rooms(live_rssi: Mapping[str, float], rooms: Mapping[str, Sequence[Roo
         tuple((a, sc) for a, sc, _o in scored),
         offset,
     )
+
+
+LEVELS_STORAGE_KEY = "bermuda_room_levels"  # per device: room -> hourly usual-loudness medians (room_filter)
+
+
+class LevelStore:
+    """
+    Saves each device's learned usual loudness per room (the room filter's hourly medians) so a
+    restart does not start them from zero. The filter itself drops anything older than 7 days.
+    """
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        """Create the (empty, unloaded) store."""
+        from homeassistant.helpers.storage import Store  # noqa: PLC0415 (lazy by design)
+
+        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, LEVELS_STORAGE_KEY)
+        self.saved: dict[str, dict[str, list[list[float]]]] = {}
+        self.loaded = False
+
+    async def async_load(self) -> None:
+        """Load saved hourly medians, skipping anything malformed."""
+        data = await self._store.async_load()
+        self.saved = {}
+        devices = data.get("devices") if isinstance(data, dict) else None
+        for address, rooms in (devices or {}).items():
+            if not isinstance(rooms, dict):
+                continue
+            clean: dict[str, list[list[float]]] = {}
+            for room, hours in rooms.items():
+                try:
+                    clean[str(room)] = [[float(t), float(m), float(n)] for t, m, n in hours]
+                except TypeError, ValueError:
+                    continue
+            if clean:
+                self.saved[str(address)] = clean
+        self.loaded = True
+
+    def schedule_save(self, snapshot: Callable[[], dict[str, Any]], delay: float) -> None:
+        """Write ``snapshot()`` after ``delay`` seconds (or at shutdown, if HA stops first)."""
+        self._store.async_delay_save(snapshot, delay)
 
 
 class ProfileStore:

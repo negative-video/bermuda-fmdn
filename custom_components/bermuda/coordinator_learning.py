@@ -13,6 +13,7 @@ feed a per-device room filter (``room_filter``) whose room replaces the distance
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
@@ -47,10 +48,11 @@ from .const import (
     REPAIR_TRAIN_PREFIX,
 )
 from .device_kind import device_kind, ha_device_name
-from .room_filter import GATE_SECONDS, RoomFilter, doors_by_room, room_evidence
+from .room_filter import GATE_SECONDS, LEVEL_MIN, RoomFilter, doors_by_room, room_evidence
 from .room_learning import (
     ConfidenceResult,
     ConfidenceTracker,
+    LevelStore,
     ProfileStore,
     RoomProfile,
     device_live_rssi,
@@ -67,6 +69,11 @@ if TYPE_CHECKING:
 
     from . import BermudaConfigEntry
     from .bermuda_device import BermudaDevice
+
+
+# Usual loudness (room_filter) is saved at most this often (s), a little after being scheduled (s).
+LEVELS_SAVE_EVERY = 600.0
+LEVELS_SAVE_DELAY = 30.0
 
 
 @dataclass
@@ -110,6 +117,8 @@ class BermudaLearningMixin:
     def _learning_init(self, hass: HomeAssistant, entry: BermudaConfigEntry) -> None:
         """Set up the profile store (loaded in the background), bookkeeping and services."""
         self.room_profiles = ProfileStore(hass)
+        self.room_levels = LevelStore(hass)
+        self._levels_saved_at = -math.inf
         self._confidence: dict[str, ConfidenceTracker] = {}
         self._low_since: dict[str, float] = {}
         self._room_filters: dict[str, RoomFilter] = {}
@@ -122,6 +131,9 @@ class BermudaLearningMixin:
         self.last_training: dict[str, dict[str, Any]] = {}  # training device address -> how its last run ended
         entry.async_create_background_task(
             hass, self.room_profiles.async_load(), "Load Bermuda room profiles", eager_start=True
+        )
+        entry.async_create_background_task(
+            hass, self.room_levels.async_load(), "Load Bermuda usual loudness", eager_start=True
         )
         self._register_learning_services(hass, entry)
         self._learning_ready = True
@@ -259,7 +271,15 @@ class BermudaLearningMixin:
         every proxy weakly and their distances all come out "about 2 m", so the nearest-proxy pick
         flips every few seconds; the filter does not.
         """
-        room_filter = self._room_filters.setdefault(device.address, RoomFilter())
+        room_filter = self._room_filters.get(device.address)
+        if room_filter is None:
+            room_filter = self._room_filters[device.address] = RoomFilter()
+            room_filter.hours = {
+                r: [list(h) for h in hs] for r, hs in self.room_levels.saved.get(device.address, {}).items()
+            }
+        elif not room_filter.hours and not room_filter.levels and device.address in self.room_levels.saved:
+            # Created before the saved levels had loaded: pick them up now.
+            room_filter.hours = {r: [list(h) for h in hs] for r, hs in self.room_levels.saved[device.address].items()}
         # The belief is kept while the device is unheard: when it is heard again the evidence moves
         # it on within seconds, instead of falling back to the jumpy distance pick while it restarts.
         readings = room_filter.remember(live, monotonic_time_coarse())
@@ -282,13 +302,43 @@ class BermudaLearningMixin:
         )
         closed = self._closed_gates(now - room_filter.last_update if room_filter.last_update is not None else 0.0)
         shown = room_filter.update(evidence, doors, now, closed)
-        room_filter.learn_level(readings, now)
+        room_filter.learn_level(readings, now, dt_util.utcnow().timestamp())
+        if self.room_levels.loaded and now - self._levels_saved_at >= LEVELS_SAVE_EVERY:
+            self._levels_saved_at = now
+            self.room_levels.schedule_save(self._levels_snapshot, LEVELS_SAVE_DELAY)
         if shown is None or shown == device.area_id:
             return
         in_room = [a.rssi_distance for a in device.adverts.values() if a.area_id == shown and a.rssi_distance]
         distance = min(in_room) if in_room else (device.area_distance or 0.0)
         _LOGGER.debug("Room filter moved %s %s -> %s", device.name, device.area_name, shown)
         device.apply_area_override(shown, distance)
+
+    def _levels_snapshot(self) -> dict[str, Any]:
+        """What to save: every device's hourly medians, plus the current hour so far if it counts."""
+        devices: dict[str, dict[str, list[list[float]]]] = {}
+        for address, room_filter in self._room_filters.items():
+            rooms = {r: [list(h) for h in hs] for r, hs in room_filter.hours.items()}
+            for room, vals in room_filter.levels.items():
+                if len(vals) >= LEVEL_MIN and room in room_filter.level_since:
+                    ordered = sorted(vals)
+                    rooms.setdefault(room, []).append(
+                        [room_filter.level_since[room], ordered[len(ordered) // 2], float(len(vals))]
+                    )
+            if rooms:
+                devices[address] = rooms
+        return {"devices": devices}
+
+    def _forget_levels(self, area_id: str | None) -> None:
+        """Retrained or reset rooms start their usual loudness afresh (saved copy included)."""
+        for room_filter in self._room_filters.values():
+            room_filter.forget_levels(area_id)
+        for rooms in self.room_levels.saved.values():
+            if area_id is None:
+                rooms.clear()
+            else:
+                rooms.pop(area_id, None)
+        if self.room_levels.loaded:
+            self.room_levels.schedule_save(self._levels_snapshot, LEVELS_SAVE_DELAY)
 
     def _closed_gates(self, gap: float) -> set[str]:
         """
@@ -391,6 +441,7 @@ class BermudaLearningMixin:
             )
             return
         dropped = self.room_profiles.add_spot(run.profile, replace=run.replace)
+        self._forget_levels(run.area_id)
         self.last_training[device.address]["label"] = run.profile.label
         if dropped:
             self.last_training[device.address]["dropped"] = dropped
@@ -417,6 +468,7 @@ class BermudaLearningMixin:
         self._low_since.clear()
         for key in list(self._train_prompts):
             self._withdraw_train_prompt(key, force=True)
+        self._forget_levels(area_id)
         return self.room_profiles.forget(area_id, label)
 
     def learning_diagnostics(self) -> dict[str, Any]:

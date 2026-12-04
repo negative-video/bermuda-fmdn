@@ -1124,3 +1124,69 @@ async def test_training_skips_proxies_with_no_new_advert():
     assert run.profile.samples == 3
     assert run.profile.stats["near"].n == 3
     assert run.profile.stats["far"].n == 1  # the far proxy's stale -90 was not counted again
+
+
+async def test_level_store_loads_saved_hours_and_skips_junk(hass, hass_storage):
+    from custom_components.bermuda.room_learning import LEVELS_STORAGE_KEY, LevelStore
+
+    hass_storage[LEVELS_STORAGE_KEY] = {
+        "version": STORAGE_VERSION,
+        "key": LEVELS_STORAGE_KEY,
+        "data": {
+            "devices": {
+                "tag": {"hallway": [[1.0, -80.0, 30.0]], "bad": [["x", "y"]]},
+                "junk": "not a dict",
+                "empty": {"room": [[1, 2]]},
+            }
+        },
+    }
+    store = LevelStore(hass)
+    await store.async_load()
+    assert store.loaded
+    assert store.saved == {"tag": {"hallway": [[1.0, -80.0, 30.0]]}}
+    store.schedule_save(lambda: {"devices": {}}, 0)
+
+
+async def test_saved_levels_snapshot_forget_and_door_gates(hass):
+    """Snapshot includes the hour so far; forgetting clears filters and the saved copy; door gates."""
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.bermuda.coordinator_learning import BermudaLearningMixin
+    from custom_components.bermuda.room_filter import RoomFilter
+
+    f = RoomFilter()
+    f.hours = {"hallway": [[1.0, -80.0, 30.0]]}
+    f.levels = {"kitchen": [-70.0] * 30, "bedroom": [-90.0] * 3}
+    f.level_since = {"kitchen": 5.0, "bedroom": 6.0}
+    saved_calls = []
+    host = SimpleNamespace(
+        _room_filters={"tag": f, "quiet": RoomFilter()},
+        room_levels=SimpleNamespace(
+            saved={"tag": {"hallway": [[1.0, -80.0, 30.0]], "kitchen": []}},
+            loaded=True,
+            schedule_save=lambda fn, delay: saved_calls.append(fn()),
+        ),
+        hass=hass,
+        options={"room_gates": {"front_garden": "binary_sensor.front_door", "back": "binary_sensor.missing"}},
+    )
+    host._levels_snapshot = lambda: BermudaLearningMixin._levels_snapshot(host)  # noqa: SLF001
+    snap = BermudaLearningMixin._levels_snapshot(host)  # noqa: SLF001
+    assert snap == {"devices": {"tag": {"hallway": [[1.0, -80.0, 30.0]], "kitchen": [[5.0, -70.0, 30.0]]}}}
+    BermudaLearningMixin._forget_levels(host, "hallway")  # noqa: SLF001
+    assert "hallway" not in f.hours
+    assert "hallway" not in host.room_levels.saved["tag"]
+    assert saved_calls
+    BermudaLearningMixin._forget_levels(host, None)  # noqa: SLF001
+    assert host.room_levels.saved["tag"] == {}
+
+    # Door gates: shut for long -> closed; open, or shut moments ago -> enterable; missing sensor -> never closed.
+    closed_gates = BermudaLearningMixin._closed_gates  # noqa: SLF001
+    hass.states.async_set("binary_sensor.front_door", "off")
+    hass.states.get("binary_sensor.front_door").last_changed = dt_util.utcnow() - timedelta(seconds=600)
+    assert closed_gates(host, 0.0) == {"front_garden"}
+    assert closed_gates(host, 900.0) == set()  # it opened during the device's unheard gap
+    hass.states.async_set("binary_sensor.front_door", "on")
+    assert closed_gates(host, 0.0) == set()

@@ -33,7 +33,10 @@ is loud in a neighbouring room. Then the trained pattern and the usual loudness 
 overall, so a tag in the garden behind the dining room wall looks like a quiet spot in the Dining
 Room. While a device is confidently in a room, its loudest reading there is remembered; when it is
 now well below that, the room counts against it. That is what lets a garden or the hallway win over
-"a quiet corner of the next room". Learned in memory only (relearned within hours after a restart).
+"a quiet corner of the next room". It is a rolling summary: one median per hour spent confidently
+in a room, the last 7 days kept, and "usual" is the median of those hours, so one bad hour (eg
+while shown in the wrong room) is outvoted. Saved across restarts by the coordinator; retraining
+or resetting a room forgets what was learned there.
 
 **Gated rooms** (optional, a door sensor per room without a proxy, eg Front Garden -> front door
 contact): the device can only move into the room while that door is open or was open moments ago.
@@ -60,6 +63,12 @@ UNHEARD = LOUDNESS_FLOOR
 PATTERN_CAP = 4.0
 EMPTY_ROOM_PENALTY = 1.0  # presence sensors say nobody is there: a tie-breaker only, as radars can miss a dog
 NO_PROXY_PENALTY = 1.0  # a proxy-less room starts this far behind its loudest door neighbour
+# Right next to a proxy: when the loudest proxy beats the next-loudest room by more than LEAD_FREE dB,
+# the device is beside it, so a room without a proxy loses (every LEAD_DB beyond costs more, squared,
+# down to the floor). A phone 30 cm from the living-room proxy leads by ~26 dB; a tag lying in the
+# hallway by 1-7 dB. Without this, a trained hallway beat an untrained living room for that phone.
+LEAD_FREE = 12.0
+LEAD_DB = 4.0
 UNTRAINED_PENALTY = 2.0  # what a room with no trained spots (or too few shared proxies) pays instead
 
 EVIDENCE_WEIGHT = 0.3  # how much one cycle of evidence moves the belief (cycles are ~1 s)
@@ -77,8 +86,10 @@ LEVEL_DB = 4.0
 LEVEL_CAP = 4.0
 LEVEL_CONFIDENT = 0.9  # belief needed before a reading teaches the room's usual loudness
 LEVEL_EVERY = 5.0  # seconds between remembered samples (consecutive readings are not independent)
-LEVEL_KEEP = 120  # samples kept per room (~10 min of being confidently there)
-LEVEL_MIN = 24  # samples needed before the usual loudness is used (~2 min)
+LEVEL_HOUR = 3600.0  # readings are summarised into one median per this many seconds (wall clock)
+LEVEL_HOUR_MAX = 720  # readings kept for the current hour (one per LEVEL_EVERY)
+LEVEL_MIN = 24  # readings an hour needs to count (~2 min), and the minimum before anything is used
+LEVEL_DAYS = 7.0  # hourly medians older than this are dropped
 GATE_SECONDS = 120.0  # a gated room stays enterable this long after its door sensor closes
 CYCLE_SECONDS = 1.05  # the coordinator's update cycle: an unheard gap counts as this many moves
 MAX_GAP_CYCLES = 120  # after ~2 min unheard the belief has spread about as far as it will
@@ -128,6 +139,9 @@ def room_evidence(
         return max(-(behind**2), LOUDNESS_FLOOR)
 
     proxy_areas = set(scanner_areas.values())
+    by_loudness = sorted(loudest_by_area.values(), reverse=True)
+    lead = by_loudness[0] - by_loudness[1] if len(by_loudness) > 1 else 0.0
+    beside_proxy = -min(((lead - LEAD_FREE) / LEAD_DB) ** 2, -LOUDNESS_FLOOR) if lead > LEAD_FREE else 0.0
 
     def borrowed(area: str, seen: frozenset[str]) -> float:
         # No proxy of its own: as loud as its loudest door neighbour, a little behind (per room crossed).
@@ -143,7 +157,7 @@ def room_evidence(
     for area in candidate_areas:
         loud = loudness(area)
         if area not in proxy_areas and doors and doors.get(area):
-            loud = borrowed(area, frozenset({area}))
+            loud = borrowed(area, frozenset({area})) + beside_proxy
         if usual and top is not None and area in usual:
             short = usual[area] - top - LEVEL_SLACK
             if short > 0:
@@ -162,28 +176,77 @@ class RoomFilter:
     shown: str | None = None
     recent: dict[str, tuple[float, float]] = field(default_factory=dict)  # scanner -> (when, rssi)
     last_update: float | None = None  # when evidence was last folded in
-    levels: dict[str, list[float]] = field(default_factory=dict)  # room -> recent loudest dBm while sure of it
+    levels: dict[str, list[float]] = field(default_factory=dict)  # room -> this hour's loudest dBm while sure
+    level_since: dict[str, float] = field(default_factory=dict)  # room -> wall time this hour's readings began
+    hours: dict[str, list[list[float]]] = field(default_factory=dict)  # room -> [[wall time, median, count], ...]
     level_at: float = -math.inf  # when a level sample was last kept
 
     def usual_levels(self) -> dict[str, float]:
-        """Room -> this device's usual loudest reading there (median), once enough has been seen."""
+        """
+        Room -> this device's usual loudest reading there: the median of its hourly medians (the
+        current hour counts once it has LEVEL_MIN readings), once there is anything to go on.
+        """
         out = {}
-        for area, vals in self.levels.items():
-            if len(vals) >= LEVEL_MIN:
-                ordered = sorted(vals)
-                out[area] = ordered[len(ordered) // 2]
+        for area in set(self.levels) | set(self.hours):
+            medians = [h[1] for h in self.hours.get(area, [])]
+            if len(self.levels.get(area, [])) >= LEVEL_MIN:
+                medians.append(_median(self.levels[area]))
+            if medians:
+                out[area] = _median(medians)
         return out
 
-    def learn_level(self, readings: Mapping[str, float], now: float) -> None:
-        """Remember the loudest reading now if the device is confidently in its shown room."""
+    def learn_level(self, readings: Mapping[str, float], now: float, wall: float | None = None) -> bool:
+        """
+        Remember the loudest reading now if the device is confidently in its shown room.
+
+        ``wall`` (epoch seconds) rolls each hour into the saved hourly medians and drops ones older
+        than LEVEL_DAYS. Returns True when the hourly history changed (worth saving).
+        """
+        changed = False
+        if wall is not None:
+            changed = self._roll_hours(wall)
         if not readings or self.shown is None or self.belief.get(self.shown, 0.0) < LEVEL_CONFIDENT:
-            return
+            return changed
         if now - self.level_at < LEVEL_EVERY:
-            return
+            return changed
         self.level_at = now
         vals = self.levels.setdefault(self.shown, [])
+        if not vals and wall is not None:
+            self.level_since[self.shown] = wall
         vals.append(max(readings.values()))
-        del vals[:-LEVEL_KEEP]
+        del vals[:-LEVEL_HOUR_MAX]
+        return changed
+
+    def _roll_hours(self, wall: float) -> bool:
+        changed = False
+        for area in list(self.levels):
+            since = self.level_since.get(area)
+            if since is None:
+                self.level_since[area] = wall
+            elif wall - since >= LEVEL_HOUR:
+                vals = self.levels.pop(area)
+                self.level_since.pop(area, None)
+                if len(vals) >= LEVEL_MIN:
+                    self.hours.setdefault(area, []).append([since, _median(vals), float(len(vals))])
+                    changed = True
+        cutoff = wall - LEVEL_DAYS * 86400
+        for area in list(self.hours):
+            kept = [h for h in self.hours[area] if h[0] >= cutoff]
+            if len(kept) != len(self.hours[area]):
+                changed = True
+            if kept:
+                self.hours[area] = kept
+            else:
+                del self.hours[area]
+        return changed
+
+    def forget_levels(self, area: str | None = None) -> None:
+        """Forget what was learned about one room (eg it was just retrained), or every room."""
+        for store in (self.levels, self.level_since, self.hours):
+            if area is None:
+                store.clear()
+            else:
+                store.pop(area, None)
 
     def remember(self, live_rssi: Mapping[str, float], now: float) -> dict[str, float]:
         """Merge this cycle's readings with each proxy's last reading from the past MEMORY_SECONDS."""
@@ -241,6 +304,11 @@ class RoomFilter:
         self.shown = None
         self.recent.clear()
         self.last_update = None
+
+
+def _median(values: list[float]) -> float:
+    ordered = sorted(values)
+    return ordered[len(ordered) // 2]
 
 
 def _predict(
