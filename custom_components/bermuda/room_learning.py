@@ -58,7 +58,8 @@ WEIGHT_FLAPPING = 1.0
 WEIGHT_NEAR_EQUAL = 0.4
 WEIGHT_FLOOR_BOUNCE = 1.0
 
-RSSI_VARIANCE_FLOOR = 4.0  # dB^2: never trust a profile tighter than 2 dB
+RSSI_VARIANCE_FLOOR = 4.0  # dB^2: never trust a fingerprint tighter than 2 dB (Places, which need to be sharp)
+ROOM_VARIANCE_FLOOR = 16.0  # dB^2: a trained room spot is never tighter than 4 dB (a still tag still wobbles that much)
 MIN_SCANNER_SAMPLES = 5  # a scanner needs this many samples in a profile to count
 MISSING_SCANNER_Z2 = 9.0  # a profiled scanner that is silent now: as if 3 sigma off
 UNKNOWN_SCANNER_Z2 = 1.0  # a scanner heard now that the profile never saw: mild
@@ -193,7 +194,7 @@ class _Stat:
     @property
     def variance(self) -> float:
         """Sample variance, floored so a quiet scanner can't make matching brittle."""
-        return max(self.m2 / (self.n - 1), RSSI_VARIANCE_FLOOR) if self.n > 1 else RSSI_VARIANCE_FLOOR
+        return max(self.m2 / (self.n - 1), ROOM_VARIANCE_FLOOR) if self.n > 1 else ROOM_VARIANCE_FLOOR
 
 
 class RoomProfile:

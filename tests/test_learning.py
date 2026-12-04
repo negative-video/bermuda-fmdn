@@ -165,7 +165,7 @@ def test_profile_from_dict_rejects_malformed_data(raw):
 def test_single_sample_variance_is_floored():
     profile = RoomProfile("x")
     profile.add_sample({"s1": -60.0})
-    assert profile.stats["s1"].variance == 4.0
+    assert profile.stats["s1"].variance == 16.0  # a room spot is never trusted tighter than 4 dB
 
 
 def _rooms(*profiles: RoomProfile) -> dict[str, list[RoomProfile]]:
@@ -1099,3 +1099,28 @@ async def test_room_is_held_through_blips_and_follows_a_real_move(hass, setup_be
     assert tag.area_id == kitchen.id
     cycles(15, -87, -62, kitchen)  # it really went to the hall
     assert tag.area_id == hall.id
+
+
+async def test_training_skips_proxies_with_no_new_advert():
+    """A proxy that stopped hearing the device must not add its old reading to every sample."""
+    from types import SimpleNamespace
+
+    from custom_components.bermuda.coordinator_learning import BermudaLearningMixin, _TrainingRun
+
+    adverts = {
+        "a": SimpleNamespace(scanner_address="near", stamp=10.0, rssi_distance=1.0),
+        "b": SimpleNamespace(scanner_address="far", stamp=10.0, rssi_distance=5.0),
+    }
+    device = SimpleNamespace(address="dev", adverts=adverts)
+    run = _TrainingRun("hall", 0.0, RoomProfile("hall"), last_sample=-100.0)
+    host = SimpleNamespace(_training={"dev": run})
+    advance = BermudaLearningMixin._learning_advance_training
+    live = {"near": -70.0, "far": -90.0}
+    advance(host, device, live, 1.0)  # both fresh
+    adverts["a"].stamp = 20.0  # only the near proxy heard a new advert since
+    advance(host, device, live, 10.0)
+    adverts["a"].stamp = 30.0
+    advance(host, device, live, 20.0)
+    assert run.profile.samples == 3
+    assert run.profile.stats["near"].n == 3
+    assert run.profile.stats["far"].n == 1  # the far proxy's stale -90 was not counted again

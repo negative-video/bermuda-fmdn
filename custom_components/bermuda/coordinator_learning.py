@@ -361,8 +361,13 @@ class BermudaLearningMixin:
             return
         if live and now - run.last_sample >= LEARN_INTERVAL:
             freshest = max((a.stamp or 0.0) for a in device.adverts.values() if a.rssi_distance is not None)
-            if freshest > run.last_stamp:  # only genuinely new adverts, never the same one twice
-                run.profile.add_sample(live)
+            # Only proxies that heard a genuinely new advert since the last sample: a proxy that has not
+            # heard the device for a while still has a reading, and adding that same number over and over
+            # made the spot look certain of a level it never measured (zero spread, 12 dB off later).
+            fresh = {a.scanner_address for a in device.adverts.values() if (a.stamp or 0.0) > run.last_stamp}
+            sample = {s: r for s, r in live.items() if s in fresh}
+            if freshest > run.last_stamp and sample:
+                run.profile.add_sample(sample)
                 run.last_sample, run.last_stamp = now, freshest
         if run.profile.samples >= LEARN_SAMPLES or now - run.started > LEARN_MAX_SECONDS:
             self._finish_training(device, run)
