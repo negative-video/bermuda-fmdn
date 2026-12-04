@@ -288,9 +288,27 @@ async def test_options_doors_lists_room_pairs_and_saves(hass: HomeAssistant, set
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], user_input={"room_doors": [f"{bed.id}|{hall.id}"]}
     )
+    # Next: door sensors, one optional field per room without a proxy (named after the room).
+    assert result["step_id"] == "door_sensors"
+    fields = [str(k) for k in result["data_schema"].schema]
+    assert {"Bedroom", "Hallway", "Kitchen", "presence_ignore"} <= set(fields)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={"Hallway": "binary_sensor.front_door", "presence_ignore": ["binary_sensor.pir"]},
+    )
     assert result["type"] == FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     assert setup_bermuda_entry.options.get("room_doors") == [f"{bed.id}|{hall.id}"]
+    assert setup_bermuda_entry.options.get("room_gates") == {hall.id: "binary_sensor.front_door"}
+    assert setup_bermuda_entry.options.get("presence_ignore") == ["binary_sensor.pir"]
+    # Shown again, the saved sensor is suggested for its room.
+    result = await hass.config_entries.options.async_init(setup_bermuda_entry.entry_id)
+    result = await goto_setting(hass, result, "doors")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"room_doors": [f"{bed.id}|{hall.id}"]}
+    )
+    hall_key = next(k for k in result["data_schema"].schema if str(k) == "Hallway")
+    assert hall_key.description == {"suggested_value": "binary_sensor.front_door"}
 
 
 # --------------------------------------------------------------------------- #

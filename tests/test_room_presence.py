@@ -43,6 +43,8 @@ async def test_empty_rooms_from_presence_sensors(hass):
     assert presence.empty_areas(hass, 1.0) == set()  # an unavailable sensor says nothing
     hass.states.async_set(lounge_e.entity_id, "off")
     assert presence.empty_areas(hass, 2.0) == {lounge.id}
+    # A sensor on the ignore list says nothing (eg a PIR that goes off when a dog lies still).
+    assert presence.empty_areas(hass, 3.0, ignore={lounge_e.entity_id}) == set()
 
 
 def test_an_empty_room_loses_a_near_tie_through_the_wall():

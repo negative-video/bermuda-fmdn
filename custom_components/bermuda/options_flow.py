@@ -50,8 +50,10 @@ from .const import (
     CONF_LEARNING_THRESHOLD,
     CONF_MAX_RADIUS,
     CONF_MAX_VELOCITY,
+    CONF_PRESENCE_IGNORE,
     CONF_REF_POWER,
     CONF_ROOM_DOORS,
+    CONF_ROOM_GATES,
     CONF_SMOOTHING_SAMPLES,
     CONF_TRACK_CATEGORIES,
     CONF_UPDATE_INTERVAL,
@@ -565,7 +567,7 @@ class BermudaOptionsFlowHandler(CalibrationFlowMixin, LearnFlowMixin, PlacesFlow
         """Which rooms you can walk straight between (the room filter moves devices through these)."""
         if user_input is not None:
             self.options[CONF_ROOM_DOORS] = sorted(user_input.get(CONF_ROOM_DOORS, []))
-            return await self._update_options()
+            return await self.async_step_door_sensors()
         areas = sorted(ar.async_get(self.hass).async_list_areas(), key=lambda a: a.name.casefold())
         options = [
             SelectOptionDict(value=f"{a.id}|{b.id}", label=f"{a.name} ↔ {b.name}")
@@ -579,6 +581,38 @@ class BermudaOptionsFlowHandler(CalibrationFlowMixin, LearnFlowMixin, PlacesFlow
         ]
         data_schema = vol.Schema({vol.Optional(CONF_ROOM_DOORS, default=current): self._list_selector(options)})
         return self.async_show_form(step_id="doors", data_schema=data_schema)
+
+    async def async_step_door_sensors(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """
+        Per room without a proxy: an optional door sensor it can only be entered through; plus presence
+        sensors the room estimate must ignore. Fields are named after the rooms (no fixed translation keys).
+        """
+        proxy_areas = {s.area_id for s in getattr(self.coordinator, "_scanners", ()) if getattr(s, "area_id", None)}
+        areas = sorted(
+            (a for a in ar.async_get(self.hass).async_list_areas() if a.id not in proxy_areas),
+            key=lambda a: a.name.casefold(),
+        )
+        if user_input is not None:
+            by_name = {a.name: a.id for a in areas}
+            self.options[CONF_ROOM_GATES] = {
+                by_name[k]: v for k, v in user_input.items() if k in by_name and isinstance(v, str) and v
+            }
+            self.options[CONF_PRESENCE_IGNORE] = list(user_input.get(CONF_PRESENCE_IGNORE, []))
+            return await self._update_options()
+        gates = self.options.get(CONF_ROOM_GATES) or {}
+        door = EntitySelector(EntitySelectorConfig(domain="binary_sensor"))
+        schema: dict[Any, Any] = {}
+        for a in areas:
+            key = (
+                vol.Optional(a.name, description={"suggested_value": gates.get(a.id)})
+                if a.id in gates
+                else vol.Optional(a.name)
+            )
+            schema[key] = door
+        schema[vol.Optional(CONF_PRESENCE_IGNORE, default=self.options.get(CONF_PRESENCE_IGNORE, []))] = EntitySelector(
+            EntitySelectorConfig(domain="binary_sensor", multiple=True)
+        )
+        return self.async_show_form(step_id="door_sensors", data_schema=vol.Schema(schema))
 
     async def async_step_area_entities(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Select presence entities and the global default virtual distance."""

@@ -18,10 +18,12 @@ from typing import TYPE_CHECKING, cast
 
 import voluptuous as vol
 from bluetooth_data_tools import monotonic_time_coarse
+from homeassistant.const import STATE_OFF
 from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
 from .const import (
@@ -29,7 +31,9 @@ from .const import (
     CONF_LEARNING_ENABLED,
     CONF_LEARNING_SUSTAINED,
     CONF_LEARNING_THRESHOLD,
+    CONF_PRESENCE_IGNORE,
     CONF_ROOM_DOORS,
+    CONF_ROOM_GATES,
     DEFAULT_LEARNING_ENABLED,
     DEFAULT_LEARNING_SUSTAINED,
     DEFAULT_LEARNING_THRESHOLD,
@@ -43,7 +47,7 @@ from .const import (
     REPAIR_TRAIN_PREFIX,
 )
 from .device_kind import device_kind, ha_device_name
-from .room_filter import RoomFilter, doors_by_room, room_evidence
+from .room_filter import GATE_SECONDS, RoomFilter, doors_by_room, room_evidence
 from .room_learning import (
     ConfidenceResult,
     ConfidenceTracker,
@@ -143,7 +147,9 @@ class BermudaLearningMixin:
             return
         now = monotonic_time_coarse()
         threshold = self._learning_threshold()
-        self._empty_areas = self._room_presence.empty_areas(self.hass, now)
+        self._empty_areas = self._room_presence.empty_areas(
+            self.hass, now, ignore=set(self.options.get(CONF_PRESENCE_IGNORE, []))
+        )
         for device in self.devices.values():
             if not device.create_sensor or device.is_scanner:
                 continue
@@ -264,14 +270,42 @@ class BermudaLearningMixin:
         candidates = set(scanner_areas.values()) | set(rooms)
         pattern = dict(match_rooms(readings, rooms).scores) if rooms else {}
         doors = doors_by_room(self.options.get(CONF_ROOM_DOORS, []))
-        evidence = room_evidence(readings, scanner_areas, pattern, candidates, self._empty_areas, doors=doors)
-        shown = room_filter.update(evidence, doors, monotonic_time_coarse())
+        now = monotonic_time_coarse()
+        evidence = room_evidence(
+            readings,
+            scanner_areas,
+            pattern,
+            candidates,
+            self._empty_areas,
+            doors=doors,
+            usual=room_filter.usual_levels(),
+        )
+        closed = self._closed_gates(now - room_filter.last_update if room_filter.last_update is not None else 0.0)
+        shown = room_filter.update(evidence, doors, now, closed)
+        room_filter.learn_level(readings, now)
         if shown is None or shown == device.area_id:
             return
         in_room = [a.rssi_distance for a in device.adverts.values() if a.area_id == shown and a.rssi_distance]
         distance = min(in_room) if in_room else (device.area_distance or 0.0)
         _LOGGER.debug("Room filter moved %s %s -> %s", device.name, device.area_name, shown)
         device.apply_area_override(shown, distance)
+
+    def _closed_gates(self, gap: float) -> set[str]:
+        """
+        Gated rooms that cannot be entered now: their door sensor is shut and was last open before
+        this device's previous update (``gap`` seconds ago) minus GATE_SECONDS. A sensor that is
+        missing, unavailable or unknown never closes its room.
+        """
+        closed: set[str] = set()
+        wall = dt_util.utcnow()
+        for area_id, entity_id in (self.options.get(CONF_ROOM_GATES) or {}).items():
+            state = self.hass.states.get(entity_id) if entity_id else None
+            if state is None or state.state != STATE_OFF:
+                continue
+            shut_for = (wall - state.last_changed).total_seconds()
+            if shut_for > gap + GATE_SECONDS:
+                closed.add(area_id)
+        return closed
 
     # --- training -----------------------------------------------------------
 

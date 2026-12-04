@@ -25,9 +25,19 @@ trap a device). This stops impossible jumps (Bedroom straight to Kitchen) and he
 side of a wall without a door, where the loudness alone is close.
 
 **Rooms without a proxy** (eg a Hallway) can only be told apart by training. They take their loudness
-from their loudest proxy-room neighbour through a door, a little behind it, so they only come into
-play when the device is loud in a neighbouring room, never just because it is weak everywhere (eg in
-the garden). Then the trained pattern decides.
+from their loudest proxy-room neighbour through a door, a little behind it (through a chain of such
+rooms if need be: Front Garden -> Hallway -> Living Room), so they only come into play when the device
+is loud in a neighbouring room. Then the trained pattern and the usual loudness decide.
+
+**Usual loudness** (learned per device and room): the trained pattern ignores how loud a device is
+overall, so a tag in the garden behind the dining room wall looks like a quiet spot in the Dining
+Room. While a device is confidently in a room, its loudest reading there is remembered; when it is
+now well below that, the room counts against it. That is what lets a garden or the hallway win over
+"a quiet corner of the next room". Learned in memory only (relearned within hours after a restart).
+
+**Gated rooms** (optional, a door sensor per room without a proxy, eg Front Garden -> front door
+contact): the device can only move into the room while that door is open or was open moments ago.
+A room reached through a pet flap must not be gated (the dogs come and go on their own).
 """
 
 from __future__ import annotations
@@ -60,6 +70,16 @@ SHOW_BELIEF = 0.75  # a different room is shown only once believed this strongly
 MEMORY_SECONDS = 20.0
 # Doors: of the move chance, this share spreads to every room anyway; the rest goes through doors.
 LEAK_SHARE = 0.1
+# Usual loudness: a room counts against the device once its loudest reading is more than LEVEL_SLACK dB
+# below the device's usual loudest there; every LEVEL_DB beyond that costs more (squared, capped).
+LEVEL_SLACK = 6.0
+LEVEL_DB = 4.0
+LEVEL_CAP = 4.0
+LEVEL_CONFIDENT = 0.9  # belief needed before a reading teaches the room's usual loudness
+LEVEL_EVERY = 5.0  # seconds between remembered samples (consecutive readings are not independent)
+LEVEL_KEEP = 120  # samples kept per room (~10 min of being confidently there)
+LEVEL_MIN = 24  # samples needed before the usual loudness is used (~2 min)
+GATE_SECONDS = 120.0  # a gated room stays enterable this long after its door sensor closes
 CYCLE_SECONDS = 1.05  # the coordinator's update cycle: an unheard gap counts as this many moves
 MAX_GAP_CYCLES = 120  # after ~2 min unheard the belief has spread about as far as it will
 
@@ -83,6 +103,7 @@ def room_evidence(
     empty_areas: set[str] | None = None,
     *,
     doors: Mapping[str, set[str]] | None = None,
+    usual: Mapping[str, float] | None = None,
 ) -> dict[str, float]:
     """
     Log-likelihood style score per room (0 = perfect, more negative = less likely).
@@ -91,6 +112,7 @@ def room_evidence(
     ``pattern_scores``: trained room -> fit score (only rooms that could be scored).
     ``empty_areas``: rooms whose presence sensors say nobody is there.
     ``doors``: room -> rooms with a door to it (see :func:`doors_by_room`).
+    ``usual``: room -> this device's usual loudest dBm there (see :meth:`RoomFilter.usual_levels`).
     """
     loudest_by_area: dict[str, float] = {}
     for scanner, rssi in live_rssi.items():
@@ -106,12 +128,26 @@ def room_evidence(
         return max(-(behind**2), LOUDNESS_FLOOR)
 
     proxy_areas = set(scanner_areas.values())
+
+    def borrowed(area: str, seen: frozenset[str]) -> float:
+        # No proxy of its own: as loud as its loudest door neighbour, a little behind (per room crossed).
+        best = LOUDNESS_FLOOR
+        for n in (doors or {}).get(area, ()):
+            if n in seen:
+                continue
+            nl = loudness(n) if n in proxy_areas else borrowed(n, seen | {n})
+            best = max(best, nl - NO_PROXY_PENALTY)
+        return max(best, LOUDNESS_FLOOR)
+
     evidence: dict[str, float] = {}
     for area in candidate_areas:
         loud = loudness(area)
         if area not in proxy_areas and doors and doors.get(area):
-            # No proxy of its own: as loud as its loudest door neighbour, a little behind.
-            loud = max(max(loudness(n) for n in doors[area]) - NO_PROXY_PENALTY, LOUDNESS_FLOOR)
+            loud = borrowed(area, frozenset({area}))
+        if usual and top is not None and area in usual:
+            short = usual[area] - top - LEVEL_SLACK
+            if short > 0:
+                loud -= min((short / LEVEL_DB) ** 2, LEVEL_CAP)
         pattern = -min(pattern_scores[area], PATTERN_CAP) if area in pattern_scores else -UNTRAINED_PENALTY
         empty = -EMPTY_ROOM_PENALTY if empty_areas and area in empty_areas else 0.0
         evidence[area] = loud + pattern + empty
@@ -126,6 +162,28 @@ class RoomFilter:
     shown: str | None = None
     recent: dict[str, tuple[float, float]] = field(default_factory=dict)  # scanner -> (when, rssi)
     last_update: float | None = None  # when evidence was last folded in
+    levels: dict[str, list[float]] = field(default_factory=dict)  # room -> recent loudest dBm while sure of it
+    level_at: float = -math.inf  # when a level sample was last kept
+
+    def usual_levels(self) -> dict[str, float]:
+        """Room -> this device's usual loudest reading there (median), once enough has been seen."""
+        out = {}
+        for area, vals in self.levels.items():
+            if len(vals) >= LEVEL_MIN:
+                ordered = sorted(vals)
+                out[area] = ordered[len(ordered) // 2]
+        return out
+
+    def learn_level(self, readings: Mapping[str, float], now: float) -> None:
+        """Remember the loudest reading now if the device is confidently in its shown room."""
+        if not readings or self.shown is None or self.belief.get(self.shown, 0.0) < LEVEL_CONFIDENT:
+            return
+        if now - self.level_at < LEVEL_EVERY:
+            return
+        self.level_at = now
+        vals = self.levels.setdefault(self.shown, [])
+        vals.append(max(readings.values()))
+        del vals[:-LEVEL_KEEP]
 
     def remember(self, live_rssi: Mapping[str, float], now: float) -> dict[str, float]:
         """Merge this cycle's readings with each proxy's last reading from the past MEMORY_SECONDS."""
@@ -139,26 +197,28 @@ class RoomFilter:
         evidence: Mapping[str, float],
         doors: Mapping[str, set[str]] | None = None,
         now: float | None = None,
+        closed: set[str] | frozenset[str] = frozenset(),
     ) -> str | None:
         """
         Fold one cycle of evidence into the belief and return the room to show (None = no opinion yet).
 
         ``now`` (monotonic seconds) lets a gap with no evidence (device unheard) count as the cycles
         it lasted, so the belief has spread through the doors by the time the device is heard again.
+        ``closed``: gated rooms that cannot be entered right now (their door sensor has been shut a while).
         """
         if not evidence:
             return self.shown
         areas = set(evidence) | set(self.belief)
         n = len(areas)
         if not self.belief:
-            prior = dict.fromkeys(areas, 1.0 / n)
+            prior = dict.fromkeys(areas, 1.0 / n)  # no history (eg after a restart): even gated rooms possible
         else:
             cycles = 1
             if now is not None and self.last_update is not None:
                 cycles = min(max(round((now - self.last_update) / CYCLE_SECONDS), 1), MAX_GAP_CYCLES)
             prior = {a: self.belief.get(a, 0.0) for a in areas}
             for _ in range(cycles):
-                prior = _predict(prior, doors)
+                prior = _predict(prior, doors, closed)
         if now is not None:
             self.last_update = now
         floor = min(evidence.values()) if evidence else 0.0
@@ -183,12 +243,17 @@ class RoomFilter:
         self.last_update = None
 
 
-def _predict(belief: Mapping[str, float], doors: Mapping[str, set[str]] | None) -> dict[str, float]:
+def _predict(
+    belief: Mapping[str, float],
+    doors: Mapping[str, set[str]] | None,
+    closed: set[str] | frozenset[str] = frozenset(),
+) -> dict[str, float]:
     """
     One cycle of possible movement: stay put most of the time, otherwise move.
 
     Without doors a move can land in any room (the original behaviour). With doors, a move from a room
-    that has doors mostly goes through them; LEAK_SHARE of it still lands anywhere.
+    that has doors mostly goes through them; LEAK_SHARE of it still lands anywhere. Nothing moves into
+    a ``closed`` room (a gated room whose door is shut); that share stays where it was.
     """
     areas = list(belief)
     n = len(areas)
@@ -198,8 +263,9 @@ def _predict(belief: Mapping[str, float], doors: Mapping[str, set[str]] | None) 
         through = [b for b in (doors or {}).get(a, ()) if b in belief]
         if through:
             for b in through:
-                out[b] += moving * (1 - LEAK_SHARE) / len(through)
+                share = moving * (1 - LEAK_SHARE) / len(through)
+                out[a if b in closed and b != a else b] += share
             moving *= LEAK_SHARE
         for b in areas:
-            out[b] += moving / n
+            out[a if b in closed and b != a else b] += moving / n
     return out

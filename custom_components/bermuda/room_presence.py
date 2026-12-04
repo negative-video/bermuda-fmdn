@@ -52,14 +52,21 @@ class RoomPresence:
                 found.setdefault(area_id, []).append(entry.entity_id)
         self._sensors = found
 
-    def empty_areas(self, hass: HomeAssistant, now: float) -> set[str]:
-        """Rooms whose presence sensors all say nobody is there (rooms without sensors never count)."""
+    def empty_areas(self, hass: HomeAssistant, now: float, ignore: set[str] | None = None) -> set[str]:
+        """
+        Rooms whose presence sensors all say nobody is there (rooms without sensors never count).
+
+        ``ignore``: sensors chosen in Settings not to use, eg a hallway PIR (device class occupancy, but
+        it goes off when a dog lies still, which would count against the room exactly then).
+        """
         if now >= self._next_discovery:
             self._next_discovery = now + REDISCOVER_SECONDS
             self.discover(hass)
         empty: set[str] = set()
         for area_id, entity_ids in self._sensors.items():
-            states = [s.state for e in entity_ids if (s := hass.states.get(e)) is not None]
+            states = [
+                s.state for e in entity_ids if (not ignore or e not in ignore) and (s := hass.states.get(e)) is not None
+            ]
             known = [s for s in states if s in (STATE_ON, STATE_OFF)]
             if known and all(s == STATE_OFF for s in known):
                 empty.add(area_id)

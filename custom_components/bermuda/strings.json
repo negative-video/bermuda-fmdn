@@ -442,6 +442,13 @@
         "data": {
           "room_doors": "Doors"
         }
+      },
+      "door_sensors": {
+        "title": "Door sensors",
+        "description": "Optional. For a room without a proxy that can only be entered through a door with a sensor (eg Front Garden: the front door contact), pick that sensor: the room estimate then only moves a device into that room while the door is open or was open in the last two minutes. Leave rooms reached through a pet flap empty. Below, pick presence sensors the room estimate should ignore (eg a motion sensor that goes off when a dog lies still).",
+        "data": {
+          "presence_ignore": "Presence sensors to ignore"
+        }
       }
     },
     "progress": {

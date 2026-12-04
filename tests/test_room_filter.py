@@ -148,3 +148,140 @@ def test_weak_everywhere_does_not_make_it_the_hallway():
         ev = room_evidence(live, AREAS, pattern, CANDIDATES | {"hallway"}, doors=DOORS)
         shown.append(f.update(ev, DOORS, now=float(i)))
     assert "hallway" not in shown
+
+
+# --- 0.2.5: chained proxy-less rooms, usual loudness, gated rooms -------------------------------
+
+HOUSE = doors_by_room(
+    [
+        "bathroom|hallway",
+        "bedroom|hallway",
+        "hallway|living_room",
+        "dining_room|living_room",
+        "dining_room|kitchen",
+        "back_garden|dining_room",
+        "front_garden|hallway",
+    ]
+)
+ALL_ROOMS = CANDIDATES | {"hallway", "back_garden", "front_garden"}
+
+
+def test_a_proxy_less_room_behind_another_borrows_through_both():
+    """Front Garden's only door is the Hallway, which has no proxy either: it used to sit at the floor."""
+    live = {"bed": -80.0, "lr": -82.0, "bath": -81.0, "din": -95.0, "kit": -97.0}
+    ev = room_evidence(live, AREAS, {}, ALL_ROOMS, doors=HOUSE)
+    assert ev["hallway"] == -1.0 - 2.0  # one room crossed, untrained
+    assert ev["front_garden"] == -2.0 - 2.0  # two rooms crossed, untrained
+    # A loop of proxy-less rooms cannot recurse forever, and with nothing heard it stays at the floor.
+    loop = doors_by_room(["x|y", "y|z", "z|x"])
+    assert room_evidence(live, AREAS, {}, {"x", "y", "z"}, doors=loop) == dict.fromkeys(["x", "y", "z"], -8.0)
+
+
+def test_usual_loudness_counts_against_a_room_only_when_well_below_it():
+    live = {"din": -95.0, "kit": -98.0}
+    plain = room_evidence(live, AREAS, {}, CANDIDATES)
+    near = room_evidence(live, AREAS, {}, CANDIDATES, usual={"dining_room": -91.0})  # within the slack
+    far = room_evidence(live, AREAS, {}, CANDIDATES, usual={"dining_room": -84.0})  # 11 dB down: 5 past slack
+    assert near["dining_room"] == plain["dining_room"]
+    assert far["dining_room"] == plain["dining_room"] - (5 / 4) ** 2
+    huge = room_evidence({"din": -100.0}, AREAS, {}, CANDIDATES, usual={"dining_room": -70.0})
+    plain_huge = room_evidence({"din": -100.0}, AREAS, {}, CANDIDATES)
+    assert huge["dining_room"] == plain_huge["dining_room"] - 4.0  # capped
+
+
+def test_learn_level_only_while_sure_and_not_too_often():
+    f = RoomFilter()
+    f.learn_level({"din": -84.0}, 0.0)
+    assert not f.levels  # nothing shown yet
+    f.shown, f.belief = "dining_room", {"dining_room": 0.95, "kitchen": 0.05}
+    for t in range(0, 200):
+        f.learn_level({"din": -84.0 - (t % 3), "kit": -90.0}, float(t))
+    assert len(f.levels["dining_room"]) == 40  # one sample per 5 s
+    assert f.usual_levels() == {"dining_room": -85.0}
+    f.belief = {"dining_room": 0.6, "kitchen": 0.4}
+    f.learn_level({"din": -60.0}, 1000.0)
+    assert len(f.levels["dining_room"]) == 40  # not confident: ignored
+    for t in range(1000, 2000, 5):
+        f.belief = {"dining_room": 0.95}
+        f.learn_level({"din": -84.0}, float(t))
+    assert len(f.levels["dining_room"]) == 120  # capped
+    g = RoomFilter()
+    g.levels = {"kitchen": [-80.0] * 5}
+    assert g.usual_levels() == {}  # too few samples to trust
+
+
+def _dog(f, base, pattern, n, rng, closed=frozenset(), t0=0.0):
+    shown = []
+    for i in range(n):
+        live = {s: v + rng.uniform(-3, 3) for s, v in base.items()}
+        ev = room_evidence(live, AREAS, pattern, ALL_ROOMS, doors=HOUSE, usual=f.usual_levels())
+        shown.append(f.update(ev, HOUSE, now=t0 + i, closed=closed))
+        f.learn_level(live, t0 + i)
+    return shown
+
+
+def test_dog_through_the_flap_into_the_back_garden():
+    """
+    In the dining room the tag reads about -84; in the back garden only about -96, with the same
+    *shape* (dining loudest, kitchen next), so the offset-free pattern fits the dining room nearly
+    as well as the trained garden spot. The usual loudness is what tells them apart.
+    """
+    rng = random.Random(7)
+    dining = {"din": -84.0, "kit": -89.0, "lr": -92.0}
+    garden = {"din": -96.0, "kit": -99.0}
+    indoors = {"dining_room": 0.5, "back_garden": 2.5, "kitchen": 3.0, "living_room": 3.5}
+    outside = {"dining_room": 1.2, "back_garden": 0.8, "kitchen": 3.0, "living_room": 4.0}
+    f = RoomFilter()
+    assert set(_dog(f, dining, indoors, 300, rng)[30:]) == {"dining_room"}
+    assert "dining_room" in f.usual_levels()
+    shown = _dog(f, garden, outside, 120, rng, t0=300.0)
+    assert shown[-1] == "back_garden"
+    # Without the usual loudness the same readings stay "a quiet dining room".
+    g = RoomFilter()
+    _dog(g, dining, indoors, 300, rng)
+    g.levels.clear()
+    g.learn_level = lambda *_a: None  # type: ignore[method-assign]
+    assert _dog(g, garden, outside, 120, rng, t0=300.0)[-1] == "dining_room"
+
+
+def test_dog_lying_in_the_hallway_is_not_a_quiet_living_room():
+    rng = random.Random(8)
+    sofa = {"lr": -80.0, "bath": -88.0, "bed": -90.0, "din": -92.0}
+    hall = {"lr": -90.0, "bath": -89.0, "bed": -91.0, "din": -97.0}
+    on_sofa = {"living_room": 0.5, "hallway": 3.0, "bathroom": 3.5, "bedroom": 3.5}
+    in_hall = {"living_room": 1.5, "hallway": 0.6, "bathroom": 2.5, "bedroom": 2.0}
+    f = RoomFilter()
+    _dog(f, sofa, on_sofa, 300, rng)
+    assert _dog(f, hall, in_hall, 120, rng, t0=300.0)[-1] == "hallway"
+
+
+def test_a_gated_room_is_not_entered_while_its_door_stays_shut():
+    """Lying by the front door: the readings fit the front garden too, but the door has not opened."""
+    rng = random.Random(9)
+    hall = {"lr": -90.0, "bath": -89.0, "bed": -91.0, "din": -97.0}
+    pattern = {"front_garden": 0.4, "hallway": 0.8, "living_room": 3.0}
+    f = RoomFilter()
+    f.belief = dict.fromkeys(ALL_ROOMS, 0.0) | {"hallway": 1.0}
+    f.shown, f.last_update = "hallway", -1.0
+    shown = _dog(f, hall, pattern, 300, rng, closed=frozenset({"front_garden"}))
+    assert "front_garden" not in shown
+    assert f.belief["front_garden"] == 0.0
+    # The door opens and the dog goes out: quieter everywhere, and now it can be shown outside.
+    outside = {s: v - 9.0 for s, v in hall.items()}
+    out_pattern = {"front_garden": 0.4, "hallway": 2.0, "living_room": 3.5, "bathroom": 3.0, "bedroom": 3.0}
+    assert _dog(f, outside, out_pattern, 120, rng, t0=300.0)[-1] == "front_garden"
+    # Same readings with the door shut the whole time: stays in the hallway.
+    g = RoomFilter()
+    g.belief = dict.fromkeys(ALL_ROOMS, 0.0) | {"hallway": 1.0}
+    g.shown, g.last_update = "hallway", -1.0
+    assert "front_garden" not in _dog(g, outside, out_pattern, 120, rng, closed=frozenset({"front_garden"}))
+
+
+def test_closed_room_keeps_its_share_where_it_was():
+    belief = dict.fromkeys(["hallway", "front_garden", "living_room"], 0.0) | {"hallway": 1.0}
+    doors = doors_by_room(["front_garden|hallway", "hallway|living_room"])
+    after = _predict(belief, doors, frozenset({"front_garden"}))
+    assert after["front_garden"] == 0.0
+    assert abs(sum(after.values()) - 1) < 1e-12
+    inside = _predict({"front_garden": 1.0, "hallway": 0.0, "living_room": 0.0}, doors, frozenset({"front_garden"}))
+    assert inside["hallway"] > 0  # leaving a gated room is always allowed

@@ -55,8 +55,10 @@ from .const import (
     CONF_LEARNING_THRESHOLD,
     CONF_MAX_RADIUS,
     CONF_MAX_VELOCITY,
+    CONF_PRESENCE_IGNORE,
     CONF_REF_POWER,
     CONF_ROOM_DOORS,
+    CONF_ROOM_GATES,
     CONF_RSSI_OFFSET,
     CONF_RSSI_OFFSETS,
     CONF_SCANNER,
@@ -269,6 +271,8 @@ class BermudaDataUpdateCoordinator(
                 CONF_LEARNING_THRESHOLD,
                 CONF_LEARNING_SUSTAINED,
                 CONF_ROOM_DOORS,
+                CONF_ROOM_GATES,
+                CONF_PRESENCE_IGNORE,
             ):
                 self.options[key] = val
 
