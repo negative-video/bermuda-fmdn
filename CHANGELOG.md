@@ -9,6 +9,14 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.4.2] (2026-12-07)
+
+### Fixed
+
+* A device heard only by proxies in a row no longer settles on one side of the row by chance after a few
+  updates. Its position stays on the row, with a radius reaching both sides, until a proxy off the row hears
+  it and settles the question. `bermuda.map` marks such positions with `either_side`.
+
 ## [0.4.1] (2026-12-07)
 
 ### Fixed

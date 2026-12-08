@@ -215,7 +215,8 @@ removed when three or more proxies hear it. Each fix leans on the previous one, 
 
 When two places fit the readings equally well (the mirror image across a row of proxies), Bermuda draws the device
 between them with a circle that reaches both, rather than picking one and being confidently wrong half the time.
-Once the device has been seen on one side, it is kept there while it moves.
+Such positions are marked `either_side` in the `bermuda.map` response. Once a proxy off the row has heard the
+device and settled which side it is on, it is kept there while it moves.
 
 If the picture says *"The proxies measure as one straight line"*, the distances between your proxies do not form a
 triangle (common with three proxies and a floor in the way). Pin them to give the map its shape. More proxies help

@@ -90,6 +90,14 @@ class Fix:
     error: float  # metres: the device is most likely within this of (x, y)
     proxies: int  # how many proxies went into it
     misfit: float  # 1.0 = the readings agree as well as expected; larger = they contradict each other
+    # When two places fit equally well, (x, y) is the point between them, the error reaches both,
+    # and this is one of the two (the other is the same distance away on the opposite side).
+    side: tuple[float, float] | None = None
+
+    @property
+    def ambiguous(self) -> bool:
+        """Whether two places fit the readings equally well."""
+        return self.side is not None
 
 
 def _sigma(reading: Reading) -> float:
@@ -231,6 +239,8 @@ def _mirror(readings: Sequence[Reading], x: float, y: float) -> tuple[float, flo
 def solve_position(
     readings: Sequence[Reading],
     prior: tuple[float, float, float] | None = None,
+    *,
+    side_known: bool = True,
 ) -> Fix | None:
     """
     The point that best fits the proxies' distances, or None when there are no readings.
@@ -238,16 +248,23 @@ def solve_position(
     ``prior`` is ``(x, y, sigma)``: where the device was last believed to be and how far it may
     have got since (metres). Without one, a loose assumption that the device is somewhere around
     the proxies that hear it stands in, which keeps the answer sensible with one or two proxies.
+
+    ``side_known`` says whether that earlier position can be trusted about which side of a row of
+    proxies the device is on. It cannot when it came from a fix that was itself between two equally
+    good places (pass one of those two as the prior): then only the readings may decide, or the
+    answer would settle on one side by chance.
     """
     readings = [r for r in readings if r.distance > 0 and math.isfinite(r.distance)]
     if not readings:
         return None
     distances = [max(r.distance, CORE_METRES) for r in readings]
     centre = _start_point(readings)
+    mirrored_prior = prior is not None and not side_known
     if prior is None:
         spread = min(max(median(distances), FIRST_FIX_MIN_SPREAD), FIRST_FIX_MAX_SPREAD)
         prior = (*centre, spread)
         start = centre
+        side_known = False
     else:
         prior = (prior[0], prior[1], max(prior[2], CORE_METRES))
         # Start from the earlier position: with two proxies that is what keeps it on the right side.
@@ -269,18 +286,32 @@ def solve_position(
         x, y, cost, data_cost, spread = _fit(readings, distances, prior, (x, y))
     # A mirror image that fits as well as the answer: report the point between them, covering both.
     half_gap = 0.0
-    other = _fit(readings, distances, prior, _mirror(readings, x, y))
+    side = None
+    # An earlier position that did not know its side is as good a guess mirrored.
+    other_prior = (*_mirror(readings, prior[0], prior[1]), prior[2]) if mirrored_prior else prior
+    other = _fit(readings, distances, other_prior, _mirror(readings, x, y))
     gap = math.hypot(other[0] - x, other[1] - y)
-    if gap > SAME_PLACE and other[2] - cost < AMBIGUOUS_COST:
-        x, y, half_gap = (x + other[0]) / 2, (y + other[1]) / 2, gap / 2
-        data_cost, spread = max(data_cost, other[3]), max(spread, other[4])
+    if gap > SAME_PLACE:
+        if side_known:  # the earlier position counts towards telling the two apart
+            tied = other[2] - cost < AMBIGUOUS_COST
+        else:  # only the readings do, and they may prefer the mirror image
+            tied = abs(other[3] - data_cost) < AMBIGUOUS_COST
+            if not tied and other[3] < data_cost:
+                # The guess carried forward was the wrong one of the two, so it says nothing
+                # about where on this side the device is: fit again as if for the first time.
+                fresh = (*centre, min(max(median(distances), FIRST_FIX_MIN_SPREAD), FIRST_FIX_MAX_SPREAD))
+                x, y, cost, data_cost, spread = _fit(readings, distances, fresh, (other[0], other[1]))
+        if tied:
+            side = (x, y)
+            x, y, half_gap = (x + other[0]) / 2, (y + other[1]) / 2, gap / 2
+            data_cost, spread = max(data_cost, other[3]), max(spread, other[4])
     # Readings that contradict each other more than their expected scatter widen the error.
     misfit = math.sqrt(max(data_cost, 0.0) / len(readings))
     # However poor the geometry, the device is no farther from its nearest proxy than that proxy
     # says (give or take), so the geometry's share of the error cannot sensibly be larger than that.
     reach = max(REACH_FACTOR * min(distances), FIRST_FIX_MIN_SPREAD)
     error = math.hypot(min(spread, reach) * max(1.0, misfit), half_gap)
-    return Fix(x, y, min(error, MAX_ERROR), len(readings), round(misfit, 2))
+    return Fix(x, y, min(error, MAX_ERROR), len(readings), round(misfit, 2), side)
 
 
 @dataclass
@@ -308,8 +339,15 @@ class PositionTracker:
             # somewhere else is it taken to be on the move, and allowed a walking pace.
             jump = math.hypot(fix.x - self.fix.x, fix.y - self.fix.y)
             speed = WALK_SPEED if jump > self.fix.error + fix.error else STILL_SPEED
-            reach = math.hypot(self.fix.error, speed * max(elapsed, 0.0))
-            fix = solve_position(readings, (self.fix.x, self.fix.y, reach))
+            last, sure = (self.fix.x, self.fix.y), self.fix.error
+            if self.fix.side is not None:
+                # The last fix was between two places: lean on one of them (the solver treats its
+                # mirror image alike), with the error that place had on its own.
+                last = self.fix.side
+                apart = math.hypot(last[0] - self.fix.x, last[1] - self.fix.y)
+                sure = math.sqrt(max(sure**2 - apart**2, CORE_METRES**2))
+            reach = math.hypot(sure, speed * max(elapsed, 0.0))
+            fix = solve_position(readings, (*last, reach), side_known=self.fix.side is None)
         if fix is not None:
             self.fix, self.stamp = fix, now
         return self.fix

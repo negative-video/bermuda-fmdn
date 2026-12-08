@@ -188,6 +188,63 @@ def test_tracker_follows_a_walk_across_the_floor():
     assert abs(fix.y - 3.0) < 1.5
 
 
+def test_tracker_does_not_drift_to_one_side_of_a_row_of_proxies():
+    # Three proxies in a row, a device sitting 3 m off to one side, ordinary noise. The readings
+    # can never say which side, so the position has to stay on the row with a radius reaching
+    # both, however long it is watched (it used to wander off to one side by chance and stay).
+    rng = random.Random(5)
+    row = [(0.0, 0.0), (5.0, 0.0), (10.0, 0.0)]
+    truth = (4.0, 3.0)
+    tracker = PositionTracker()
+    inside = 0
+    for second in range(120):
+        fix = tracker.update(_readings(truth, anchors=row, noise=0.15, rng=rng), float(second))
+        assert fix.ambiguous
+        assert abs(fix.y) < 0.5
+        inside += math.hypot(fix.x - truth[0], fix.y - truth[1]) <= fix.error
+    assert inside > 100
+
+
+def test_tracker_keeps_a_side_it_learned_from_better_placed_proxies():
+    row = [(0.0, 0.0), (5.0, 0.0), (10.0, 0.0)]
+    truth = (4.0, 3.0)
+    tracker = PositionTracker()
+    # A proxy off the row hears it too at first: the side is known...
+    first = tracker.update(_readings(truth, anchors=[*row, (5.0, 6.0)]), 0.0)
+    assert not first.ambiguous
+    assert first.y == pytest.approx(3.0, abs=0.3)
+    # ...and is kept when only the row hears it afterwards.
+    for second in range(1, 30):
+        fix = tracker.update(_readings(truth, anchors=row), float(second))
+    assert not fix.ambiguous
+    assert fix.y == pytest.approx(3.0, abs=0.5)
+
+
+def test_fixes_say_whether_two_places_fit():
+    assert solve_position(_readings((4.0, 3.0), anchors=[(0.0, 0.0), (5.0, 0.0), (10.0, 0.0)])).ambiguous
+    assert solve_position([Reading(3.0, 2.0, 4.0)]).ambiguous
+    assert not solve_position(_readings((4.0, 3.0))).ambiguous
+
+
+def test_a_vague_earlier_position_does_not_settle_the_side():
+    two = [Reading(0.0, 0.0, math.sqrt(13)), Reading(6.0, 0.0, math.sqrt(13))]  # really at (3, 2) or (3, -2)
+    vague = solve_position(two, prior=(3.0, 1.5, 6.0))  # "somewhere within 6 m of (3, 1.5)"
+    assert vague.ambiguous
+    assert vague.y == pytest.approx(0.0, abs=0.3)
+    firm = solve_position(two, prior=(3.0, 1.5, 2.0))
+    assert not firm.ambiguous
+    assert firm.y > 1.0
+
+
+def test_readings_overrule_a_guessed_side():
+    # The earlier fix was between two places and (4, -3) is the one carried forward. Now a proxy
+    # off the row hears the device as well, and only (4, 3) fits.
+    anchors = [(0.0, 0.0), (5.0, 0.0), (10.0, 0.0), (5.0, 6.0)]
+    fix = solve_position(_readings((4.0, 3.0), anchors=anchors), prior=(4.0, -3.0, 1.5), side_known=False)
+    assert not fix.ambiguous
+    assert (fix.x, fix.y) == pytest.approx((4.0, 3.0), abs=0.4)
+
+
 def test_tracker_keeps_then_forgets_an_unheard_device():
     tracker = PositionTracker()
     first = tracker.update(_readings((4.0, 3.0)), 0.0)

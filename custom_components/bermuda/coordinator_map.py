@@ -344,6 +344,7 @@ class BermudaMapMixin:
                     "slot": self._map_slots.setdefault(address, len(self._map_slots)),
                     "proxies": fix.proxies,
                     "misfit": fix.misfit,
+                    "either_side": fix.ambiguous,  # two places fit equally well; this one is between them
                 }
             )
         pairs = []
