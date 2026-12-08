@@ -9,6 +9,15 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.6.3] (2026-12-08)
+
+### Fixed
+
+- **Calibration from known places no longer works out a fade rate from too few readings.** With barely more
+  readings than settings to find (three fixed devices heard by two proxies), a fade rate could be found that fitted
+  them all and meant nothing: 1.7 one hour, off the scale the next. The fade rate is now left alone until there
+  are at least four more readings than unknowns, and a rate under 2 (open air) is not believed.
+
 ## [0.6.2] (2026-12-08)
 
 ### Fixed

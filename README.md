@@ -307,8 +307,9 @@ places are measured against real distances, so for those proxies the corrected s
 room whose proxy sits in a cupboard could never win.
 
 What it can and cannot tell: one device heard by one proxy settles that device's strength and nothing else. The
-fade rate only moves once the known distances differ enough to show it, which is what a phone set down in several
-places is for. A wall between a device and a proxy makes it look further away than it is, and no setting takes
+fade rate only moves once the known distances differ enough to show it and there are several more readings than
+settings to work out, which is what a phone set down in several places is for: three fixed devices heard by two
+proxies are not enough. A wall between a device and a proxy makes it look further away than it is, and no setting takes
 that out; a few such readings are weighed down rather than believed. Only pinned proxies count, and only devices
 Bermuda tracks can be put down. Spots are kept across restarts; the readings of devices that stay in place are
 collected afresh after one, which takes a minute or two.

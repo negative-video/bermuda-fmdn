@@ -44,8 +44,9 @@ if TYPE_CHECKING:
 
 MIN_READINGS: Final = 5  # readings of a device by a proxy before their middle value counts
 NEAREST_METRES: Final = 0.3  # closer than this the formula no longer holds: treated as this far
-MIN_ATTENUATION: Final = 1.5  # a fade rate outside this range is not believed: the present one is kept
-MAX_ATTENUATION: Final = 5.0
+MIN_ATTENUATION: Final = 2.0  # a fade rate outside this range is not believed: the present one is kept
+MAX_ATTENUATION: Final = 5.0  # (2 is open air with nothing in the way; indoors it is higher)
+SPARE_READINGS: Final = 4  # readings there must be beyond one per unknown before the fade rate is worked out
 MIN_OFFSET: Final = -30.0  # what a proxy's correction may be (the same limits as the setting)
 MAX_OFFSET: Final = 30.0
 MIN_REF_POWER: Final = -110.0  # what a device's strength at 1 m may be
@@ -236,7 +237,11 @@ def propose(
         return None
     devices = sorted({o.device for o in seen})
     proxies = sorted({o.proxy for o in seen})
-    fitted = _telling(seen, devices, proxies) >= TELLING * HOLD_ATTENUATION
+    # Every device and every proxy is an unknown (less one: see ``_level``), and so is the fade rate. With
+    # barely more readings than that, a fade rate can be found that fits them all and means nothing: three
+    # devices heard by two proxies came out at 1.7 one hour and off the scale the next.
+    spare = len(seen) - (len(devices) + len(proxies) - 1) - 1
+    fitted = spare >= SPARE_READINGS and _telling(seen, devices, proxies) >= TELLING * HOLD_ATTENUATION
     powers, corrections, rate, residuals = _fit(seen, devices, proxies, attenuation, offsets, free_attenuation=fitted)
     if fitted and not MIN_ATTENUATION <= rate <= MAX_ATTENUATION:
         fitted = False  # a fade rate no home has: the places or the pins are off somewhere, so it is left alone

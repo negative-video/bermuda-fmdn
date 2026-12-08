@@ -159,6 +159,31 @@ def test_places_all_alike_in_distance_leave_the_fade_rate_alone():
     assert found.metres_off_after < 0.3
 
 
+def test_barely_more_readings_than_unknowns_do_not_settle_the_fade_rate():
+    # Three devices heard by two proxies, as read in a real home: six readings for six unknowns but one.
+    seen = [
+        Observation("speaker", "kitchen", 4.89, -85.0, 29),
+        Observation("speaker", "media", 7.86, -72.0, 31),
+        Observation("relay", "kitchen", 0.93, -84.0, 48),
+        Observation("relay", "media", 3.43, -76.0, 51),
+        Observation("tv", "kitchen", 3.82, -88.0, 51),
+        Observation("tv", "media", 5.15, -74.0, 50),
+    ]
+    found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
+    assert not found.attenuation_fitted  # a rate of 1.7 would fit them almost exactly, and mean nothing
+    assert found.attenuation == 3.0
+    assert found.offsets["kitchen"] - found.offsets["media"] == pytest.approx(20.0, abs=3.0)
+    # A phone set down in four more places is enough to go on.
+    more = [
+        Observation("phone", proxy, metres, -58.0 - hears - 27 * math.log10(metres), 12)
+        for place in ((1.0, 6.0), (2.5, 2.0), (7.0, 9.0), (3.0, 12.0))
+        for proxy, metres, hears in (("kitchen", place[0], 20.0), ("media", place[1], 0.0))
+    ]
+    assert propose(
+        seen + more, attenuation=3.0, offsets={}, ref_powers=_now(seen + more), typical=-55.0
+    ).attenuation_fitted
+
+
 def test_a_fade_rate_no_home_has_is_not_believed():
     seen = _house(rate=7.5)
     found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
