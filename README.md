@@ -270,7 +270,9 @@ left edge, and a scale bar in the corner.
 Every drop is saved at once, as the same [pins](#pins) and scanned-floor offsets the actions set, and the map
 entities follow without Bermuda restarting. Anyone can open the page; only an administrator can move things. A
 proxy that is not pinned is drawn on a scanned plan only once two others are, because until then Bermuda's own
-layout is not tied to the plan.
+layout is not tied to the plan. Even then its place is a guess from what the proxies hear of each other: it is
+drawn dashed with a **?**, the list says so at the top, and every position leans on it until you pin it. Pin every
+proxy, on every floor.
 
 <a id="known-places"></a>**Known places: calibrating without a tape measure**
 
@@ -291,7 +293,9 @@ really is, and say which it is:
 **Distances from known places** at the bottom of the list then shows what all of that says: the fade rate of your
 home, a correction for each proxy that hears louder or quieter than the others, and each placed device's own
 strength at 1 m, beside what they are now, with how far off Bermuda's distances to those places are before and
-after. **Use these settings** saves them, exactly as [the guided calibration](#calibrating-distances) would;
+after. As soon as those settings would make the distances clearly better, the top of the list says so. A proxy whose
+correction changes by 10 dB or more is pointed out: it hears much better or worse than the others, or something is
+not where the map has it. **Use these settings** saves them, exactly as [the guided calibration](#calibrating-distances) would;
 Bermuda reloads to take them up, which takes a few seconds. Nothing changes until you press it.
 
 What it can and cannot tell: one device heard by one proxy settles that device's strength and nothing else. The

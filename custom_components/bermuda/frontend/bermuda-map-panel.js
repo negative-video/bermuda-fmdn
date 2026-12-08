@@ -14,6 +14,7 @@
 
 const TAG = "bermuda-map-panel";
 const REFRESH_MS = 2000; // how often proxies and devices are asked for again
+const CAL_EVERY = 30000; // ms: how often the known places are asked again what they say
 const CLICK_PX = 4; // a press that moves less than this is a click, not a drag
 const RULER_TOP = 20; // px: the rulers along the top and the left edge
 const RULER_LEFT = 30;
@@ -146,6 +147,8 @@ const STYLE = `
   .proxy.sel .ring { stroke: var(--primary-color, #03a9f4); stroke-width: 1.5; fill: rgba(3, 169, 244, 0.12); }
   .proxy .ring { fill: transparent; stroke: none; }
   .proxy.else { opacity: 0.45; }
+  .proxy.guess .box { stroke-dasharray: 3 2.5; }
+  .card.warn { border-color: var(--warning-color, #ffa600); }
   .guide { stroke: var(--primary-color, #03a9f4); stroke-width: 1; stroke-dasharray: 4 4; }
   .readout { fill: var(--primary-color, #03a9f4); font-size: 12px; font-weight: 500; paint-order: stroke;
     stroke: var(--card-background-color, #fff); stroke-width: 3px; }
@@ -165,7 +168,7 @@ class BermudaMapPanel extends HTMLElement {
     this._selected = null; // the proxy or device picked in the list or on the plan
     this._pending = null; // a device just dropped on the plan: does it stay there, or is it there now?
     this._teach = true; // "it is here now" also teaches the room
-    this._cal = null; // what the known places say the distance settings should be, once asked
+    this._cal = undefined; // what the known places say the distance settings should be (undefined: not asked yet)
     this._calOpen = false;
     this._unit = null; // "m" or "ft": what the grid and the numbers are in
     this._error = "";
@@ -373,7 +376,7 @@ class BermudaMapPanel extends HTMLElement {
   _merge(now) {
     const readings = this._data.readings;
     this._data = { ...this._data, ...now };
-    if (this._calOpen && now.readings !== readings) this._askCalibration(false);
+    if (now.readings !== readings || Date.now() - (this._calAt || 0) > CAL_EVERY) this._askCalibration(false);
   }
 
   /** Save pins, fixed devices or a floor's move; Bermuda answers with the map as it is afterwards. */
@@ -384,7 +387,7 @@ class BermudaMapPanel extends HTMLElement {
       this._drag = null; // what was dragged stayed where it was dropped until now
       this._take(data);
       this._fail("");
-      if (this._calOpen) this._askCalibration(false);
+      this._askCalibration(false);
     } catch (err) {
       this._drag = null;
       this._fail(err);
@@ -405,15 +408,24 @@ class BermudaMapPanel extends HTMLElement {
     this._drawAll();
   }
 
+  /** What the known places say about the distance settings (``open``: and show it in full). */
   async _askCalibration(open) {
     if (open) this._calOpen = true;
-    try {
-      this._cal = await this._hass.callWS({ type: "bermuda/map/calibration" });
-      this._fail("");
-    } catch (err) {
-      this._fail(err);
+    this._calAt = Date.now();
+    if (this._data && !this._data.readings) this._cal = null;
+    else {
+      try {
+        this._cal = await this._hass.callWS({ type: "bermuda/map/calibration" });
+        this._fail("");
+      } catch (err) {
+        this._fail(err);
+      }
     }
     this._drawSide();
+    if (open) {
+      const card = this._side.querySelector("#cal");
+      if (card) card.scrollIntoView({ block: "start", behavior: "smooth" });
+    }
   }
 
   async _calibrate() {
@@ -421,6 +433,7 @@ class BermudaMapPanel extends HTMLElement {
     try {
       await this._hass.callWS({ type: "bermuda/map/calibrate" });
       this._calOpen = false;
+      this._cal = undefined; // asked for afresh once Bermuda is back
       this._saved = "Saved. Bermuda starts again with the new settings; the map is back in a few seconds.";
       this._fail("");
     } catch (err) {
@@ -445,6 +458,7 @@ class BermudaMapPanel extends HTMLElement {
     }
     if (!this._view) this._fit();
     this._drawAll();
+    if (this._cal === undefined) this._askCalibration(false);
   }
 
   _fail(err) {
@@ -513,6 +527,19 @@ class BermudaMapPanel extends HTMLElement {
   get _guesses() {
     const here = this._here_;
     return !(here && here.walls) || this._data.proxies.filter((proxy) => proxy.pinned).length >= 2;
+  }
+
+  /** Proxies that are not pinned while others are: Bermuda guesses their places, and positions lean on the guesses. */
+  get _guessed() {
+    const proxies = this._data.proxies;
+    if (!proxies.some((proxy) => proxy.pinned)) return [];
+    return proxies.filter((proxy) => !proxy.pinned && proxy.x !== null && proxy.x !== undefined);
+  }
+
+  /** Is the calibration the known places ask for worth pointing out: distances clearly better with it? */
+  get _calHelps() {
+    const cal = this._cal;
+    return !!cal && cal.metres_off_before - cal.metres_off_after >= 0.5 && cal.metres_off_before >= 1.5 * cal.metres_off_after;
   }
 
   /** How far this floor's plan is being dragged while floors are lined up. */
@@ -855,9 +882,9 @@ class BermudaMapPanel extends HTMLElement {
       if (device.floor_id !== this._floor) continue;
       const colour = COLOURS[device.slot % COLOURS.length];
       const moving = drag && drag.kind === "device" && drag.address === device.address && drag.moved && drag.x !== null;
-      const dot = (x, y, error, faint) =>
-        `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${Math.max(error * view.s, 6).toFixed(1)}" fill="${colour}" fill-opacity="${faint ? 0.04 : 0.08}" stroke="${colour}" stroke-opacity="${faint ? 0.3 : 0.5}"/>` +
-        `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${faint ? 3.5 : 5}" fill="${colour}" fill-opacity="${faint ? 0.6 : 1}"/>`;
+      const dot = (x, y, error) =>
+        `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${Math.max(error * view.s, 6).toFixed(1)}" fill="${colour}" fill-opacity="0.08" stroke="${colour}" stroke-opacity="0.5"/>` +
+        `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5" fill="${colour}"/>`;
       if (device.placed) {
         const at = moving ? [drag.x, drag.y] : [device.x + shift[0], device.y + shift[1]];
         const [x, y] = px(at[0], at[1]);
@@ -865,14 +892,14 @@ class BermudaMapPanel extends HTMLElement {
         if (device.estimate) {
           // where Bermuda works it out to be, joined to where it really is: how far off the map is here
           const [ex, ey] = px(device.estimate.x, device.estimate.y);
-          body += dot(ex, ey, device.estimate.error, true) + `<line class="off" stroke="${colour}" x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${ex.toFixed(1)}" y2="${ey.toFixed(1)}"/>`;
+          body += `<circle cx="${ex.toFixed(1)}" cy="${ey.toFixed(1)}" r="3.5" fill="${colour}" fill-opacity="0.7"/><line class="off" stroke="${colour}" x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${ex.toFixed(1)}" y2="${ey.toFixed(1)}"/>`;
         }
         body += `<circle class="hit" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="16"/>${gem(x, y, colour, true)}<text class="label" x="${x.toFixed(1)}" y="${(y + 24).toFixed(1)}">${esc(device.name)}</text>`;
         out.push(group(device, at, body));
         if (moving) dragged = { at, x, y };
       } else {
         const [x, y] = px(device.x, device.y);
-        out.push(group(device, [device.x, device.y], `<circle class="hit" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="14"/>${dot(x, y, device.error, false)}<text class="label" x="${x.toFixed(1)}" y="${(y - 10).toFixed(1)}">${esc(device.name)}</text>`));
+        out.push(group(device, [device.x, device.y], `<circle class="hit" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="14"/>${dot(x, y, device.error)}<text class="label" x="${x.toFixed(1)}" y="${(y - 10).toFixed(1)}">${esc(device.name)}</text>`));
       }
     }
     // a device on its way to a place, or put down and waiting for its answer: a hollow diamond
@@ -897,8 +924,9 @@ class BermudaMapPanel extends HTMLElement {
       const [x, y] = px(at[0], at[1]);
       const moving = drag && drag.kind === "proxy" && drag.address === proxy.address && drag.moved;
       if (moving) dragged = { at, x, y };
-      const classes = ["proxy", proxy.pinned || moving ? "pinned" : "", mine ? "" : "else", mine && can ? "can" : "", this._selected === proxy.address ? "sel" : ""];
-      const name = proxy.area || proxy.name;
+      const guess = !proxy.pinned && !moving;
+      const classes = ["proxy", guess ? "guess" : "pinned", mine ? "" : "else", mine && can ? "can" : "", this._selected === proxy.address ? "sel" : ""];
+      const name = `${proxy.area || proxy.name}${guess && here && here.walls ? "?" : ""}`;
       out.push(
         `<g class="${classes.join(" ").trim()}"${mine ? ` data-proxy="${esc(proxy.address)}" data-x="${at[0]}" data-y="${at[1]}"` : ""}>` +
           `<circle class="ring" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="17"/>` +
@@ -957,7 +985,7 @@ class BermudaMapPanel extends HTMLElement {
     if (this._data.problem) out.push(`<p>The scanned floor plan is not shown. ${esc(this._data.problem)}</p>`);
     else if (!here.walls) out.push("<p>This floor has no scanned plan. Things can still be placed by the grid.</p>");
     if (this._saved) out.push(`<div class="card">${esc(this._saved)}</div>`);
-    out.push(this._askHtml(), this._listeningHtml());
+    out.push(this._askHtml(), this._listeningHtml(), this._noticesHtml());
 
     if (this._align) {
       const offset = here.offset || [0, 0];
@@ -1000,7 +1028,7 @@ class BermudaMapPanel extends HTMLElement {
       for (const proxy of others) {
         const known = this._floors.some((floor) => floor.floor_id === proxy.floor_id);
         out.push(
-          `<li class="plain"><span>${esc(proxy.area || proxy.name)}</span><span>${known ? `<button class="small" data-floor="${esc(proxy.floor_id)}">${esc(proxy.floor)}</button>` : esc(proxy.floor || "")}</span></li>`,
+          `<li class="plain"><span>${esc(proxy.area || proxy.name)}${proxy.pinned ? "" : " <small>· not pinned</small>"}</span><span>${known ? `<button class="small" data-floor="${esc(proxy.floor_id)}">${esc(proxy.floor)}</button>` : esc(proxy.floor || "")}</span></li>`,
         );
       }
       out.push("</ul>");
@@ -1009,8 +1037,33 @@ class BermudaMapPanel extends HTMLElement {
     out.push(this._devicesHtml(xy), this._calibrationHtml());
     out.push(
       `<h3>Good to know</h3><p>Scroll to zoom, drag the background to move the plan. The grid is true to the scan's scale; positions are measured from the plan's top-left corner.</p>` +
-        (admin ? "<p>With two proxies pinned Bermuda can place the others itself; pin every proxy you can for the best positions.</p>" : "<p>Only an administrator can move things.</p>"),
+        (admin ? "<p>Pin every proxy, on every floor: a proxy that is not pinned is placed by guesswork, and positions are only as good as the proxies' places.</p>" : "<p>Only an administrator can move things.</p>"),
     );
+    return out.join("");
+  }
+
+  /** What stands between this map and a good one, said first: proxies not pinned, a calibration not used. */
+  _noticesHtml() {
+    const out = [];
+    const guessed = this._guessed;
+    if (guessed.length) {
+      const names = guessed.map((proxy) => {
+        const name = esc(proxy.area || proxy.name);
+        const elsewhere = proxy.floor_id && proxy.floor_id !== this._floor && this._floors.some((floor) => floor.floor_id === proxy.floor_id);
+        return elsewhere ? `<b>${name}</b> <button class="small" data-floor="${esc(proxy.floor_id)}">${esc(proxy.floor)}</button>` : `<b>${name}</b>`;
+      });
+      out.push(
+        `<div class="card warn"><p>${names.join(", ")} ${guessed.length === 1 ? "is" : "are"} not pinned. Bermuda guesses where ${guessed.length === 1 ? "it is" : "they are"} from what the proxies hear of each other` +
+          ` (marked <b>?</b> on the plan), and every position leans on that guess. ${this._admin ? "Drag it to where it really is, on its own floor." : ""}</p></div>`,
+      );
+    }
+    if (this._calHelps && !this._calOpen) {
+      const cal = this._cal;
+      out.push(
+        `<div class="card warn"><p>Bermuda's distances to your known places are off by <b>${this._len(cal.metres_off_before)}</b> (the middle one).` +
+          ` With the settings those places ask for it would be <b>${this._len(cal.metres_off_after)}</b>.</p><div class="buttons"><button class="main" data-cal>Show them</button></div></div>`,
+      );
+    }
     return out.join("");
   }
 
@@ -1072,12 +1125,14 @@ class BermudaMapPanel extends HTMLElement {
       for (const device of fixed) {
         const colour = COLOURS[device.slot % COLOURS.length];
         const off = device.estimate ? Math.hypot(device.estimate.x - device.x, device.estimate.y - device.y) : null;
+        const here = this._here_;
+        const room = here && here.walls ? (this._roomAt(device.x, device.y) ? `In ${esc(this._roomAt(device.x, device.y))} · ` : "Outside the scanned rooms · ") : "";
         out.push(
           `<li class="device${can ? " can" : ""}${this._selected === device.address ? " sel" : ""}" data-device="${esc(device.address)}">` +
             `<span class="gem" style="background:${colour};border-color:${colour}"></span><span class="name">${esc(device.name)}</span>` +
             (admin ? `<button class="small" data-lift="${esc(device.address)}">Take off</button>` : "<span></span>") +
             (admin ? xy("dxy", device.address, device.x, device.y, device.name) : `<div class="where">At x ${this._n(device.x)}, y ${this._n(device.y)} ${this._units.name}</div>`) +
-            `<div class="where">${off === null ? "Bermuda has no position for it yet" : `Bermuda works it out ${this._len(off)} from here`}</div></li>`,
+            `<div class="where">${room}${off === null ? "Bermuda has no position for it yet" : `Bermuda works it out ${this._len(off)} from here`}</div></li>`,
         );
       }
       out.push("</ul>");
@@ -1117,7 +1172,7 @@ class BermudaMapPanel extends HTMLElement {
 
   /** What the devices at known places say about the distance settings. */
   _calibrationHtml() {
-    const out = ["<h3>Distances from known places</h3>"];
+    const out = ['<h3 id="cal">Distances from known places</h3>'];
     const count = this._data.readings || 0;
     if (!count) {
       out.push("<p>Nothing to go on yet. Once a proxy is pinned, every device put down at a known place gives Bermuda a real distance to compare its own with.</p>");
@@ -1137,6 +1192,9 @@ class BermudaMapPanel extends HTMLElement {
         "</table>" +
         (rate.fitted ? "" : '<p class="fine">The known places are too alike in distance (or disagree too much) to tell the fade rate. Spots near a proxy and far from it settle it.</p>') +
         `<table><tr><th>Proxy hears</th><th class="n">now</th><th class="n">then</th></tr>${cal.proxies.map((p) => row(p.name, signed(p.now), signed(p.then), " dB")).join("")}</table>` +
+        (cal.proxies.some((p) => Math.abs(p.then - p.now) >= 10)
+          ? '<p class="fine">A change of 10 dB or more is a lot. Either that proxy really hears much better or worse than the others (one boxed in behind metal does), or a proxy or a device is not where the map has it. Worth a look before using these.</p>'
+          : "") +
         `<table><tr><th>Strength at 1 m</th><th class="n">now</th><th class="n">then</th></tr>${cal.devices.map((d) => row(d.name, d.now.toFixed(0), d.then.toFixed(0), " dBm")).join("")}</table>` +
         `<p>Bermuda's distances to these known places are off by <b>${this._len(cal.metres_off_before)}</b> now and would be off by <b>${this._len(cal.metres_off_after)}</b> (the middle one of each).</p>` +
         `<table><tr><th>Device to proxy</th><th class="n">real</th><th class="n">now</th><th class="n">then</th></tr>` +

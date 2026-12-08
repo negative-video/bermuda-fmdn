@@ -9,6 +9,19 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.6.1] (2026-12-08)
+
+### Changed
+
+- **The map page says what stands between it and a good map, at the top of the list.** A proxy that is not
+  pinned while others are is named there (Bermuda guesses its place, and every position leans on the guess) and is
+  drawn dashed with a **?** on the plan. When the known places ask for distance settings that would clearly
+  help, that is said there too, with how far off the distances are now and would be; before, it waited behind a
+  button at the bottom of the list.
+- A device that is fixed in place shows where Bermuda works it out to be as a small dot on a dashed line, no longer
+  as a circle over the plan, and its row says which scanned room it was put in, or that it is outside them all.
+- The calibration card points out a proxy whose correction would change by 10 dB or more.
+
 ## [0.6.0] (2026-12-08)
 
 ### Added
