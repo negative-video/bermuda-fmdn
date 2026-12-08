@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import random
 
-from tests.sim.pipeline import BASELINE, Settings
-from tests.sim.run import ARMS, _PHONE_POWER, score_batch, table
+from tests.sim.pipeline import ARMS, BASELINE, Settings
+from tests.sim.run import _PHONE_POWER, score_batch, table
 from tests.sim.world import TYPICAL_POWER, make_house, wall_loss
 
 

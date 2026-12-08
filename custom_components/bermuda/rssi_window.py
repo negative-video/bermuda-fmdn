@@ -20,7 +20,8 @@ level nine tenths of the way up them (``LEVEL_QUANTILE``):
   heard once every several seconds to have been heard more than once.
 
 It also says how much went into the level (the number of readings, their spread and the age of
-the newest), from which ``scatter_db`` puts a figure on how far off the level may be.
+the newest), from which ``scatter_db`` puts a figure on how far off the level may be: the map
+then leans on a proxy that heard a device twenty times more than on one that heard it once.
 
 The same level is used when a device at a known place is listened to for calibrating (see
 ``coordinator_map_known``), so the settings are worked out from the numbers they are used with.
@@ -41,6 +42,9 @@ WINDOW_SECONDS: Final = 20.0  # readings older than this say nothing about the l
 RECENT_SECONDS: Final = 8.0  # a reading this old counts about a third of a new one
 LEVEL_QUANTILE: Final = 0.9  # the level is this far up the readings, weakest to strongest
 KEEP_READINGS: Final = 24  # readings an advert keeps for this (one a second fills the window)
+STEADY_DB: Final = 8.0  # how far off a level stays however long a proxy listens: what the place itself does to it
+FADING_DB: Final = 5.0  # how far single readings are from each other, typically (reflections)
+FADING_READINGS: Final = 2.0  # the readings' own spread is believed over that figure as they pass this many
 
 
 @dataclass(frozen=True)
@@ -51,6 +55,22 @@ class Level:
     samples: float  # how many readings it rests on; older ones count for less, so not a whole number
     spread: float  # dB: how far the readings were from each other (0 for a single reading)
     age: float  # seconds since the newest reading
+
+
+def scatter_db(level: Level) -> float:
+    """
+    How far off a level may be, in dB (one standard deviation).
+
+    Two things add up. What the place does to the signal (furniture, a wall the fade rate only
+    allows for on average) shifts every reading taken there alike: no amount of listening
+    removes it. On top of that the level wanders with the luck of the readings it was taken
+    from, the less so the more of them there are and the closer they agree. A tag heard once is
+    therefore trusted less than a phone heard twenty times, and that single reading's spread is
+    taken to be the usual one, as one reading says nothing about it.
+    """
+    told = max(level.samples - 1.0, 0.0)  # one reading has no spread: only the ones after it tell
+    spread_squared = (FADING_READINGS * FADING_DB**2 + told * level.spread**2) / (FADING_READINGS + told)
+    return math.sqrt(STEADY_DB**2 + spread_squared / level.samples)
 
 
 def window_level(

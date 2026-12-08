@@ -41,6 +41,7 @@ from custom_components.bermuda.coordinator_map import (
 from custom_components.bermuda.image import REDRAW_EVERY, _moved
 from custom_components.bermuda.map_background import BackgroundError
 from custom_components.bermuda.map_layout import MIN_SAMPLES
+from custom_components.bermuda.position import RATIO_SIGMA
 from custom_components.bermuda.map_walls import MAX_BYTES
 from custom_components.bermuda.position import SILENT_SURE
 from tests.test_map_background import png
@@ -528,6 +529,12 @@ async def test_a_position_goes_by_each_proxys_level_of_the_device(coordinator):
     (reading,) = coordinator._map_readings(keys, now)
     assert reading.distance == pytest.approx(advert.level_distance(now)[0])
     assert reading.distance == pytest.approx(10 ** ((-55.0 + 64.0) / 30), rel=0.05)  # the strong reading, not 9 m
+    # ...and it says how sure it is: heard three times just now beats heard once a while ago.
+    assert reading.sigma != RATIO_SIGMA
+    advert.window_stamp, advert.window_rssi = [now - 9], [-64]
+    (stale,) = coordinator._map_readings(keys, now)
+    assert stale.distance == pytest.approx(reading.distance)
+    assert stale.sigma > 1.5 * reading.sigma
 
 
 async def test_refresh_runs_the_whole_cycle_and_saves(hass, coordinator):

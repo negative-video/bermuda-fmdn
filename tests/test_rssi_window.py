@@ -12,7 +12,9 @@ from custom_components.bermuda.rssi_window import (
     LEVEL_QUANTILE,
     RECENT_SECONDS,
     WINDOW_SECONDS,
+    STEADY_DB,
     Level,
+    scatter_db,
     window_level,
 )
 
@@ -87,3 +89,14 @@ def test_the_level_does_not_climb_with_the_number_of_readings_as_a_maximum_does(
     levels = [level_of([-70 + _fading(rng) for _ in range(9)]) for _ in range(600)]
     medians = [statistics.median([-70 + _fading(rng) for _ in range(9)]) for _ in range(600)]
     assert statistics.pstdev(levels) < statistics.pstdev(medians)
+
+
+def test_a_level_from_many_agreeing_readings_is_surer_than_one_from_few():
+    once = scatter_db(Level(-70.0, samples=1.0, spread=0.0, age=0.0))
+    thrice = scatter_db(Level(-70.0, samples=3.0, spread=3.0, age=0.0))
+    often = scatter_db(Level(-70.0, samples=18.0, spread=3.0, age=0.0))
+    assert once > thrice > often > STEADY_DB  # never surer than the place lets it be
+    assert often == pytest.approx(STEADY_DB, abs=0.2)
+    assert once == pytest.approx(math.hypot(STEADY_DB, 5.0))  # one reading: the usual spread stands in for its own
+    # Readings that are all over the place make for a less sure level than ones that agree.
+    assert scatter_db(Level(-70.0, 6.0, 9.0, 0.0)) > scatter_db(Level(-70.0, 6.0, 1.0, 0.0))

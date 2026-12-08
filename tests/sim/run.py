@@ -30,8 +30,7 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 
 from .pipeline import (
-    BASELINE,
-    LEVEL,
+    ARMS,
     PHONE,
     Arm,
     Bermuda,
@@ -44,7 +43,6 @@ from .pipeline import (
 )
 from .world import TYPICAL_POWER, House, make_house, random_place, walk
 
-ARMS = [BASELINE, LEVEL]
 WARM_UP = 25.0
 
 

@@ -8,17 +8,20 @@ import random
 import pytest
 
 from custom_components.bermuda.position import (
+    DRIFT_SPEED,
     FORGET_SECONDS,
     MAX_ERROR,
     SILENT_MISFIT_FINE,
     SILENT_MISFIT_MOST,
     SILENT_SURE,
+    RATIO_SIGMA,
     Fix,
     PositionTracker,
     Reading,
     Silent,
     _mirror,
     _silence,
+    reading_sigma,
     solve_position,
 )
 
@@ -374,3 +377,36 @@ def test_tracker_takes_silent_proxies_into_account():
     assert not fix.ambiguous
     assert fix.y > 1.0
     assert fix.silent == 1
+
+
+def test_a_few_db_are_a_ratio_in_distance():
+    # 6.5 dB at the usual indoor fade rate is the scatter a reading has when it says nothing itself.
+    assert reading_sigma(6.5, 3.0) == pytest.approx(RATIO_SIGMA, abs=0.002)
+    assert (
+        reading_sigma(6.5, 2.0) > reading_sigma(6.5, 3.0) > reading_sigma(6.5, 4.0)
+    )  # a low fade rate: more metres per dB
+    assert reading_sigma(6.5, 0.0) == reading_sigma(6.5, 1.0)  # no fade rate at all is not believed
+    # An old reading is out by however far the device has moved since, which matters most close to a proxy.
+    fresh = reading_sigma(6.5, 3.0, age=0.0, metres=2.0)
+    old_near = reading_sigma(6.5, 3.0, age=6.0, metres=2.0)
+    old_far = reading_sigma(6.5, 3.0, age=6.0, metres=12.0)
+    assert old_near == pytest.approx(math.hypot(fresh, DRIFT_SPEED * 6.0 / 2.0))
+    assert old_near > old_far > fresh
+    assert reading_sigma(6.5, 3.0, age=-1.0) == fresh
+
+
+def test_a_surer_reading_counts_for_more():
+    # Two proxies 10 m apart both say 3 m: they cannot both be right.
+    even = solve_position([Reading(0.0, 0.0, 3.0), Reading(10.0, 0.0, 3.0)])
+    assert even.x == pytest.approx(5.0, abs=0.1)
+    left = solve_position([Reading(0.0, 0.0, 3.0, sigma=0.15), Reading(10.0, 0.0, 3.0, sigma=0.9)])
+    right = solve_position([Reading(0.0, 0.0, 3.0, sigma=0.9), Reading(10.0, 0.0, 3.0, sigma=0.15)])
+    assert left.x < 4.0  # the sure one is believed
+    assert right.x > 6.0
+    # A proxy on another floor is still trusted less than its own scatter says.
+    upstairs = solve_position([Reading(0.0, 0.0, 3.0, sigma=0.3), Reading(10.0, 0.0, 3.0, 0.0, True, 0.3)])
+    assert upstairs.x < 4.7
+    # The less sure the readings, the wider the error.
+    sure = solve_position([Reading(x, y, 4.0, sigma=0.2) for x, y in CORNERS])
+    unsure = solve_position([Reading(x, y, 4.0, sigma=0.8) for x, y in CORNERS])
+    assert unsure.error > sure.error

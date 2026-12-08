@@ -69,8 +69,9 @@ from .coordinator_map_known import BermudaMapKnownMixin
 from .map_background import Background, BackgroundError, background_setting, load_background
 from .map_layout import MIN_SEPARATION, PairDistances, apply_pins, lay_out
 from .map_walls import ScannedFloor, WallsError, check_size, load_walls, match_floor, matched_rooms, parse_fml, plain
-from .position import SILENT_SURE, Fix, PositionTracker, Reading, Silent
+from .position import SILENT_SURE, Fix, PositionTracker, Reading, Silent, reading_sigma
 from .reception import ReceptionLog
+from .rssi_window import scatter_db
 from .util import rssi_to_metres
 
 if TYPE_CHECKING:
@@ -116,12 +117,19 @@ def proxy_reading(
     One proxy's reading of a device, as the position solver wants it.
 
     The distance is the one its level over the last seconds stands for (``BermudaAdvert.level_distance``).
+    How far off that distance may be goes with it: a proxy that heard the device once, or last
+    heard it a while ago, counts for less than one that has just heard it many times
+    (``rssi_window.scatter_db``, ``position.reading_sigma``).
+
     An advert with a distance and no readings to take a level from (one that was given its distance
-    some other way) goes by that distance.
+    some other way) goes by that distance, with the scatter a reading has when nothing is known of it.
     """
     measured = advert.level_distance(now)
-    metres = measured[0] if measured is not None else cast("float", advert.rssi_distance)
-    return Reading(place[0], place[1], metres, rise, other_floor)
+    if measured is None:
+        return Reading(place[0], place[1], cast("float", advert.rssi_distance), rise, other_floor)
+    metres, level = measured
+    sigma = reading_sigma(scatter_db(level), cast("float", advert.conf_attenuation), level.age, metres)
+    return Reading(place[0], place[1], metres, rise, other_floor, sigma)
 
 
 class BermudaMapMixin(BermudaMapKnownMixin):

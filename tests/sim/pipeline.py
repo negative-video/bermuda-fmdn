@@ -19,7 +19,7 @@ import os
 import random
 import statistics
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from custom_components.bermuda import bermuda_advert
@@ -39,7 +39,7 @@ from custom_components.bermuda.const import (
 )
 from custom_components.bermuda.coordinator_map import FRESH_SECONDS, LOCATE_EVERY, proxy_reading
 from custom_components.bermuda.map_calibrate import MIN_READINGS, Observation, propose
-from custom_components.bermuda.position import Fix, PositionTracker, Reading
+from custom_components.bermuda.position import RATIO_SIGMA, Fix, PositionTracker, Reading
 
 from .world import FLOOR_HEIGHT, TYPICAL_POWER, House, Proxy
 
@@ -58,10 +58,13 @@ class Arm:
 
     name: str
     level: bool = False  # distances from each advert's level over the last seconds, not its smoothed distance
+    sigma: bool = False  # each reading says how far off it may be
 
 
 BASELINE = Arm("baseline")
 LEVEL = Arm("1 level", level=True)
+SIGMA = Arm("2 sigma", level=True, sigma=True)
+ARMS = [BASELINE, LEVEL, SIGMA]  # each adds one change to the one before
 
 
 @dataclass
@@ -208,7 +211,8 @@ class Bermuda:
             other_floor = proxy.level != level
             rise = FLOOR_HEIGHT * abs(proxy.level - level) if other_floor else 0.0
             if self.arm.level:
-                readings.append(proxy_reading(advert, (proxy.x, proxy.y), rise, now, other_floor=other_floor))
+                reading = proxy_reading(advert, (proxy.x, proxy.y), rise, now, other_floor=other_floor)
+                readings.append(reading if self.arm.sigma else replace(reading, sigma=RATIO_SIGMA))
             else:
                 readings.append(Reading(proxy.x, proxy.y, advert.rssi_distance, rise, other_floor))
         return readings

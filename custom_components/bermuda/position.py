@@ -60,9 +60,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-# How far off one distance is, as a ratio (natural log units): 0.5 is about 6.5 dB at the usual
-# indoor fade rate, i.e. a reading of 4 m most often means 2.4 to 6.6 m.
+# How far off one distance is, as a ratio (natural log units), when a reading does not say itself:
+# 0.5 is about 6.5 dB at the usual indoor fade rate, i.e. a reading of 4 m most often means 2.4 to 6.6 m.
 RATIO_SIGMA = 0.5
+DRIFT_SPEED = 1.0  # m/s: how far a device has typically moved since a reading was taken
 # A proxy on another floor hears through the ceiling, which adds an unknown loss: trust it less.
 OTHER_FLOOR_SIGMA = 2.0  # multiplies RATIO_SIGMA
 CORE_METRES = 0.3  # nothing is treated as closer to a proxy than this (the fit is singular at zero)
@@ -103,6 +104,8 @@ class Reading:
     distance: float  # how far away it measures the device, metres (straight line)
     dz: float = 0.0  # height difference between the proxy and the device's floor, metres
     other_floor: bool = False  # the proxy is on a different floor from the device
+    # How far off this distance may be, as a ratio (natural log units): see ``reading_sigma``.
+    sigma: float = RATIO_SIGMA
 
 
 @dataclass(frozen=True)
@@ -137,8 +140,21 @@ class Fix:
         return self.side is not None
 
 
+def reading_sigma(scatter_db: float, attenuation: float, age: float = 0.0, metres: float = 1.0) -> float:
+    """
+    How far off a distance may be, as a ratio, from how far off its signal strength may be.
+
+    ``scatter_db`` dB either way is a factor of ``10 ** (scatter_db / (10 * attenuation))`` in
+    distance either way: the same few dB mean more metres at 10 m than at 1 m, and more at a low
+    fade rate than at a high one. A reading taken ``age`` seconds ago is also out by however far
+    the device has moved since, which matters most for a proxy it is close to (``metres``).
+    """
+    ratio = scatter_db * math.log(10.0) / (10.0 * max(attenuation, 1.0))
+    return math.hypot(ratio, DRIFT_SPEED * max(age, 0.0) / max(metres, 1.0))
+
+
 def _sigma(reading: Reading) -> float:
-    return RATIO_SIGMA * (OTHER_FLOOR_SIGMA if reading.other_floor else 1.0)
+    return reading.sigma * (OTHER_FLOOR_SIGMA if reading.other_floor else 1.0)
 
 
 def _range(reading: Reading | Silent, x: float, y: float) -> float:
@@ -392,7 +408,8 @@ def _solve(
     if len(readings) >= SCALE_MIN_PROXIES:
         # A weak or strong transmitter (a phone in a pocket, a loud beacon) makes every proxy read
         # too far or too near by the same factor. Estimate that factor from how the readings miss
-        # on average, held back towards "no correction", and fit again without it.
+        # on average (the surer readings counting for more), held back towards "no correction",
+        # and fit again without it.
         weights = [1.0 / _sigma(r) ** 2 for r in readings]
         miss = [math.log(d / _range(r, x, y)) for r, d in zip(readings, distances, strict=True)]
         factor = sum(w * m for w, m in zip(weights, miss, strict=True)) / (sum(weights) + 1.0 / SCALE_SIGMA**2)
