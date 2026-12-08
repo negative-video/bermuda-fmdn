@@ -19,9 +19,10 @@ from custom_components.bermuda.const import (
     CONF_RSSI_OFFSET,
     CONF_SCANNER,
     DOMAIN,
+    LEARN_MAX_SECONDS,
     SUBENTRY_TYPE_CALIBRATION,
 )
-from custom_components.bermuda.coordinator_map_known import HEARD_WITHIN, HERE_SECONDS, MAX_SPOTS
+from custom_components.bermuda.coordinator_map_known import HEARD_WITHIN, HERE_SECONDS, HERE_TEACH_GRACE, MAX_SPOTS
 from custom_components.bermuda.map_calibrate import MIN_READINGS
 from custom_components.bermuda.position import Fix
 from tests.test_coordinator_map import A, B, C, _device, _hear, _proxy, _put_on, _set_walls, coordinator, home, plans  # noqa: F401
@@ -131,6 +132,57 @@ async def test_a_fixed_device_is_where_it_was_put_and_heard_from_there(
     assert [device["address"] for device in live.map_snapshot()["devices"]] == [PHONE]
 
 
+async def test_a_device_is_drawn_inside_the_room_bermuda_has_it_in(hass, setup_bermuda_entry, coordinator, plans, home):  # noqa: F811
+    entry = setup_bermuda_entry
+    live, _kitchen, _bedroom, _lounge = await _house(hass, entry, home)
+    areas = {area.name: area for area in ar.async_get(hass).async_list_areas()}
+    phone = _device(live, PHONE, "Phone")
+    _put_on(phone, fr.async_get(hass).async_get_floor("main_floor"))
+
+    def drawn_at(fix: Fix) -> dict:
+        live.map_fixes[PHONE] = fix
+        (drawn,) = (d for d in live.map_snapshot("main_floor")["devices"] if d["address"] == PHONE)
+        return drawn
+
+    # Bermuda has it in the kitchen (4 x 3 m); its distances alone put it a metre into the lounge next door.
+    phone.area_id, phone.area_name = areas["Kitchen"].id, "Kitchen"
+    drawn = drawn_at(Fix(5.0, 1.5, 0.8, 2, 1.0))
+    assert (drawn["x"], drawn["y"], drawn["outside"], drawn["error"]) == (3.75, 1.5, 1.25, 0.8)
+    assert live._device_location(phone)["position"] == {"x": 3.75, "y": 1.5, "error": 0.8}
+    # In its room already: as worked out.
+    drawn = drawn_at(Fix(2.0, 1.0, 0.8, 2, 1.0))
+    assert (drawn["x"], drawn["y"]) == (2.0, 1.0)
+    assert "outside" not in drawn
+    # A room that was said to be another area counts as that area.
+    await _set_walls(hass, {"path": home, "rooms": {"Ground": {"Lounge": "Kitchen"}}})
+    live = entry.runtime_data.coordinator
+    phone = _device(live, PHONE, "Phone")
+    _put_on(phone, fr.async_get(hass).async_get_floor("main_floor"))
+    phone.area_id, phone.area_name = areas["Kitchen"].id, "Kitchen"
+    drawn = drawn_at(Fix(5.0, 1.5, 0.8, 2, 1.0))  # in the lounge, which is "Kitchen" too now
+    assert (drawn["x"], drawn["y"]) == (5.0, 1.5)
+    await _set_walls(hass, {"path": home, "rooms": {"Ground": {"Lounge": None}}})
+    live = entry.runtime_data.coordinator
+    phone = _device(live, PHONE, "Phone")
+    _put_on(phone, fr.async_get(hass).async_get_floor("main_floor"))
+    # No room, a room that is not on its floor's plan, a floor with no plan: as worked out.
+    for area_id in (None, areas["Bedroom"].id):
+        phone.area_id = area_id
+        drawn = drawn_at(Fix(5.0, 1.5, 0.8, 2, 1.0))
+        assert (drawn["x"], drawn["y"]) == (5.0, 1.5)
+        assert "outside" not in drawn
+    phone.area_id = areas["Kitchen"].id
+    phone.floor_id = None
+    assert live.map_dot(phone, Fix(5.0, 1.5, 0.8, 2, 1.0)) == (5.0, 1.5, 0.0)
+    _put_on(phone, fr.async_get(hass).async_get_floor("main_floor"))
+
+    # A fixed device's position stays as worked out: it shows how far off the map is at its place.
+    live.map_place(devices={PHONE: [1.0, 1.0, "main_floor"]})
+    drawn = drawn_at(Fix(5.0, 1.5, 0.8, 2, 1.0))
+    assert (drawn["x"], drawn["y"], drawn["estimate"]) == (1.0, 1.0, {"x": 5.0, "y": 1.5, "error": 0.8})
+    await hass.async_block_till_done()
+
+
 async def test_a_device_that_is_here_now_leaves_a_spot_and_teaches_its_room(
     hass, setup_bermuda_entry, coordinator, plans, home
 ):  # noqa: F811
@@ -149,8 +201,10 @@ async def test_a_device_that_is_here_now_leaves_a_spot_and_teaches_its_room(
         "main_floor",
         "Kitchen",
     )
-    assert (here["seconds"], here["proxies"], here["teaching"]) == (HERE_SECONDS, 0, True)
-    assert 0 < here["seconds_left"] <= HERE_SECONDS
+    assert (here["seconds"], here["proxies"], here["teaching"]) == (LEARN_MAX_SECONDS, 0, True)  # as long as teaching
+    assert HERE_SECONDS < here["seconds_left"] <= LEARN_MAX_SECONDS
+    assert "started" not in here
+    assert "until" not in here
     assert here["training"] == {"training": True, "samples": 0, "samples_wanted": 60, "last_result": None}
     status = live.training_status(PHONE)
     assert (status["training"], status["area_id"]) == (True, "kitchen")
@@ -247,6 +301,71 @@ async def test_a_device_that_is_here_now_leaves_a_spot_and_teaches_its_room(
     await live._known_store.async_save({"spots": "none"})
     await live._known_load()
     assert live.map_spots == []
+    await hass.async_block_till_done()
+
+
+async def test_listening_lasts_as_long_as_the_room_is_being_taught(hass, setup_bermuda_entry, coordinator, plans, home):  # noqa: F811
+    entry = setup_bermuda_entry
+    live, kitchen, _bedroom, _lounge = await _house(hass, entry, home)
+    phone = _device(live, PHONE, "Phone")
+
+    def heard_from(start: float) -> None:
+        for i in range(1, MIN_READINGS + 1):
+            _reads(phone, kitchen, -60, start + i)
+            live._known_sample(start + i)
+
+    # One countdown: the 40 seconds a spot alone takes are over, the teaching is not, so it still listens.
+    live.map_here_start(PHONE, 2.0, 1.5, "main_floor")
+    start = live.map_here["started"]
+    heard_from(start)
+    live._known_sample(start + HERE_SECONDS + 1)
+    assert live.map_here is not None
+    assert live.map_spots == []
+    page = live.map_page(plan=False)
+    assert (page["here"]["seconds"], page["here_seconds"], page["here_teach_seconds"]) == (LEARN_MAX_SECONDS, 40, 300)
+    # The room is taught: that ends the listening, and the spot is kept from the whole stay.
+    live._training.pop(PHONE)
+    live._known_sample(start + 200)
+    assert live.map_here is None
+    assert live.map_here_done["kept"] is True
+    assert len(live.map_spots) == 1
+
+    # A teaching that ended at once (it cannot, but) still leaves the time a spot takes.
+    live.map_here_start(PHONE, 2.0, 1.5, "main_floor")
+    start = live.map_here["started"]
+    live._training.pop(PHONE)
+    live._known_sample(start + HERE_SECONDS - 1)
+    assert live.map_here is not None
+    live._known_sample(start + HERE_SECONDS)
+    assert live.map_here is None
+
+    # A teaching that never ends is not waited for forever.
+    live.map_here_start(PHONE, 2.0, 1.5, "main_floor")
+    start = live.map_here["started"]
+    live._known_sample(start + LEARN_MAX_SECONDS)
+    assert live.map_here is not None
+    live.map_here["started"] -= LEARN_MAX_SECONDS + 5  # as if that long ago: the countdown stays at nothing
+    assert live.map_page(plan=False)["here"]["seconds_left"] == 0
+    live._known_sample(start + LEARN_MAX_SECONDS + HERE_TEACH_GRACE)
+    assert live.map_here is None
+
+    # Stopped once a spot's worth was heard: the spot is kept, only the room is given up.
+    live.map_here_start(PHONE, 2.0, 1.5, "main_floor")
+    heard_from(live.map_here["started"] + 20)  # later than anything heard above
+    live.map_here["started"] -= HERE_SECONDS
+    live.map_here_stop()
+    assert live.map_here is None
+    assert not live.training_status(PHONE)["training"]
+    assert live.map_here_done["kept"] is True
+    assert len(live.map_spots) == 2
+
+    # Without a room to teach it is the 40 seconds, as the page says.
+    live.map_here_start(PHONE, 2.0, 1.5, "main_floor", teach=False)
+    here = live.map_page(plan=False)["here"]
+    assert here["seconds"] == HERE_SECONDS
+    assert 0 < here["seconds_left"] <= HERE_SECONDS
+    live._known_sample(live.map_here["started"] + HERE_SECONDS)
+    assert live.map_here is None
     await hass.async_block_till_done()
 
 

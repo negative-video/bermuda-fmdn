@@ -9,6 +9,30 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.6.7] (2026-12-08)
+
+### Added
+
+- **A device is drawn in the room Bermuda has it in.** On a scanned floor plan, a position that the distances put
+  the other side of a wall from the device's room (or outside the house) is moved to the nearest place inside
+  that room, on the maps, the map page and in `bermuda.where_is`. The map page says when it did so and by how far.
+  A fixed device's worked-out position is left alone: it shows how far off the distances are there.
+
+### Changed
+
+- **One countdown for *It is here now*.** When the spot also taught its room, the page counted down 40 seconds,
+  said the spot was kept, and only then showed that the phone had to stay for up to five minutes more. Now the
+  listening lasts as long as the teaching, the countdown says so from the start ("up to 4:45 min left"), and the
+  question before it gives both times: 40 seconds, or up to 5 minutes with the room. The spot is made from
+  everything heard during the stay. **Stop** after the first 40 seconds keeps the spot and gives up only the room.
+
+### Fixed
+
+- **Known places no longer ask for a fade rate that makes distances worse.** With enough places the fade rate is
+  worked out too, and a lower rate can follow the readings slightly better in dB while putting the distances
+  further off (in one home: 2.1 for 3.0, and the middle error up from 1.0 m to 1.4 m). Such a rate is not taken,
+  and the map page no longer points out settings that would leave the distances worse than they are.
+
 ## [0.6.6] (2026-12-08)
 
 ### Fixed

@@ -488,6 +488,18 @@ class BermudaMapPanel extends HTMLElement {
     return this._unit === "ft" ? { name: "ft", per: FEET } : { name: "m", per: 1 };
   }
 
+  /** A stretch of seconds as a countdown shows it: "35 s", "4:05 min". */
+  _clock(seconds) {
+    const s = Math.max(0, Math.round(seconds));
+    return s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} min`;
+  }
+
+  /** A stretch of seconds in words: "40 seconds", "5 minutes". */
+  _span(seconds) {
+    const minutes = Math.round(seconds / 60);
+    return seconds < 90 ? `${Math.round(seconds)} seconds` : `${minutes} minutes`;
+  }
+
   /** A length in metres as a number in the unit shown. */
   _n(metres) {
     return two(metres * this._units.per);
@@ -892,7 +904,7 @@ class BermudaMapPanel extends HTMLElement {
       const [sx, sy] = px(listening.x, listening.y);
       out.push(
         `<circle class="listen" cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="16"/>` +
-          `<text class="label" x="${sx.toFixed(1)}" y="${(sy + 32).toFixed(1)}">${esc(listening.name)}: ${listening.seconds_left} s</text>`,
+          `<text class="label" x="${sx.toFixed(1)}" y="${(sy + 32).toFixed(1)}">${esc(listening.name)}: ${this._clock(listening.seconds_left)}</text>`,
       );
     }
 
@@ -1088,7 +1100,8 @@ class BermudaMapPanel extends HTMLElement {
         `<div class="card warn"><p>Bermuda's distances to your known places are off by <b>${this._len(cal.metres_off_before)}</b> (the middle one).` +
           ` With the settings those places ask for it would be <b>${this._len(cal.metres_off_after)}</b>.</p><div class="buttons"><button class="main" data-cal>Show them</button></div></div>`,
       );
-    } else if (this._calSettled && this._calMoves >= CAL_MOVES && !this._calOpen) {
+    } else if (this._calSettled && this._calMoves >= CAL_MOVES && this._cal.metres_off_after <= this._cal.metres_off_before && !this._calOpen) {
+      // (settings that would make the distances worse are not pointed out, however much they differ)
       out.push(
         `<div class="card warn"><p>The known places ask for settings that differ from the ones in use, by up to <b>${this._calMoves.toFixed(0)} dB</b>.</p>` +
           '<div class="buttons"><button class="main" data-cal>Show them</button></div></div>',
@@ -1104,13 +1117,16 @@ class BermudaMapPanel extends HTMLElement {
     if (!ask || !tracked) return "";
     const room = this._roomAt(ask.x, ask.y);
     const area = this._areaAt(ask.x, ask.y);
+    const short = this._span(this._data.here_seconds || 40);
+    const long = this._span(this._data.here_teach_seconds || 300);
     const teach = area
-      ? `<label class="check"><input type="checkbox" data-teach ${this._teach ? "checked" : ""}> <span>With <i>It is here now</i>, also teach Bermuda ${esc(area)} from this spot (leave it there for up to five minutes)</span></label>`
+      ? `<label class="check"><input type="checkbox" data-teach ${this._teach ? "checked" : ""}> <span>With <i>It is here now</i>, also teach Bermuda ${esc(area)} from this spot. It then has to stay there for up to ${long}, not ${short}.</span></label>`
       : `<p>With <i>It is here now</i>, no room is taught from this spot: ${room ? `${esc(room)} is not one of your areas` : "it is not in a scanned room"}.</p>`;
+    const lasts = area ? `${short}, or up to ${long} when it also teaches the room (the box below)` : short;
     return (
       `<div class="card ask"><b>${esc(tracked.name)}</b> at x ${this._n(ask.x)}, y ${this._n(ask.y)} ${this._units.name}${room ? `, in ${esc(room)}` : ""}.` +
       `<p><b>It stays here</b>: it never moves (a TV, a relay, a base station). The map shows it there, and every reading of it helps to calibrate the distances.</p>` +
-      `<p><b>It is here now</b>: you have just set it down on that spot (a phone). Bermuda listens to it there for ${this._data.here_seconds || 40} seconds; leave it still.</p>` +
+      `<p><b>It is here now</b>: you have just set it down on that spot (a phone). Bermuda listens to it there until a countdown ends: ${lasts}. Leave it still until then.</p>` +
       teach +
       `<div class="buttons"><button class="main" data-stay>It stays here</button><button class="main" data-here>It is here now</button><button class="small" data-cancel>Cancel</button></div></div>`
     );
@@ -1123,17 +1139,23 @@ class BermudaMapPanel extends HTMLElement {
     const teaching = (state) => {
       const training = state.training;
       if (!training) return state.room ? "" : "<p>The spot is not in a scanned room that is a Home Assistant area, so no room is taught.</p>";
-      if (training.training) return `<p>Teaching ${esc(state.room)}: ${training.samples} of ${training.samples_wanted} samples. Leave it where it is.</p>`;
+      if (training.training) return `<p>Teaching ${esc(state.room)}: ${training.samples} of ${training.samples_wanted} samples. It ends as soon as it has them all.</p>`;
       const last = training.last_result;
       if (!last) return "";
       return last.kept ? `<p>${esc(state.room)} was taught from this spot (${last.samples} samples).</p>` : `<p>Too few samples to teach ${esc(state.room)} from this spot.</p>`;
     };
     if (run) {
+      const taught = run.training && run.training.training;
+      const clock = `${this._clock(run.seconds_left)} left`;
+      const left = !taught ? clock : run.seconds_left > 0 ? `up to ${clock}` : "nearly done";
+      // Once a spot's worth has been heard, stopping keeps the spot and only gives up the room.
+      const spotHeard = run.seconds - run.seconds_left >= (this._data.here_seconds || 40);
+      const stop = taught && spotHeard ? `Stop (keeps the spot, not ${esc(run.room)})` : "Stop";
       return (
-        `<div class="card ask"><b>Listening to ${esc(run.name)}</b> where you put it: ${run.seconds_left} s left. Leave it still.` +
+        `<div class="card ask"><b>Listening to ${esc(run.name)}</b> where you put it: ${left}. Leave it still.` +
         `<progress max="${run.seconds}" value="${run.seconds - run.seconds_left}"></progress>` +
         `<p>${run.proxies} ${run.proxies === 1 ? "proxy hears" : "proxies hear"} it so far.</p>${teaching(run)}` +
-        (this._admin ? '<div class="buttons"><button class="small" data-stop>Stop</button></div>' : "") +
+        (this._admin ? `<div class="buttons"><button class="small" data-stop>${stop}</button></div>` : "") +
         "</div>"
       );
     }
@@ -1181,7 +1203,9 @@ class BermudaMapPanel extends HTMLElement {
       const fix = located.get(device.address);
       const here = fix && fix.floor_id === this._floor;
       const colour = fix ? COLOURS[fix.slot % COLOURS.length] : "#999";
-      const where = here ? `Bermuda has it here, within ${this._len(fix.error)}` : fix ? "Located on another floor" : device.area ? `In ${esc(device.area)}, no position yet` : "No position yet";
+      // drawn inside its room: say so when the distances alone would have put it somewhere else
+      const kept = here && fix.outside ? `. Kept in ${esc(fix.area || "its room")}: its distances alone put it ${this._len(fix.outside)} outside` : "";
+      const where = here ? `Bermuda has it here, within ${this._len(fix.error)}${kept}` : fix ? "Located on another floor" : device.area ? `In ${esc(device.area)}, no position yet` : "No position yet";
       out.push(
         `<li class="device${can ? " can" : ""}${this._selected === device.address ? " sel" : ""}" data-device="${esc(device.address)}">` +
           `<span class="dot" style="background:${colour}"></span><span class="name">${esc(device.name)}</span><span></span><div class="where">${where}</div></li>`,

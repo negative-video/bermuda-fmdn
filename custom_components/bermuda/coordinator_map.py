@@ -18,6 +18,9 @@ is the *picture*: ``map_snapshot(floor_id)`` is one floor's map, holding only th
 room is on that floor and that floor's own plan image, with the proxies on other floors marked so
 they can be drawn faintly. The whole-house map (no ``floor_id``) keeps drawing everything.
 
+**Rooms.** On a scanned plan a device is drawn inside the room Bermuda has it in (``map_dot``):
+the map and the area sensor never disagree about the room.
+
 **A scanned floor plan.** Instead of (or as well as) a picture, a floor's map can be drawn on the
 walls and rooms read from a room-scanning app's export (see ``map_walls``). One file holds every
 floor; each of its floors is paired with a Home Assistant floor, by its room names unless the user
@@ -400,6 +403,35 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         area_id = rooms.get(drawn.name, {}).get(room) if drawn is not None else None
         return self._map_named_area(room, area_id)
 
+    def map_dot(self, device: BermudaDevice, fix: Fix) -> tuple[float, float, float]:
+        """
+        Where a device is drawn: where it was worked out to be, kept inside the room Bermuda has it in.
+
+        Which room a device is in is decided from more than its distances (what the rooms were taught,
+        which proxy is nearest), and it is what the area sensor says. A position worked out from the
+        distances alone can land the other side of a wall from that, or outside the house. Where the
+        device's floor has a scanned plan and its room is drawn on it, the position is then moved to
+        the nearest place inside that room. Returns x, y and how far outside the room it was (0: it
+        was inside, or there is no such room to go by).
+        """
+        floor_id = device.floor_id
+        drawn = self.map_walls.get(floor_id) if floor_id else None
+        if floor_id is None or drawn is None or not device.area_id:
+            return fix.x, fix.y, 0.0
+        said = self.map_walls_rooms()
+        rooms = [
+            room
+            for room in drawn.rooms
+            if (area := self.map_room_area(floor_id, room.name, said)) is not None and area.id == device.area_id
+        ]
+        if not rooms:
+            return fix.x, fix.y, 0.0
+        x, y = min(
+            (room.nearest_inside(fix.x, fix.y) for room in rooms),
+            key=lambda place: math.hypot(place[0] - fix.x, place[1] - fix.y),
+        )
+        return x, y, math.hypot(x - fix.x, y - fix.y)
+
     def _map_named_area(self, room: str, area_id: str | None) -> AreaEntry | None:
         """The area with that id, else the one called what the room is called."""
         area = self.ar.async_get_area(area_id) if area_id else None
@@ -646,10 +678,13 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             for scanner in scanners
         ]
         devices = []
+        placed = self.map_placed()
         for address, fix in sorted(self.map_fixes.items()):
             device = self.devices.get(address)
             if device is None or (floor_id is not None and device.floor_id != floor_id):
                 continue
+            # A fixed device's position is kept as worked out: it shows how far off the map is at its place.
+            x, y, outside = (fix.x, fix.y, 0.0) if address in placed else self.map_dot(device, fix)
             devices.append(
                 {
                     "address": address,
@@ -657,8 +692,9 @@ class BermudaMapMixin(BermudaMapKnownMixin):
                     "area": device.area_name,
                     "floor": device.floor_name,
                     "floor_id": device.floor_id,
-                    "x": round(fix.x, 2),
-                    "y": round(fix.y, 2),
+                    "x": round(x, 2),
+                    "y": round(y, 2),
+                    **({"outside": round(outside, 2)} if outside else {}),
                     "error": round(fix.error, 2),
                     "slot": self._map_slots.setdefault(address, len(self._map_slots)),
                     "proxies": fix.proxies,

@@ -9,6 +9,8 @@ On the map page a tracked device can be dragged onto the plan in two ways:
 * **It is here now** (a phone set down on a spot): for ``HERE_SECONDS`` the proxies' readings of
   it are collected and kept as a *spot*. If the spot is inside a scanned room that is a Home
   Assistant area, the room learning is started there too, so the room is taught from the same visit.
+  The listening then lasts as long as the teaching does (up to ``LEARN_MAX_SECONDS``): one
+  countdown, and the phone can be picked up when it ends.
 
 Both feed ``map_calibrate.propose``, which works out the fade rate, each proxy's correction and
 each device's own strength from those known distances; ``map_calibrate`` (here) saves them with
@@ -38,6 +40,7 @@ from .const import (
     DEFAULT_ATTENUATION,
     DEFAULT_REF_POWER,
     DOMAIN,
+    LEARN_MAX_SECONDS,
 )
 from .map_calibrate import MIN_READINGS, Observation, Proposal, propose
 
@@ -55,7 +58,8 @@ if TYPE_CHECKING:
 
 KNOWN_STORAGE_KEY = "bermuda_map_spots"
 KNOWN_STORAGE_VERSION = 1
-HERE_SECONDS = 40.0  # how long "it is here now" listens
+HERE_SECONDS = 40.0  # how long "it is here now" listens when it teaches no room
+HERE_TEACH_GRACE = 20.0  # with a room to teach it listens until that is taught, and no longer than this past its limit
 HEARD_WITHIN = 15.0  # a reading older than this was taken before the device was put down
 KEEP_READINGS = 90  # readings kept of a fixed device by one proxy: the newest, so a moved proxy is forgotten
 MAX_SPOTS = 80  # spots kept; the oldest go first
@@ -172,16 +176,18 @@ class BermudaMapKnownMixin:
         if teach and area is not None:
             self.start_training(device, area.id, label=f"Map {x:.1f}, {y:.1f}")
         now = monotonic_time_coarse()
+        teaching = bool(teach and area is not None)
         self.map_here = {
             "device": address,
             "name": device.name,
             "x": round(x, 3),
             "y": round(y, 3),
             "floor_id": floor_id,
-            "until": now + HERE_SECONDS,
+            "started": now,
+            "until": now + (LEARN_MAX_SECONDS + HERE_TEACH_GRACE if teaching else HERE_SECONDS),
             "heard": {},
             "room": area.name if area is not None else None,
-            "teaching": bool(teach and area is not None),
+            "teaching": teaching,
         }
         self.map_here_done = None
         # Only what the proxies hear from now on was heard at this spot.
@@ -189,10 +195,28 @@ class BermudaMapKnownMixin:
             self._known_stamp[(address, advert.scanner_address)] = advert.stamp or 0.0
 
     def map_here_stop(self) -> None:
-        """Give up the "it is here now" that is listening (and the room it was teaching)."""
-        run, self.map_here = self.map_here, None
-        if run is not None and run["teaching"]:
+        """
+        Stop the "it is here now" that is listening.
+
+        The room it was teaching is given up. The spot is kept all the same once it was listened to
+        for as long as a spot alone takes: stopping a five-minute teaching halfway loses no spot.
+        """
+        run = self.map_here
+        if run is None:
+            return
+        if run["teaching"]:
             self._training.pop(run["device"], None)
+        if monotonic_time_coarse() - run["started"] >= HERE_SECONDS:
+            self._known_finish_here()
+        else:
+            self.map_here = None
+
+    def _known_here_over(self, run: dict[str, Any], now: float) -> bool:
+        """Whether the listening is done: its time is up, or the room it also teaches has been taught."""
+        if now >= run["until"]:
+            return True
+        taught = run["teaching"] and run["device"] not in self._training
+        return bool(taught and now - run["started"] >= HERE_SECONDS)
 
     def _known_finish_here(self) -> None:
         """The listening is over: keep the spot if a proxy heard enough of the device."""
@@ -241,7 +265,7 @@ class BermudaMapKnownMixin:
                     self._known_heard.setdefault(key, deque(maxlen=KEEP_READINGS)).append(float(advert.rssi))
                 else:
                     here["heard"].setdefault(advert.scanner_address, []).append(float(advert.rssi))  # type: ignore[index]
-        if here is not None and now >= here["until"]:
+        if here is not None and self._known_here_over(here, now):
             self._known_finish_here()
 
     def map_observations(self) -> list[Observation]:
@@ -424,7 +448,7 @@ class BermudaMapKnownMixin:
         def run(state: dict[str, Any] | None, **more: Any) -> dict[str, Any] | None:
             if state is None:
                 return None
-            shown = {key: value for key, value in state.items() if key not in ("heard", "until")}
+            shown = {key: value for key, value in state.items() if key not in ("heard", "started", "until")}
             status = self.training_status(state["device"]) if state["teaching"] else None
             if status is not None:
                 keys = ("training", "samples", "samples_wanted", "last_result")
@@ -432,6 +456,8 @@ class BermudaMapKnownMixin:
             return {**shown, **more}
 
         here = self.map_here
+        # One countdown: with a room to teach, to the latest the teaching can end (it may end sooner).
+        lasts = LEARN_MAX_SECONDS if here and here["teaching"] else HERE_SECONDS
         return {
             "tracked": sorted(
                 (
@@ -456,11 +482,12 @@ class BermudaMapKnownMixin:
             ],
             "here": run(
                 here,
-                seconds_left=max(0, round(here["until"] - now)) if here else 0,
-                seconds=HERE_SECONDS,
+                seconds_left=max(0, round(here["started"] + lasts - now)) if here else 0,
+                seconds=lasts,
                 proxies=len(here["heard"]) if here else 0,
             ),
             "here_done": run(self.map_here_done),
             "here_seconds": round(HERE_SECONDS),
+            "here_teach_seconds": round(LEARN_MAX_SECONDS),
             "readings": len(self.map_observations()),
         }

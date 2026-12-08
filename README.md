@@ -297,8 +297,10 @@ really is, and say which it is:
 - **It is here now**, for something you have just set down on that spot, such as a phone. Bermuda listens to it
   there for 40 seconds and keeps the result as a *spot*. If the spot is inside a scanned room that is a Home
   Assistant area (by its name, or because [you said which area it is](#a-scanned-floor-plan)), the same visit
-  also starts [room learning](#room-learning) for that area (untick the box if you do not want that); leave the phone there until it says the room was taught. Do this in a few places, near
-  a proxy and far from it, and in each room that gets confused with its neighbour.
+  also teaches that area by [room learning](#room-learning), and the listening then lasts as long as the teaching:
+  up to five minutes. Untick the box if you only want the spot. Either way there is one countdown, and the phone
+  can be picked up when it ends. **Stop** after the first 40 seconds keeps the spot and gives up only the room.
+  Do this in a few places, near a proxy and far from it, and in each room that gets confused with its neighbour.
 
 **Distances from known places** at the bottom of the list then shows what all of that says: the fade rate of your
 home, a correction for each proxy that hears louder or quieter than the others, and each placed device's own
@@ -368,6 +370,14 @@ removed when three or more proxies hear it. Each fix leans on the previous one, 
 | Three or more, all in a row | As good along the row; across it Bermuda cannot tell one side from the other. |
 | Two | Somewhere along the line between them, with a wide circle. Bermuda cannot tell one side of the line from the other. |
 | One | Drawn at the proxy, with a circle as wide as the reading. |
+
+**Kept in its room.** Which room a device is in is decided from more than its distances: what the rooms were
+[taught](#room-learning) and which proxy is nearest. Distances alone can land the other side of a wall from that,
+or outside the house. On a [scanned floor plan](#a-scanned-floor-plan) a device is therefore drawn inside the room
+Bermuda has it in: a position outside that room is moved to the nearest place inside it, so the map and the area
+sensor never name different rooms. The map page says when it did that and by how far. A device you placed
+(**It stays here**) keeps its worked-out position beside it untouched, since that is there to show how far off the
+distances are. A room that is not one of your areas, or a floor without a scan, changes nothing.
 
 When two places fit the readings equally well (the mirror image across a row of proxies), Bermuda draws the device
 between them with a circle that reaches both, rather than picking one and being confidently wrong half the time.

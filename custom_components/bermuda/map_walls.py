@@ -35,6 +35,7 @@ MIN_ROOM_CORNERS = 3
 LABEL_GRID = 14  # a room's name is put at the best of this many squared candidate points
 LABEL_NEARLY = 0.85  # candidates with this share of the most space count as equally good
 OPENING_KINDS = ("door", "entryway", "window")
+INSIDE_MARGIN = 0.25  # metres from the wall a place is put that is moved into a room
 _WORDS = re.compile(r"[^a-z0-9]+")
 
 
@@ -49,6 +50,39 @@ class Room:
     name: str
     outline: tuple[tuple[float, float], ...]
     label: tuple[float, float]  # where the name is best written: the point furthest from every wall
+
+    def nearest_inside(self, x: float, y: float, margin: float = INSIDE_MARGIN) -> tuple[float, float]:
+        """
+        The place in the room nearest to a point: the point itself, or just inside the nearest wall.
+
+        "Just inside" is ``margin`` from the wall, less where the room is too narrow for that there.
+        """
+        if _inside(x, y, self.outline):
+            return (x, y)
+        nearest = (math.inf, x, y, 0.0, 0.0)
+        for (ax, ay), (bx, by) in zip(self.outline, self.outline[1:] + self.outline[:1], strict=True):
+            length_squared = (bx - ax) ** 2 + (by - ay) ** 2
+            along = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / length_squared if length_squared else 0.0
+            along = min(max(along, 0.0), 1.0)
+            wx, wy = ax + along * (bx - ax), ay + along * (by - ay)
+            nearest = min(nearest, (math.hypot(x - wx, y - wy), wx, wy, bx - ax, by - ay))
+        _, wx, wy, ex, ey = nearest
+        length = math.hypot(ex, ey)
+        to_label = math.hypot(self.label[0] - wx, self.label[1] - wy)
+        steps = (margin, margin / 2, margin / 4)
+        # Straight in from the wall, on whichever side the room is. That ends up a step from the wall,
+        # unless it is past the room's other side: then a shorter step.
+        for step in steps if length else ():
+            for dx, dy in ((-ey / length, ex / length), (ey / length, -ex / length)):
+                inside = (wx + step * dx, wy + step * dy)
+                if _inside(*inside, self.outline) and _to_edge(*inside, self.outline) >= step * 0.7:
+                    return inside
+        # At a corner neither way is inside: towards the room's middle.
+        for step in steps if to_label else ():
+            inside = (wx + step * (self.label[0] - wx) / to_label, wy + step * (self.label[1] - wy) / to_label)
+            if _inside(*inside, self.outline):
+                return inside
+        return (wx, wy)
 
 
 @dataclass(frozen=True)

@@ -242,43 +242,56 @@ def propose(
     # devices heard by two proxies came out at 1.7 one hour and off the scale the next.
     spare = len(seen) - (len(devices) + len(proxies) - 1) - 1
     fitted = spare >= SPARE_READINGS and _telling(seen, devices, proxies) >= TELLING * HOLD_ATTENUATION
-    powers, corrections, rate, residuals = _fit(seen, devices, proxies, attenuation, offsets, free_attenuation=fitted)
-    if fitted and not MIN_ATTENUATION <= rate <= MAX_ATTENUATION:
-        fitted = False  # a fade rate no home has: the places or the pins are off somewhere, so it is left alone
-        powers, corrections, rate, residuals = _fit(
-            seen, devices, proxies, attenuation, offsets, free_attenuation=False
+
+    def settings(*, free: bool) -> Proposal:
+        """The proposal with the fade rate worked out (``free``) or kept as it is."""
+        powers, corrections, rate, residuals = _fit(seen, devices, proxies, attenuation, offsets, free_attenuation=free)
+        rate = round(rate, 2) if free else attenuation
+        level = _level(corrections, powers, typical)
+        new_offsets = {
+            proxy: round(min(max(value + level, MIN_OFFSET), MAX_OFFSET), 1) for proxy, value in corrections.items()
+        }
+        new_powers = {
+            device: float(round(min(max(value + level, MIN_REF_POWER), MAX_REF_POWER)))
+            for device, value in powers.items()
+        }
+        rows: list[dict[str, float | str | int]] = []
+        for o in seen:
+            before = metres_from(o.rssi, ref_powers[o.device], offsets.get(o.proxy, 0.0), attenuation)
+            after = metres_from(o.rssi, new_powers[o.device], new_offsets[o.proxy], max(rate, 0.1))
+            rows.append(
+                {
+                    "device": o.device,
+                    "proxy": o.proxy,
+                    "metres": round(o.metres, 2),
+                    "before": round(before, 2),
+                    "after": round(after, 2),
+                    "rssi": round(o.rssi, 1),
+                    "readings": o.count,
+                }
+            )
+
+        def off(key: str) -> float:
+            return round(statistics.median(abs(float(row[key]) - float(row["metres"])) for row in rows), 2)
+
+        return Proposal(
+            attenuation=rate,
+            attenuation_fitted=free,
+            offsets=new_offsets,
+            ref_powers=new_powers,
+            rms=round(math.sqrt(sum(r * r for r in residuals) / len(residuals)), 1),
+            metres_off_before=off("before"),
+            metres_off_after=off("after"),
+            rows=rows,
         )
 
-    rate = round(rate, 2) if fitted else attenuation
-    level = _level(corrections, powers, typical)
-    powers = {device: value + level for device, value in powers.items()}
-    corrections = {proxy: value + level for proxy, value in corrections.items()}
-    new_offsets = {proxy: round(min(max(value, MIN_OFFSET), MAX_OFFSET), 1) for proxy, value in corrections.items()}
-    new_powers = {
-        device: float(round(min(max(value, MIN_REF_POWER), MAX_REF_POWER))) for device, value in powers.items()
-    }
-    rows: list[dict[str, float | str | int]] = []
-    for o in seen:
-        before = metres_from(o.rssi, ref_powers[o.device], offsets.get(o.proxy, 0.0), attenuation)
-        after = metres_from(o.rssi, new_powers[o.device], new_offsets[o.proxy], rate)
-        rows.append(
-            {
-                "device": o.device,
-                "proxy": o.proxy,
-                "metres": round(o.metres, 2),
-                "before": round(before, 2),
-                "after": round(after, 2),
-                "rssi": round(o.rssi, 1),
-                "readings": o.count,
-            }
-        )
-    return Proposal(
-        attenuation=rate,
-        attenuation_fitted=fitted,
-        offsets=new_offsets,
-        ref_powers=new_powers,
-        rms=round(math.sqrt(sum(r * r for r in residuals) / len(residuals)), 1),
-        metres_off_before=round(statistics.median(abs(float(row["before"]) - float(row["metres"])) for row in rows), 2),
-        metres_off_after=round(statistics.median(abs(float(row["after"]) - float(row["metres"])) for row in rows), 2),
-        rows=rows,
-    )
+    kept = settings(free=False)
+    if not fitted:
+        return kept
+    found = settings(free=True)
+    if not MIN_ATTENUATION <= found.attenuation <= MAX_ATTENUATION:
+        return kept  # a fade rate no home has: the places or the pins are off somewhere, so it is left alone
+    # The settings are there to give distances. A lower fade rate can follow the readings a little more
+    # closely in dB and still give worse distances, as it turns every dB a reading wanders into more
+    # metres. A fade rate that does not better the distances of the one in use is not taken.
+    return found if found.metres_off_after < kept.metres_off_after else kept

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 
 import pytest
 
@@ -172,6 +173,32 @@ def test_a_rooms_name_is_written_inside_the_room():
     assert lounge.label[1] < 3.0
     # A shape with no inside at all still gets a place: the middle of its box.
     assert label_point(((0.0, 0.0), (10.0, 0.0), (4.0, 0.0))) == (5.0, 0.0)
+
+
+def test_the_nearest_place_inside_a_room():
+    kitchen, lounge = parse_fml(fml_text())[0].rooms  # the kitchen is 4 x 3 m; the lounge an L to its right
+    assert kitchen.nearest_inside(2.0, 1.0) == (2.0, 1.0)  # inside already: where it is
+    # Beyond a wall: straight back through it, a little way in.
+    assert kitchen.nearest_inside(5.0, 1.5) == pytest.approx((3.75, 1.5))
+    assert kitchen.nearest_inside(2.0, -3.0) == pytest.approx((2.0, 0.25))
+    assert kitchen.nearest_inside(5.0, 1.5, margin=0.5) == pytest.approx((3.5, 1.5))
+    # Beyond a corner: in from the corner, towards the middle of the room.
+    x, y = kitchen.nearest_inside(6.0, 5.0)
+    assert map_walls._inside(x, y, kitchen.outline)
+    assert math.hypot(x - 4.0, y - 3.0) == pytest.approx(0.25, abs=0.01)
+    # In the notch of the L: into the L, not across it.
+    x, y = lounge.nearest_inside(5.0, 4.5)
+    assert map_walls._inside(x, y, lounge.outline)
+    assert math.hypot(x - 5.0, y - 4.5) < 2.0
+    # A room too thin to go that far into: as far in as there is room for.
+    sliver = map_walls.Room("Gap", ((0.0, 0.0), (5.0, 0.0), (5.0, 0.2), (0.0, 0.2)), (2.5, 0.1))
+    x, y = sliver.nearest_inside(2.0, 3.0)
+    assert (x, y) == pytest.approx((2.0, 0.1375))
+    # No inside at all: the nearest point of its edge.
+    line = map_walls.Room("Line", ((0.0, 0.0), (4.0, 0.0)), (2.0, 0.0))
+    assert line.nearest_inside(1.0, 2.0) == (1.0, 0.0)
+    dot = map_walls.Room("Dot", ((1.0, 1.0),), (1.0, 1.0))
+    assert dot.nearest_inside(3.0, 1.0) == (1.0, 1.0)
 
 
 def test_floors_without_a_name_or_with_the_same_name_are_told_apart():

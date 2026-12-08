@@ -184,6 +184,45 @@ def test_barely_more_readings_than_unknowns_do_not_settle_the_fade_rate():
     ).attenuation_fitted
 
 
+def test_a_fade_rate_that_follows_the_readings_better_but_gives_worse_distances_is_not_taken():
+    # Four fixed devices and a phone set down in seven places, heard by four proxies, as read in a real home.
+    # A fade rate of 2.1 fits these a little more closely in dB (4.5 against 4.9) and puts the middle
+    # distance 0.4 m further off than the 3.0 in use: at a low rate every dB of wander is more metres.
+    heard = {
+        "speaker": [(4.89, -83), (8.01, -76), (7.86, -71), (13.38, -95)],
+        "relay": [(0.93, -89), (4.15, -81), (3.43, -75), (8.86, -99)],
+        "sensor": [(4.46, -88), (0.52, -62), (4.59, -77), (6.16, -82)],
+        "tv": [(3.82, -89), (3.69, -86), (5.15, -75), (8.37, -92)],
+        "phone": [
+            (4.91, -83), (7.16, -85), (3.33, -58), (8.79, -87),
+            (8.62, -89), (6.5, -82), (6.18, -71), (2.8, -71),
+            (0.94, -73), (4.72, -78), (3.86, -71), (9.52, -92),
+            (3.78, -80), (4.81, -74), (5.98, -74), (9.96, -93),
+            (6.38, -89), (4.68, -72.5), (3.95, -60), (4.05, -71),
+            (3.22, -79), (5.11, -62), (5.12, -71), (10.06, -81),
+            (6.19, -91.5), (3.65, -74), (4.01, -74), (3.23, -77),
+        ],
+    }  # fmt: skip
+    proxies = ("kitchen", "bath", "media", "bedroom")
+    seen = [
+        Observation(device, proxies[i % 4], metres, rssi, 30)
+        for device, readings in heard.items()
+        for i, (metres, rssi) in enumerate(readings)
+    ]
+    found = propose(
+        seen,
+        attenuation=3.0,
+        offsets={"media": -6.9, "bath": 5.5, "bedroom": 3.9, "kitchen": 11.6},
+        ref_powers={"speaker": -50.0, "relay": -67.0, "sensor": -55.0, "tv": -62.0, "phone": -52.0},
+        typical=-55.0,
+    )
+    assert not found.attenuation_fitted
+    assert found.attenuation == 3.0
+    # The settings in use already fit these places about as well as any: nothing here moves far.
+    assert abs(found.metres_off_after - found.metres_off_before) < 0.2
+    assert all(abs(found.offsets[proxy] - now) < 4 for proxy, now in (("media", -6.9), ("kitchen", 11.6)))
+
+
 def test_a_fade_rate_no_home_has_is_not_believed():
     seen = _house(rate=7.5)
     found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
