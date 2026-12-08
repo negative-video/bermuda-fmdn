@@ -172,10 +172,26 @@ def _draw_rooms(walls: dict[str, Any], px: Callable[[float, float], tuple[float,
     return out
 
 
+def _inside(x: float, y: float, outline: list[list[float]]) -> bool:
+    """Whether the point is inside the outline (a line from the point crosses its edge an odd number of times)."""
+    inside = False
+    for (x1, y1), (x2, y2) in zip(outline, outline[1:] + outline[:1], strict=True):
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            inside = not inside
+    return inside
+
+
 def _draw_walls(
-    walls: dict[str, Any], px: Callable[[float, float], tuple[float, float]], scale: float, said: set[str]
+    walls: dict[str, Any],
+    px: Callable[[float, float], tuple[float, float]],
+    scale: float,
+    proxies: list[dict[str, Any]],
 ) -> list[str]:
-    """A scanned plan's walls, the doors and windows cut into them, and the names of the rooms not in ``said``."""
+    """
+    A scanned plan's walls, the doors and windows cut into them, and the rooms' names.
+
+    A room with one of ``proxies`` standing in it under the same name is not named twice.
+    """
     thickest = max((wall[4] for wall in walls["walls"]), default=0.1) * scale
     out = ['<g class="wall" stroke-linecap="round">']
     for x1, y1, x2, y2, thickness in walls["walls"]:
@@ -193,7 +209,12 @@ def _draw_walls(
             out.append(f'<line class="pane" {line} stroke-width="{max(thickest / 3, 1.5):.1f}"/>')
     out.append('<g class="ink2 halo" font-size="11" text-anchor="middle">')
     for room in walls["rooms"]:
-        if room["name"] and room["name"].casefold() not in said:
+        said = any(
+            str(proxy.get("area") or "").casefold() == room["name"].casefold()
+            and _inside(proxy["x"], proxy["y"], room["outline"])
+            for proxy in proxies
+        )
+        if room["name"] and not said:
             rx, ry = px(*room["label"])
             out.append(f'<text x="{rx:.1f}" y="{ry + 4:.1f}">{escape(room["name"])}</text>')
     out.append("</g>")
@@ -315,8 +336,7 @@ def render_svg(snapshot: dict[str, Any], background_href: str | None = None) -> 
     where = {p["address"]: px(p["x"], p["y"]) for p in placed}
     if walls:
         # A room with one of this floor's proxies in it is named by the proxy's label already.
-        said = {str(p.get("area") or "").casefold() for p in placed if not p.get("other_floor")}
-        out += _draw_walls(walls, px, scale, said)
+        out += _draw_walls(walls, px, scale, [p for p in placed if not p.get("other_floor")])
 
     # --- the distances the plan was drawn from ------------------------------
     # (Left out over a floor plan, where they would only be lines across the rooms.)

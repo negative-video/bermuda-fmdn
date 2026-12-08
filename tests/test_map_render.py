@@ -232,6 +232,10 @@ def test_a_scanned_plan_is_drawn_as_rooms_walls_doors_and_windows():
     assert "Kitchen" in texts
     assert "Kitchen (Cellar)" in texts
 
+    # Nor does a kitchen proxy that is not in the kitchen (not pinned on the plan yet, say): the room keeps its name.
+    snapshot["proxies"][0].update(other_floor=False, floor="Main", x=-30.0, y=-30.0)
+    assert _texts(render_svg(snapshot)).count("Kitchen") == 2
+
     # Over a floor plan image the rooms are left clear, to show the image.
     both = render_svg(snapshot | {"background": _background()}, "data:image/png;base64,AAAA")
     assert 'class="room" fill-opacity="0"' in both

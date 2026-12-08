@@ -34,7 +34,7 @@ real HA registries to be deterministic):
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 
@@ -283,6 +283,44 @@ def test_rebuild_scanner_list_rebuilds_on_change() -> None:
     coord._async_manage_repair_scanners_without_areas.assert_called_once()
     reported = coord._async_manage_repair_scanners_without_areas.call_args.args[0]
     assert reported == ["scanner-one [aa:bb:cc:dd:ee:ff]"]
+
+
+def test_a_forced_rebuild_reads_a_known_scanners_room_again() -> None:
+    """A scanner moved to another room in Home Assistant is still the same scanner: only ``force`` re-reads it."""
+    coord = _bare_coordinator()
+    coord._scanners_without_areas = []
+    hascanner = _HashableScanner(source="AA:BB:CC:DD:EE:FF")
+    coord._hascanners = {hascanner}
+
+    scanner = MagicMock()
+    scanner.address = "aa:bb:cc:dd:ee:ff"
+    scanner.is_scanner = True
+    scanner.area_id, scanner.area_name = "workshop", "Workshop"
+
+    def moved() -> None:
+        scanner.area_id, scanner.area_name = "media_room", "Media Room"
+
+    scanner.async_as_scanner_resolve_device_entries.side_effect = moved
+    coord._get_or_create_device = MagicMock(return_value=scanner)
+
+    # A tag this scanner hears (and another scanner hears too).
+    here = SimpleNamespace(scanner_address=scanner.address, area_id="workshop", area_name="Workshop")
+    there = SimpleNamespace(scanner_address="11:22:33:44:55:66", area_id="kitchen", area_name="Kitchen")
+    coord.devices = {"tag": SimpleNamespace(is_scanner=False, adverts={"a": here, "b": there})}
+
+    with patch(
+        "custom_components.bermuda.coordinator.bluetooth.async_current_scanners",
+        return_value={hascanner},
+    ):
+        coord._refresh_scanners()
+        scanner.async_as_scanner_resolve_device_entries.assert_not_called()  # nothing came or went
+        assert here.area_name == "Workshop"
+
+        coord._refresh_scanners(force=True)
+
+    scanner.async_as_scanner_resolve_device_entries.assert_called_once_with()
+    assert (here.area_id, here.area_name) == ("media_room", "Media Room")  # its readings went with it
+    assert (there.area_id, there.area_name) == ("kitchen", "Kitchen")
 
 
 def test_rebuild_scanner_list_no_repair_when_area_set() -> None:
@@ -629,6 +667,7 @@ def test_update_metadevices_severs_source_on_uuid_change() -> None:
 def _make_gather_coordinator():
     coord = _bare_coordinator()
     coord._scanner_init_pending = False
+    coord._refresh_scanners = MagicMock()  # the roster check that opens every pass
     coord.stamp_last_update_started = 1_000_000.0
     return coord
 
@@ -642,6 +681,11 @@ def test_gather_advert_data_forces_refresh_when_pending() -> None:
 
     coord._async_gather_advert_data()  # returns None; gathering is a side-effect-only pass
     coord._refresh_scanners.assert_called_once_with(force=True)
+
+    # The full re-read is done once: the next pass is back to the quick check.
+    assert coord._scanner_init_pending is False
+    coord._async_gather_advert_data()
+    assert coord._refresh_scanners.call_args_list == [call(force=True), call(force=False)]
 
 
 def test_gather_advert_data_processes_fresh_advert() -> None:
@@ -730,8 +774,8 @@ def test_gather_advert_data_recovers_missing_scanner_device() -> None:
     coord._get_or_create_device = MagicMock()
 
     coord._async_gather_advert_data()  # returns None; gathering is a side-effect-only pass
-    # Refresh attempted once when the scanner was first missing.
-    coord._refresh_scanners.assert_called_once_with(force=True)
+    # After the quick check that opens the pass, a full refresh when the scanner was first missing.
+    assert coord._refresh_scanners.call_args_list == [call(force=False), call(force=True)]
     # No adverts processed for an unresolved scanner.
     coord._get_or_create_device.assert_not_called()
 

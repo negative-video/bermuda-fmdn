@@ -804,9 +804,11 @@ class BermudaDataUpdateCoordinator(
         if not hasattr(self, "_seen_this_cycle"):
             self._seen_this_cycle = set()
 
-        # Initialise ha_scanners if we haven't already
-        if self._scanner_init_pending:
-            self._refresh_scanners(force=True)
+        # Keep our scanners in step with Home Assistant's. This is quick unless one came
+        # or went; when the device registry said something changed (a scanner's room,
+        # its name) every scanner is read again, once.
+        pending, self._scanner_init_pending = self._scanner_init_pending, False
+        self._refresh_scanners(force=pending)
 
         for ha_scanner in self._hascanners:
             # Create / Get the BermudaDevice for this scanner

@@ -96,15 +96,15 @@ class BermudaScannerMixin:
         Rebuild Bermuda's internal list of scanners.
 
         Called on every update (via _refresh_scanners) but exits *quickly*
-        *unless*:
-          - the scanner set has changed or
-          - force=True or
-          - self._force_full_scanner_init=True
+        unless the scanner set has changed or ``force`` is set.
+
+        ``force`` is for when the device registry says something about a scanner
+        changed (the room it is in, its name): the same scanners are read again.
         """
         # Public bluetooth API (2025.2+); replaces the private bluetooth manager.
         _new_ha_scanners = set(bluetooth.async_current_scanners(self.hass))
 
-        if _new_ha_scanners == self._hascanners:
+        if _new_ha_scanners == self._hascanners and not force:
             # No changes.
             return
 
@@ -122,11 +122,31 @@ class BermudaScannerMixin:
         for hascanner in self._hascanners:
             scanner_address = mac_norm(hascanner.source)
             bermuda_scanner = self._get_or_create_device(scanner_address)
+            known, was_in = bermuda_scanner.is_scanner, bermuda_scanner.area_id
             bermuda_scanner.async_as_scanner_init(hascanner)
+            if force and known:
+                # The scanner itself is the one we had (so init left it alone), but its
+                # room or name in Home Assistant may be new: read those again.
+                bermuda_scanner.async_as_scanner_resolve_device_entries()
+            if bermuda_scanner.area_id != was_in:
+                self._scanner_changed_room(bermuda_scanner)
 
             if bermuda_scanner.area_id is None:
                 _scanners_without_areas.append(f"{bermuda_scanner.name} [{bermuda_scanner.address}]")
         self._async_manage_repair_scanners_without_areas(_scanners_without_areas)
+
+    def _scanner_changed_room(self, scanner: BermudaDevice) -> None:
+        """
+        Tell every reading ``scanner`` made that the scanner is in another room now.
+
+        A reading remembers its scanner's room from when it was first heard, and a
+        device's room is taken from its nearest reading.
+        """
+        for device in self.devices.values():
+            for advert in device.adverts.values():
+                if advert.scanner_address == scanner.address:
+                    advert.area_id = scanner.area_id
+                    advert.area_name = scanner.area_name
 
     def _async_purge_removed_scanners(self) -> None:
         """Demotes any devices that are no longer scanners based on new self.hascanners."""

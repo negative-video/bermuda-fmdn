@@ -36,6 +36,12 @@ which the fork was taken from.
 * The floor plan menu entry is now "Floor plan image for the whole-house map". Its setting and the whole-house
   map are unchanged.
 
+### Fixed
+
+* **A proxy moved to another room in Home Assistant is in that room at once.** Bermuda only read a proxy's room
+  when the proxy first appeared, so a changed room (or name) took a restart to show, and devices near the proxy
+  stayed in its old room until then.
+
 ## [0.4.3] (2026-12-07)
 
 ### Fixed
