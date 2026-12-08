@@ -1,14 +1,12 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# Run the test suite the way CI does, with the coverage report (the 95% gate is set in pyproject.toml).
+set -euo pipefail
 
-# Create a virtual environment
-#python3 -m venv venv
-#source venv/bin/activate
-# Install requirements
-pip install -r requirements_test.txt
-# Run tests and get a summary of successes/failures and code coverage
-pytest --durations=10 --cov-report term-missing --cov=custom_components.bermuda tests --cov-fail-under=43
+cd "$(dirname "$0")/.."
 
-# Note that the github workflow runs:
-#
-# pytest --timeout=9 --durations=10 -n auto -p no:sugar tests
-# which doesn't care about coverage.
+PYTEST="pytest"
+if [ -x .venv/bin/pytest ]; then
+    PYTEST=".venv/bin/pytest"
+fi
+
+"$PYTEST" --timeout=9 --durations=10 -n auto -p no:sugar tests "$@"

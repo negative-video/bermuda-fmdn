@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermuda-fmdn)) numbers its own releases
+from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
+which the fork was taken from.
+
+## [0.3.0] (2026-12-07)
+
+### Added
+
+* **The map.** Bermuda measures how far apart the proxies are (from any Bluetooth device sitting beside one),
+  lays them out on a plan, and places every tracked device on it with an error radius.
+* `image.bermuda_global_map`: the plan as a picture, with positions as attributes.
+* Actions `bermuda.map`, `pin_proxy`, `unpin_proxy`, `flip_map` and `reset_map`.
+
+### Changed
+
+* The project is now maintained at negative-video/bermuda-fmdn; documentation and issue links point there.
+* Releases are cut by tagging (`scripts/release`); the unused release-please setup is gone.
+
+### Fixed
+
+* Device pickers and prompts show the name you gave a device in Home Assistant rather than Bermuda's own.
+
+## 0.1 to 0.2.7 (2026-10 to 2026-12, by slm020)
+
+* Google Find Hub tags followed as one device across address changes (needs GoogleFindMy-HA).
+* The room estimate: every proxy at once, evidence built up over time, doors between rooms, rooms without a
+  proxy, door sensors, empty-room evidence from presence sensors, each device's usual loudness per room.
+* Room learning for the whole house, with named spots and a Repairs prompt for poorly recognised devices.
+* Places (micro-locations) matched for every tracked device.
+* Guided distance calibration, and the reworked device picker (add, hide by kind, identify).
+
 ## [0.14.3](https://github.com/foXaCe/bermuda/compare/v0.14.2...v0.14.3) (2026-08-31)
 
 
