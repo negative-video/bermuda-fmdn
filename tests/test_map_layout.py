@@ -151,3 +151,13 @@ def test_pins_move_turn_scale_and_unmirror_the_plan():
     assert apply_pins(plan, {}) == plan
     # Pins that are all on one spot cannot turn or scale anything.
     assert apply_pins({"A": (0.0, 0.0), "B": (0.0, 0.0)}, {"A": (1.0, 1.0), "B": (1.0, 1.0)})["A"] == (1.0, 1.0)
+
+
+def test_a_plan_never_says_minus_zero():
+    # Three proxies that measure as a straight line, the middle one first by address: turning the
+    # plan onto the x axis used to leave "-0.0" behind, which showed up as "-0" on the Map screen.
+    metres = {frozenset(("a", "b")): 5.3, frozenset(("a", "c")): 5.7, frozenset(("b", "c")): 15.3}
+    plan = lay_out(["a", "b", "c"], lambda p, q: metres[frozenset((p, q))])
+    pinned = apply_pins(plan, {"a": (0.0, 0.0), "b": (0.0, -5.0)})
+    for x, y in [*plan.values(), *pinned.values()]:
+        assert "-0.0" not in (repr(x), repr(y))

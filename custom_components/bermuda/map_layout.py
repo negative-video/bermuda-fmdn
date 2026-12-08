@@ -194,7 +194,8 @@ def _standard_frame(order: Sequence[str], points: Mapping[str, tuple[float, floa
         moved = {name: (x * cos - y * sin, x * sin + y * cos) for name, (x, y) in moved.items()}
     off_axis = next((moved[name][1] for name in names[2:] if abs(moved[name][1]) > 1e-6), 1.0)
     flip = -1.0 if off_axis < 0 else 1.0
-    return {name: (round(x, 2), round(y * flip, 2)) for name, (x, y) in moved.items()}
+    # (+ 0.0 turns a rounded "-0.0" into plain zero, which is what gets shown and saved.)
+    return {name: (round(x, 2) + 0.0, round(y * flip, 2) + 0.0) for name, (x, y) in moved.items()}
 
 
 def lay_out(proxies: Sequence[str], distance: Callable[[str, str], float | None]) -> dict[str, tuple[float, float]]:
@@ -277,7 +278,7 @@ def apply_pins(
         moved = {}
         for name, (x, y) in out.items():
             z = a * (complex(x, -y) if flipped else complex(x, y)) + b
-            moved[name] = (round(z.real, 2), round(z.imag, 2))
+            moved[name] = (round(z.real, 2) + 0.0, round(z.imag, 2) + 0.0)
         out = moved
     out.update({name: (float(x), float(y)) for name, (x, y) in pins.items()})
     return out
