@@ -585,6 +585,13 @@ class BermudaMapPanel extends HTMLElement {
     return room ? room.name : "";
   }
 
+  /** The Home Assistant area that room is (by its name, or as the scan's rooms setting says), if it is one. */
+  _areaAt(x, y) {
+    const here = this._here_;
+    const room = here && here.walls ? here.walls.rooms.find((one) => inside(x, y, one.outline)) : null;
+    return (room && room.area) || "";
+  }
+
   _tracked(address) {
     return (this._data.tracked || []).find((device) => device.address === address) || null;
   }
@@ -862,7 +869,7 @@ class BermudaMapPanel extends HTMLElement {
       for (const room of walls.rooms) {
         // a proxy with the room's name standing in it is the room's name already
         const named = this._data.proxies.some((proxy) => {
-          const at = this._mine(proxy) && proxy.area === room.name ? this._at(proxy) : null;
+          const at = this._mine(proxy) && proxy.area === (room.area || room.name) ? this._at(proxy) : null;
           return at && inside(at[0] - shift[0], at[1] - shift[1], room.outline);
         });
         if (named) continue;
@@ -1096,11 +1103,15 @@ class BermudaMapPanel extends HTMLElement {
     const tracked = ask ? this._tracked(ask.address) : null;
     if (!ask || !tracked) return "";
     const room = this._roomAt(ask.x, ask.y);
+    const area = this._areaAt(ask.x, ask.y);
+    const teach = area
+      ? `<label class="check"><input type="checkbox" data-teach ${this._teach ? "checked" : ""}> <span>With <i>It is here now</i>, also teach Bermuda ${esc(area)} from this spot (leave it there for up to five minutes)</span></label>`
+      : `<p>With <i>It is here now</i>, no room is taught from this spot: ${room ? `${esc(room)} is not one of your areas` : "it is not in a scanned room"}.</p>`;
     return (
       `<div class="card ask"><b>${esc(tracked.name)}</b> at x ${this._n(ask.x)}, y ${this._n(ask.y)} ${this._units.name}${room ? `, in ${esc(room)}` : ""}.` +
       `<p><b>It stays here</b>: it never moves (a TV, a relay, a base station). The map shows it there, and every reading of it helps to calibrate the distances.</p>` +
       `<p><b>It is here now</b>: you have just set it down on that spot (a phone). Bermuda listens to it there for ${this._data.here_seconds || 40} seconds; leave it still.</p>` +
-      `<label class="check"><input type="checkbox" data-teach ${this._teach ? "checked" : ""}> <span>With <i>It is here now</i>, also teach Bermuda ${room ? esc(room) : "the room"} from this spot (leave it there for up to five minutes)</span></label>` +
+      teach +
       `<div class="buttons"><button class="main" data-stay>It stays here</button><button class="main" data-here>It is here now</button><button class="small" data-cancel>Cancel</button></div></div>`
     );
   }

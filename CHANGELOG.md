@@ -9,6 +9,23 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.6.5] (2026-12-08)
+
+### Added
+
+- **A scanned room can be said to be one of your areas when the scan calls it something else.** A scan's "Master
+  Bedroom" is not the area "Bedroom" by name, so a phone set down there with *It is here now* taught no room.
+  `bermuda.set_map_walls` now takes `rooms` (scanned floor, then room and area), the answer lists such rooms under
+  `rooms_as`, and the map page says which area a spot will teach, or that it will teach none and why.
+
+### Fixed
+
+- **Scanning more rooms no longer moves the whole drawing under your pins.** The top-left corner of everything
+  scanned is the plan's (0, 0), so a room scanned above or to the left of the rest moved every wall, while pinned
+  proxies and fixed devices stayed where they were: in one home, 35 cm off their walls. The corner a scan had when
+  it was imported is now kept for as long as the file keeps its name; new rooms beyond it are drawn above or left
+  of (0, 0). A scan imported before this version keeps its corner from the next time it is imported.
+
 ## [0.6.4] (2026-12-08)
 
 ### Fixed

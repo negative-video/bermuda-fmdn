@@ -493,7 +493,7 @@
       },
       "map_walls_floors": {
         "title": "Scanned floor plan: which floor is which",
-        "description": "The file holds these floors:\n\n{found}\n\nFor each, pick the floor of your home it is. Bermuda has paired them by their room names where it could.\n\nAll floors share one set of coordinates, with the top-left corner of everything scanned at 0, 0. If the scanning app put a floor apart from the others, move it here by **x, y** metres (x to the right, y down) until a spot directly above another has the same place on both maps; the faint proxies from other floors on each floor's map show whether they line up."
+        "description": "The file holds these floors:\n\n{found}\n\nFor each, pick the floor of your home it is. Bermuda has paired them by their room names where it could.\n\nAll floors share one set of coordinates, with the top-left corner of everything scanned at 0, 0. (Importing the same file again after scanning more rooms keeps every wall where it was.) If the scanning app put a floor apart from the others, move it here by **x, y** metres (x to the right, y down) until a spot directly above another has the same place on both maps; the faint proxies from other floors on each floor's map show whether they line up."
       },
       "map_background": {
         "title": "Floor plan image: whole house",
@@ -842,6 +842,10 @@
         "offsets": {
           "name": "Move floors",
           "description": "Moves a scanned floor that the app placed apart from the others: scanned floor name, then x and y in metres."
+        },
+        "rooms": {
+          "name": "Rooms",
+          "description": "Which area of your home a scanned room is, when the room's name in the scan is not the area's: scanned floor name, then each room's name and your area's name (or nothing, to go by the room's own name again)."
         }
       }
     },

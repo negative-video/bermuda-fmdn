@@ -424,6 +424,16 @@ set_map_walls:
       example: '{"2nd Floor": [1.5, 0]}'
       selector:
         object:
+    rooms:
+      name: Rooms
+      description: >-
+        Which area of your home a scanned room is, when the room's name in the scan is not the
+        area's: scanned floor name, then each room's name and your area's name (or nothing, to
+        go by the room's own name again).
+      required: false
+      example: '{"2nd Floor": {"Master Bedroom": "Bedroom"}}'
+      selector:
+        object:
 
 set_map_floor_height:
   name: Set the height between floors

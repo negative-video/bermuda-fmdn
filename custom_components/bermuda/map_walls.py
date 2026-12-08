@@ -81,6 +81,7 @@ class ScannedFloor:
     rooms: tuple[Room, ...]
     walls: tuple[Wall, ...]
     openings: tuple[Opening, ...]
+    corner: tuple[float, float] = (0.0, 0.0)  # the place in the file's own coordinates that was made (0, 0)
 
     def points(self) -> list[tuple[float, float]]:
         """Every corner and wall end on the floor."""
@@ -111,7 +112,20 @@ class ScannedFloor:
             ),
             tuple(Wall(*at(w.x1, w.y1), *at(w.x2, w.y2), w.thickness) for w in self.walls),
             tuple(Opening(o.kind, *at(o.x1, o.y1), *at(o.x2, o.y2)) for o in self.openings),
+            self.corner,
         )
+
+    def anchored(self, corner: tuple[float, float]) -> ScannedFloor:
+        """
+        The same floor with another place of the file as its (0, 0).
+
+        A scan that grew upwards or to the left has a new top-left corner. Anchored to the corner
+        it had before, every wall is where it was drawn then, and what was put down on the drawing
+        (pins, fixed devices, spots) still sits right; the new rooms are left of or above nought.
+        """
+        if corner == self.corner:
+            return self
+        return replace(self.moved(self.corner[0] - corner[0], self.corner[1] - corner[1]), corner=corner)
 
     def drawing(self) -> dict[str, Any]:
         """The floor as plain lists and numbers, for the map snapshot and the picture."""
@@ -233,6 +247,8 @@ def parse_fml(text: str | bytes) -> list[ScannedFloor]:
     """
     Read an FML file's text into its floors, in metres, top-left corner of the whole scan at (0, 0).
 
+    Each floor says where that corner is in the file's own coordinates (``corner``), so a later
+    export of a scan that grew can be anchored to the corner it had before (``anchored``).
     Floors keep the order they have in the file. Floors with nothing drawn on them are left out,
     and two floors by one name are told apart by a number after the second.
     """
@@ -266,7 +282,11 @@ def parse_fml(text: str | bytes) -> list[ScannedFloor]:
         named = replace(floor, name=floor.name if names[floor.name] == 1 else f"{floor.name} ({names[floor.name]})")
         shifted = named.moved(-left, -top)
         placed.append(
-            replace(shifted, rooms=tuple(replace(room, label=label_point(room.outline)) for room in shifted.rooms))
+            replace(
+                shifted,
+                rooms=tuple(replace(room, label=label_point(room.outline)) for room in shifted.rooms),
+                corner=(round(left, 4), round(top, 4)),
+            )
         )
     return placed
 

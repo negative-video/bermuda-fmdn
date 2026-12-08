@@ -123,6 +123,29 @@ def test_a_scan_is_read_in_metres_with_its_corner_at_nought():
     ]
 
 
+def test_a_scan_that_grew_can_be_anchored_to_the_corner_it_had():
+    ground, first = parse_fml(fml_text())
+    assert ground.corner == first.corner == (-1.0, -2.0)  # in the file's own coordinates, metres
+    assert ground.anchored((-1.0, -2.0)) is ground
+    assert ground.moved(3, 3).corner == (-1.0, -2.0)
+
+    house = fml_house()
+    house["floors"][1]["designs"][0]["areas"].append(
+        {"name": "Balcony", "poly": _corners((-250, -200), (-100, -200), (-100, 100), (-250, 100))}
+    )
+    grown, up = parse_fml(json.dumps(house))
+    assert grown.corner == (-2.5, -2.0)
+    assert grown.rooms[0].outline[0] == (1.5, 0.0)  # the kitchen, pushed along by the balcony upstairs
+    back = grown.anchored(ground.corner)
+    assert (back.corner, back.rooms, back.walls, back.openings) == (
+        (-1.0, -2.0),
+        ground.rooms,
+        ground.walls,
+        ground.openings,
+    )
+    assert up.anchored(ground.corner).rooms[1].outline[0] == (-1.5, 0.0)
+
+
 def test_a_floor_can_be_moved_and_is_handed_on_as_plain_numbers():
     ground = parse_fml(fml_text())[0].moved(1.5, -2.0)
     assert ground.bounds() == (1.5, -2.0, 11.5, 4.0)

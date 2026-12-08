@@ -329,9 +329,31 @@ async def test_scanned_floor_plan_from_the_screen(hass, setup_bermuda_entry, coo
     assert entry.options[CONF_MAP_WALLS] == {
         "path": path,
         "floors": {"Ground": {"floor": None, "x": 0.0, "y": 0.0}, "First": {"floor": "upstairs", "x": 1.5, "y": -2.0}},
+        "corner": [-1.0, -2.0],
     }
     await hass.async_block_till_done(wait_background_tasks=True)
     assert entry.runtime_data.coordinator.map_walls["upstairs"].bounds() == (1.5, -2.0, 5.5, 1.0)
+
+    # Which area a room was said to be (with the action) is shown, and stays when the screen saves the same file.
+    said = {"Ground": {"Lounge": "kitchen", "Hall": "kitchen"}, "First": {"Bedroom": "kitchen"}}
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_MAP_WALLS: {**entry.options[CONF_MAP_WALLS], "rooms": said}}
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    flows, result = await _open_map(hass, entry, "map_walls")
+    result = await flows.async_configure(result["flow_id"], user_input={"path": path})
+    found = result["description_placeholders"]["found"]
+    assert "- **Ground**: rooms that are areas of yours: Kitchen, Lounge (your Kitchen)" in found
+    assert "- **First**: rooms that are areas of yours: Bedroom (your Kitchen)" in found
+    result = await flows.async_configure(
+        result["flow_id"],
+        user_input={"Ground": "leave_out", "First": "upstairs", "First: move by x, y": "1.5, -2"},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    kept = {"Ground": {"Lounge": "kitchen"}, "First": {"Bedroom": "kitchen"}}  # the scan has no "Hall"
+    assert entry.options[CONF_MAP_WALLS]["rooms"] == kept
+    assert entry.options[CONF_MAP_WALLS]["corner"] == [-1.0, -2.0]
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     # The menu says what is drawn; the screens open on what was saved.
     flows, result = await _open_map(hass, entry)

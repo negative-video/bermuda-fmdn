@@ -203,13 +203,23 @@ data:
     1st Floor: Main Floor
   offsets:                 # only when the app put a floor apart from the others
     2nd Floor: [1.5, 0]
+  rooms:                   # only for rooms whose name in the scan is not your area's name
+    2nd Floor:
+      Master Bedroom: Bedroom
 ```
 
-One file holds every floor. The top-left corner of everything scanned is the plan's (0, 0), and every floor is
-moved by the same amount, so floors that line up in the scan line up on the maps. Each scanned floor gets its own
-map at once, even before a proxy is known there: drag your proxies onto it on the
-[map page](#the-map-page). A half-finished scan is fine. Scan more rooms later, export under the same file name, and
-upload it again: the pairing and any moves you made are kept.
+Rooms are matched to your areas by name ("Master-Bath" and "master bath" are the same name). A room the scan calls
+something else can be said to be an area with `rooms`: scanned floor, then the room's name and the area's. The room
+keeps its scanned name on the drawing; the area is what [a spot in it teaches](#known-places). Leave the area empty
+to go by the room's own name again. There is no screen for this yet: it is set with the action.
+
+One file holds every floor. The top-left corner of everything scanned is the plan's (0, 0) when the file is first
+imported, and every floor is moved by the same amount, so floors that line up in the scan line up on the maps. Each
+scanned floor gets its own map at once, even before a proxy is known there: drag your proxies onto it on the [map
+page](#the-map-page). A half-finished scan is fine. Scan more rooms later, export under the same file name, and upload
+it again: the pairing, the rooms' areas and any moves you made are kept, and every wall stays where it was drawn, with
+your pins and fixed devices still in place. Rooms scanned above or to the left of everything there was are drawn above
+or left of (0, 0). A file under another name starts afresh.
 
 The scan is drawn on the floors' own maps, not on the whole-house map, where the floors lie on top of each other.
 A floor can have a picture as well; the walls are then drawn over it. For now the walls are only a drawing:
@@ -286,8 +296,8 @@ really is, and say which it is:
   **Take off** makes it an ordinary device again.
 - **It is here now**, for something you have just set down on that spot, such as a phone. Bermuda listens to it
   there for 40 seconds and keeps the result as a *spot*. If the spot is inside a scanned room that is a Home
-  Assistant area, the same visit also starts [room learning](#room-learning) for that room (untick the box if
-  you do not want that); leave the phone there until it says the room was taught. Do this in a few places, near
+  Assistant area (by its name, or because [you said which area it is](#a-scanned-floor-plan)), the same visit
+  also starts [room learning](#room-learning) for that area (untick the box if you do not want that); leave the phone there until it says the room was taught. Do this in a few places, near
   a proxy and far from it, and in each room that gets confused with its neighbour.
 
 **Distances from known places** at the bottom of the list then shows what all of that says: the fade rate of your
@@ -600,6 +610,8 @@ Read a position off the map in a template (metres, with the error radius):
 | Distances look wrong | Put devices at [known places](#known-places) on the map page, or run [Calibrate distances](#calibrating-distances). |
 | Nothing can be dragged on the Bermuda Map page | Only an administrator can move things, and only [tracked devices](#choosing-what-to-track) are listed. |
 | "Distances from known places" stays empty | It needs a pinned proxy that hears a device put down at a place: pin the proxies first, then give it a minute. |
+| A spot on the map page teaches no room | The scanned room's name is not one of your areas' names. Say which area it is with `rooms` in [`bermuda.set_map_walls`](#a-scanned-floor-plan). |
+| Pins sit beside their walls after a new scan was loaded | The file had another name, so it was drawn from its own corner. Keep one file name from then on; this once, drag each pin and fixed device back to its place. |
 | A device flips between rooms | Set its Mobility type to *Stationary*, [teach the rooms](#room-learning), tick the [doors](#rooms), or move a proxy. |
 | A device is not in the Add devices list | It may be hidden (Manage → Hidden devices), out of range, or changing its address (see [First steps](#first-steps)). |
 | The map says "No plan yet" | It is still measuring. Leave a phone beside each proxy for a couple of minutes, or [pin](#the-map) the proxies. |

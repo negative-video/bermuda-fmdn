@@ -40,13 +40,12 @@ from .const import (
     DOMAIN,
 )
 from .map_calibrate import MIN_READINGS, Observation, Proposal, propose
-from .map_walls import plain
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from homeassistant.core import HomeAssistant
-    from homeassistant.helpers.area_registry import AreaRegistry
+    from homeassistant.helpers.area_registry import AreaEntry, AreaRegistry
     from homeassistant.helpers.floor_registry import FloorRegistry
     from homeassistant.helpers.storage import Store
 
@@ -79,6 +78,7 @@ class BermudaMapKnownMixin:
 
         def map_pins(self) -> dict[str, tuple[float, float]]: ...  # noqa: D102
         def map_floor_height(self) -> float: ...  # noqa: D102
+        def map_room_area(self, floor_id: str, room: str) -> AreaEntry | None: ...  # noqa: D102
         def start_training(  # noqa: D102
             self, device: BermudaDevice, area_id: str, *, replace: bool = False, label: str = ""
         ) -> dict[str, Any]: ...
@@ -167,7 +167,7 @@ class BermudaMapKnownMixin:
         floor_id = self._known_floor(floor_id)
         drawn = self.map_walls.get(floor_id) if floor_id else None
         room = drawn.room_at(x, y) if drawn is not None else None
-        area = next((a for a in self.ar.async_list_areas() if room and plain(a.name) == plain(room.name)), None)
+        area = self.map_room_area(floor_id, room.name) if floor_id and room else None
         self.map_here_stop()
         if teach and area is not None:
             self.start_training(device, area.id, label=f"Map {x:.1f}, {y:.1f}")

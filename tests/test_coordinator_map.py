@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -38,7 +39,8 @@ from custom_components.bermuda.map_background import BackgroundError
 from custom_components.bermuda.map_layout import MIN_SAMPLES
 from custom_components.bermuda.map_walls import MAX_BYTES
 from tests.test_map_background import png
-from tests.test_map_walls import fml_text
+from custom_components.bermuda.map_walls import parse_fml
+from tests.test_map_walls import _corners, fml_house, fml_text
 
 A, B, C = "11:11:11:11:11:11", "22:22:22:22:22:22", "33:33:33:33:33:33"
 MAP_ENTITY = "image.bermuda_global_map"
@@ -636,6 +638,7 @@ async def test_a_scanned_floor_plan_is_drawn_on_each_floors_map(hass, setup_berm
                     "floor_id": "main_floor",
                     **still,
                     "rooms": ["Kitchen", "Lounge"],
+                    "rooms_as": {},
                     "rooms_not_areas": [],
                 },
                 {
@@ -644,6 +647,7 @@ async def test_a_scanned_floor_plan_is_drawn_on_each_floors_map(hass, setup_berm
                     "floor_id": "upstairs",
                     **still,
                     "rooms": ["Bedroom"],
+                    "rooms_as": {},
                     "rooms_not_areas": [],
                 },
             ],
@@ -652,6 +656,7 @@ async def test_a_scanned_floor_plan_is_drawn_on_each_floors_map(hass, setup_berm
     assert entry.options[CONF_MAP_WALLS] == {
         "path": home,
         "floors": {"Ground": {"floor": "main_floor", **still}, "First": {"floor": "upstairs", **still}},
+        "corner": [-1.0, -2.0],  # where the drawings' (0, 0) is in the file
     }
 
     live = entry.runtime_data.coordinator
@@ -723,6 +728,118 @@ async def test_scanned_floors_can_be_paired_and_moved_by_hand(hass, setup_bermud
     ]
 
 
+async def test_a_scan_that_grew_is_still_drawn_where_it_was(hass, setup_bermuda_entry, coordinator, plans, home):
+    entry = setup_bermuda_entry
+    await _set_walls(hass, {"path": home})
+    live = entry.runtime_data.coordinator
+    kitchen = live.map_walls["main_floor"].rooms[0].outline
+    assert kitchen[0] == (0.0, 0.0)
+
+    # A porch is scanned, up and to the left of everything there was: the file's top-left corner is another now.
+    house = fml_house()
+    house["floors"][0]["designs"][1]["areas"].append(
+        {"name": "Porch", "poly": _corners((-300, -400), (-100, -400), (-100, -200), (-300, -200))}
+    )
+    Path(home).write_text(json.dumps(house))
+    assert parse_fml(json.dumps(house))[0].rooms[0].outline[0] == (2.0, 2.0)  # where the kitchen would be drawn
+
+    # Bermuda starting again (nobody imported anything): every wall is where it was, the porch left of and above nought.
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    live = entry.runtime_data.coordinator
+    assert live.map_walls["main_floor"].rooms[0].outline == kitchen
+    assert live.map_walls["main_floor"].bounds() == (-2.0, -2.0, 10.0, 6.0)
+    assert live.map_walls["upstairs"].rooms[0].outline[0] == (0.0, 0.0)  # every floor alike
+
+    # The same file imported again: the same, and moved floors are moved from there.
+    await _set_walls(hass, {"path": home, "offsets": {"Ground": [1, 0]}})
+    assert entry.options[CONF_MAP_WALLS]["corner"] == [-1.0, -2.0]
+    live = entry.runtime_data.coordinator
+    assert live.map_walls["main_floor"].rooms[0].outline[0] == (1.0, 0.0)
+    assert [room.name for room in live.map_walls["main_floor"].rooms] == ["Kitchen", "Lounge", "Porch"]
+    live.map_place(offsets={"main_floor": [0.0, 0.0]})  # dragged back on the page
+    assert live.map_walls["main_floor"].rooms[0].outline == kitchen
+    assert entry.options[CONF_MAP_WALLS]["corner"] == [-1.0, -2.0]
+
+    # Another file is drawn from its own corner. A saved corner that makes no sense is passed over.
+    (plans / "again.fml").write_text(json.dumps(house))
+    await _set_walls(hass, {"path": str(plans / "again.fml")})
+    assert entry.options[CONF_MAP_WALLS]["corner"] == [-3.0, -4.0]
+    assert entry.runtime_data.coordinator.map_walls["main_floor"].rooms[0].outline[0] == (2.0, 2.0)
+    for nonsense in ("far", [1], ["a", "b"], [float("inf"), 0]):
+        entry.runtime_data.coordinator.options[CONF_MAP_WALLS] = {"path": home, "corner": nonsense}
+        assert entry.runtime_data.coordinator.map_walls_corner() is None
+
+
+async def test_a_scanned_room_can_be_said_to_be_an_area_of_another_name(
+    hass, setup_bermuda_entry, coordinator, plans, home
+):
+    entry = setup_bermuda_entry
+    areas = ar.async_get(hass)
+    areas.async_delete(areas.async_get_area_by_name("Lounge").id)  # the scan's "Lounge" is no area of the home's now
+    den = areas.async_create("Sitting-Room", floor_id="main_floor")
+
+    def rooms(response):
+        return [(f["scan_floor"], f["rooms"], f["rooms_as"], f["rooms_not_areas"]) for f in response["walls"]["floors"]]
+
+    assert rooms(await _set_walls(hass, {"path": home})) == [
+        ("Ground", ["Kitchen"], {}, ["Lounge"]),
+        ("First", ["Bedroom"], {}, []),
+    ]
+    live = entry.runtime_data.coordinator
+    assert live.map_room_area("main_floor", "Lounge") is None
+    assert [room["area"] for room in live.map_page()["floors"][0]["walls"]["rooms"]] == ["Kitchen", None]
+
+    with pytest.raises(ServiceValidationError, match="no floor called 'Cellar'"):
+        await _set_walls(hass, {"path": home, "rooms": {"Cellar": {"Lounge": "Sitting-Room"}}})
+    with pytest.raises(
+        ServiceValidationError, match=r"'Ground' has no room called 'Pantry' \(its rooms: Kitchen, Lounge\)"
+    ):
+        await _set_walls(hass, {"path": home, "rooms": {"Ground": {"Pantry": "Sitting-Room"}}})
+    with pytest.raises(ServiceValidationError, match=r"'Snug' is not an area in Home Assistant \(areas: Bedroom, "):
+        await _set_walls(hass, {"path": home, "rooms": {"Ground": {"Lounge": "Snug"}}})
+    assert "rooms" not in entry.options[CONF_MAP_WALLS]
+
+    # Names are taken as loosely as everywhere else; the area is kept by its id, so renaming it changes nothing.
+    said = await _set_walls(hass, {"path": home, "rooms": {"ground": {"lounge": "sitting room"}}})
+    assert rooms(said) == [("Ground", ["Kitchen"], {"Lounge": "Sitting-Room"}, []), ("First", ["Bedroom"], {}, [])]
+    assert entry.options[CONF_MAP_WALLS]["rooms"] == {"Ground": {"Lounge": den.id}}
+    live = entry.runtime_data.coordinator
+    assert live.map_room_area("main_floor", "Lounge").id == den.id
+    assert live.map_room_area("main_floor", "Kitchen").name == "Kitchen"
+    assert live.map_room_area("attic", "Lounge") is None  # nothing is drawn there, and no area is called that
+    drawn = live.map_page()["floors"][0]["walls"]["rooms"]
+    assert [(room["name"], room["area"]) for room in drawn] == [("Kitchen", "Kitchen"), ("Lounge", "Sitting-Room")]
+    assert [room["area"] for room in live.map_page()["floors"][1]["walls"]["rooms"]] == ["Bedroom"]
+
+    # Moving the floor on the page, or importing the same file again, keeps what was said.
+    live.map_place(offsets={"main_floor": [1.0, 0.0]})
+    assert entry.options[CONF_MAP_WALLS]["rooms"] == {"Ground": {"Lounge": den.id}}
+    assert rooms(await _set_walls(hass, {"path": home}))[0] == ("Ground", ["Kitchen"], {"Lounge": "Sitting-Room"}, [])
+    assert entry.options[CONF_MAP_WALLS]["floors"]["Ground"]["x"] == 1.0
+
+    # An area deleted since counts for nothing: the room goes by its own name again.
+    areas.async_delete(den.id)
+    live = entry.runtime_data.coordinator
+    assert live.map_room_area("main_floor", "Lounge") is None
+    assert rooms(await _set_walls(hass, {"path": home}))[0] == ("Ground", ["Kitchen"], {}, ["Lounge"])
+    assert "rooms" not in entry.options[CONF_MAP_WALLS]
+    snug = areas.async_create("Lounge")
+    assert entry.runtime_data.coordinator.map_room_area("main_floor", "Lounge").id == snug.id
+
+    # Said of two rooms, then taken back for one; nothing: by its name again.
+    await _set_walls(hass, {"path": home, "rooms": {"Ground": {"Lounge": "Bedroom"}, "First": {"Bedroom": "kitchen"}}})
+    assert entry.options[CONF_MAP_WALLS]["rooms"] == {"Ground": {"Lounge": "bedroom"}, "First": {"Bedroom": "kitchen"}}
+    back = await _set_walls(hass, {"path": home, "rooms": {"Ground": {"Lounge": None, "Kitchen": None}}})
+    assert rooms(back) == [("Ground", ["Kitchen", "Lounge"], {}, []), ("First", [], {"Bedroom": "Kitchen"}, [])]
+    assert entry.options[CONF_MAP_WALLS]["rooms"] == {"First": {"Bedroom": "kitchen"}}
+
+    # Another file starts from nothing.
+    (plans / "again.fml").write_text(fml_text())
+    assert rooms(await _set_walls(hass, {"path": str(plans / "again.fml")}))[1] == ("First", ["Bedroom"], {}, [])
+    assert "rooms" not in entry.options[CONF_MAP_WALLS]
+
+
 async def test_a_saved_scan_copes_with_what_changed_since(hass, setup_bermuda_entry, plans, home, caplog):
     entry = setup_bermuda_entry
 
@@ -744,6 +861,13 @@ async def test_a_saved_scan_copes_with_what_changed_since(hass, setup_bermuda_en
     assert {floor_id: floor.name for floor_id, floor in live.map_walls.items()} == {"upstairs": "First"}
     live = await saved({"path": home, "floors": ["Ground"]})
     assert set(live.map_walls) == {"main_floor", "upstairs"}
+    assert live.map_walls_rooms() == {}
+    live = await saved({"path": home, "rooms": "nonsense"})
+    assert live.map_walls_rooms() == {}
+    # A room the scan no longer has, or said to be nothing, is passed over.
+    live = await saved({"path": home, "rooms": {"Ground": ["Lounge"], "First": {"Bedroom": None, "Study": "kitchen"}}})
+    assert live.map_walls_rooms() == {"First": {"Study": "kitchen"}}
+    assert [room["area"] for room in live.map_page()["floors"][1]["walls"]["rooms"]] == ["Bedroom"]
     live = await saved("home.fml")
     assert live.map_walls_setting() is None
     assert live.map_walls == {}

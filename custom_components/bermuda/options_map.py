@@ -390,8 +390,19 @@ class MapFlowMixin(OptionsFlow):
             return self.async_abort(reason="no_floors")
         # The same file read again (after scanning more rooms, say) starts from what was settled before.
         saved = coordinator.map_walls_setting()
-        chosen = {name: value for name, value in saved[1].items() if value[0]} if saved and saved[0] == path else {}
+        same = saved is not None and saved[0] == path
+        chosen = {name: value for name, value in saved[1].items() if value[0]} if saved and same else {}
         assigned = coordinator.map_walls_assign(scan, chosen)
+        # Which area a room was said to be (the action's ``rooms``) stays too, for the rooms the scan still has.
+        rooms = {
+            floor.name: {
+                room: area
+                for room, area in coordinator.map_walls_rooms().get(floor.name, {}).items()
+                if same and any(one.name == room for one in floor.rooms)
+            }
+            for floor in scan
+        }
+        rooms = {floor: said for floor, said in rooms.items() if said}
         errors: dict[str, str] = {}
         if user_input is not None:
             new: dict[str, dict[str, Any]] = {}
@@ -411,20 +422,23 @@ class MapFlowMixin(OptionsFlow):
                         coordinator._map_keep_upload,  # noqa: SLF001 (as the action does)
                         self._map_walls_upload,
                     )
-                self.options[CONF_MAP_WALLS] = {"path": path, "floors": new}
+                corner = coordinator.map_walls_kept_corner(path, scan)
+                self.options[CONF_MAP_WALLS] = {"path": path, "floors": new, "corner": corner} | (
+                    {"rooms": rooms} if rooms else {}
+                )
                 return await self._update_options()
         options = [SelectOptionDict(value=floor.floor_id, label=floor.name) for floor in floors]
         options.append(SelectOptionDict(value=LEAVE_OUT, label="Leave this floor out"))
         schema: dict[Any, Any] = {}
         found = []
-        for floor, report in zip(scan, coordinator.map_walls_report(scan, assigned), strict=True):
+        for floor, report in zip(scan, coordinator.map_walls_report(scan, assigned, rooms), strict=True):
             floor_id, x, y = assigned[floor.name]
             picked = (user_input or {}).get(floor.name) or floor_id or LEAVE_OUT
             moved = (user_input or {}).get(f"{floor.name}{MOVE_BY}") or f"{x:g}, {y:g}"
             schema[vol.Required(floor.name, default=picked)] = self._list_selector(options, multiple=False)
             schema[vol.Optional(f"{floor.name}{MOVE_BY}", description={"suggested_value": moved})] = TextSelector()
-            rooms = ", ".join(report["rooms"]) or "none"
-            line = f"- **{floor.name}**: rooms that are areas of yours: {rooms}"
+            are = [*report["rooms"], *(f"{room} (your {area})" for room, area in report["rooms_as"].items())]
+            line = f"- **{floor.name}**: rooms that are areas of yours: {', '.join(are) or 'none'}"
             if report["rooms_not_areas"]:
                 line += f"; other rooms: {', '.join(report['rooms_not_areas'])}"
             found.append(line)

@@ -7,6 +7,7 @@ from collections import deque
 
 import pytest
 from bluetooth_data_tools import monotonic_time_coarse
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import floor_registry as fr
 from pytest_homeassistant_custom_component.common import async_mock_service
@@ -247,6 +248,19 @@ async def test_a_device_that_is_here_now_leaves_a_spot_and_teaches_its_room(
     await live._known_load()
     assert live.map_spots == []
     await hass.async_block_till_done()
+
+
+async def test_a_room_said_to_be_an_area_is_taught_as_that_area(hass, setup_bermuda_entry, coordinator, plans, home):  # noqa: F811
+    entry = setup_bermuda_entry
+    ar.async_get(hass).async_create("Sitting Room", floor_id="main_floor")
+    await _set_walls(hass, {"path": home, "rooms": {"Ground": {"Lounge": "Sitting Room"}}})
+    live, _kitchen, _bedroom, _lounge = await _house(hass, entry, home)  # the same file again: what was said stays
+    _device(live, PHONE, "Phone")
+
+    live.map_here_start(PHONE, 6.0, 1.5, "main_floor")  # in the scanned lounge
+    here = live.map_page(plan=False)["here"]
+    assert (here["room"], here["teaching"]) == ("Sitting Room", True)
+    assert live.training_status(PHONE)["area_id"] == "sitting_room"
 
 
 def _strength(metres: float, power: float, hears: float, rate: float = 2.5) -> float:

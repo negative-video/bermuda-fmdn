@@ -61,8 +61,10 @@ from .map_walls import ScannedFloor, WallsError, check_size, load_walls, match_f
 from .position import Fix, PositionTracker, Reading
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse
-    from homeassistant.helpers.area_registry import AreaRegistry
+    from homeassistant.helpers.area_registry import AreaEntry, AreaRegistry
     from homeassistant.helpers.floor_registry import FloorEntry, FloorRegistry
 
     from . import BermudaConfigEntry
@@ -186,6 +188,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
                         vol.Optional("name"): cv.string,
                         vol.Optional("floors"): {cv.string: vol.Any(None, cv.string)},
                         vol.Optional("offsets"): {cv.string: vol.All([number], vol.Length(min=2, max=2))},
+                        vol.Optional("rooms"): {cv.string: {cv.string: vol.Any(None, cv.string)}},
                     }
                 ),
                 SupportsResponse.OPTIONAL,
@@ -235,7 +238,10 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         saved = self.map_walls_setting()
         if saved is not None:
             try:
-                self.map_walls_scan = await self.hass.async_add_executor_job(self._map_read_walls, saved[0])
+                scan = await self.hass.async_add_executor_job(self._map_read_walls, saved[0])
+                # Drawn from the corner the scan had when it was imported, however it has grown since.
+                corner = self.map_walls_corner()
+                self.map_walls_scan = [floor.anchored(corner) for floor in scan] if corner else scan
             except WallsError as err:
                 self.map_walls_problem = str(err)
                 _LOGGER.warning("The scanned floor plan is not shown: %s", err)
@@ -346,6 +352,59 @@ class BermudaMapMixin(BermudaMapKnownMixin):
                 continue
         return str(raw["path"]), floors
 
+    def map_walls_corner(self) -> tuple[float, float] | None:
+        """The place in the scan file's own coordinates that is (0, 0) on the drawings, if that was saved."""
+        raw = self.options.get(CONF_MAP_WALLS)
+        corner = raw.get("corner") if isinstance(raw, dict) else None
+        try:
+            x, y = (float(value) for value in corner or ())
+        except TypeError, ValueError:
+            return None
+        return (x, y) if math.isfinite(x) and math.isfinite(y) else None
+
+    def map_walls_kept_corner(self, path: str, scan: list[ScannedFloor]) -> list[float]:
+        """
+        The corner to save with a scan that is imported: the one it had before, for the same file.
+
+        After more rooms were scanned the file's top-left corner may be another; keeping the first
+        one keeps every wall, pin and fixed device where it was. Another file starts from its own.
+        """
+        saved = self.map_walls_setting()
+        corner = self.map_walls_corner() if saved is not None and saved[0] == path else None
+        return list(corner or scan[0].corner)
+
+    def map_walls_rooms(self) -> dict[str, dict[str, str]]:
+        """
+        The scanned rooms that were said to be an area: scanned floor -> room name -> area id.
+
+        Only rooms whose own name is not their area's ("Master Bedroom" for the area "Bedroom") are in here.
+        """
+        raw = self.options.get(CONF_MAP_WALLS)
+        said = raw.get("rooms") if isinstance(raw, dict) else None
+        rooms: dict[str, dict[str, str]] = {}
+        for floor, by_room in said.items() if isinstance(said, dict) else ():
+            if isinstance(by_room, dict):
+                rooms[str(floor)] = {str(room): str(area) for room, area in by_room.items() if area}
+        return rooms
+
+    def map_room_area(
+        self, floor_id: str, room: str, said: dict[str, dict[str, str]] | None = None
+    ) -> AreaEntry | None:
+        """
+        The area a scanned room on a floor's drawing is: the one it was said to be, else the one with its name.
+
+        An area that was deleted since it was said counts for nothing: the room goes by its name again.
+        """
+        drawn = self.map_walls.get(floor_id)
+        rooms = self.map_walls_rooms() if said is None else said
+        area_id = rooms.get(drawn.name, {}).get(room) if drawn is not None else None
+        return self._map_named_area(room, area_id)
+
+    def _map_named_area(self, room: str, area_id: str | None) -> AreaEntry | None:
+        """The area with that id, else the one called what the room is called."""
+        area = self.ar.async_get_area(area_id) if area_id else None
+        return area or next((a for a in self.ar.async_list_areas() if plain(a.name) == plain(room)), None)
+
     def map_walls_assign(
         self, scan: list[ScannedFloor], chosen: dict[str, tuple[str | None, float, float]]
     ) -> dict[str, tuple[str | None, float, float]]:
@@ -375,14 +434,28 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         return assigned
 
     def map_walls_report(
-        self, scan: list[ScannedFloor], assigned: dict[str, tuple[str | None, float, float]]
+        self,
+        scan: list[ScannedFloor],
+        assigned: dict[str, tuple[str | None, float, float]],
+        said: dict[str, dict[str, str]] | None = None,
     ) -> list[dict[str, Any]]:
-        """What a scan holds and where it went, floor by floor, for the action's answer and the settings screen."""
+        """
+        What a scan holds and where it went, floor by floor, for the action's answer and the settings screen.
+
+        ``said`` is which area each room was said to be (scanned floor -> room -> area id): those
+        rooms are listed under ``rooms_as`` with their area's name, the others by whether their own
+        name is an area's.
+        """
         area_names = [area.name for area in self.ar.async_list_areas()]
         report = []
         for floor in scan:
             floor_id, x, y = assigned[floor.name]
             entry = self.fr.async_get_floor(floor_id) if floor_id else None
+            rooms_as = {}
+            for room, area_id in ((said or {}).get(floor.name) or {}).items():
+                area = self.ar.async_get_area(area_id)
+                if area is not None:
+                    rooms_as[room] = area.name
             areas, others = matched_rooms(floor, area_names)
             report.append(
                 {
@@ -391,8 +464,9 @@ class BermudaMapMixin(BermudaMapKnownMixin):
                     "floor_id": floor_id,
                     "x": x,
                     "y": y,
-                    "rooms": areas,
-                    "rooms_not_areas": others,
+                    "rooms": [room for room in areas if room not in rooms_as],
+                    "rooms_as": rooms_as,
+                    "rooms_not_areas": [room for room in others if room not in rooms_as],
                 }
             )
         return report
@@ -666,13 +740,25 @@ class BermudaMapMixin(BermudaMapKnownMixin):
                     "floor_id": floor.floor_id,
                     "name": floor.name,
                     "level": floor.level,
-                    "walls": self.map_walls[floor.floor_id].drawing() if floor.floor_id in self.map_walls else None,
+                    "walls": self._map_page_walls(floor.floor_id),
                     "offset": list(self.map_walls_offsets.get(floor.floor_id, (0.0, 0.0))),
                 }
                 for floor in self.map_floors()
             ]
             page["problem"] = self.map_walls_problem
         return page
+
+    def _map_page_walls(self, floor_id: str) -> dict[str, Any] | None:
+        """A floor's scanned walls for the page, each room with the name of the area it is (``area``; nothing: none)."""
+        drawn = self.map_walls.get(floor_id)
+        if drawn is None:
+            return None
+        drawing = drawn.drawing()
+        said = self.map_walls_rooms()
+        for room in drawing["rooms"]:
+            area = self.map_room_area(floor_id, room["name"], said)
+            room["area"] = area.name if area is not None else None
+        return drawing
 
     def map_place(
         self,
@@ -824,6 +910,53 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             raise ServiceValidationError(msg)
         return floor
 
+    def _map_said_rooms(
+        self,
+        scan: list[ScannedFloor],
+        before: dict[str, dict[str, str]],
+        given: dict[str, dict[str, str | None]],
+        scanned: Callable[[str], str],
+    ) -> dict[str, dict[str, str]]:
+        """
+        Which area each scanned room is said to be, after an action said so for some of them.
+
+        ``before`` is what was said earlier (scanned floor -> room -> area id) and ``given`` what
+        the action says now, by names; ``scanned`` gives a scanned floor's name as the file has it.
+        Rooms the scan no longer has are dropped, and so are areas that were deleted since.
+        """
+        rooms = {floor.name: dict(before.get(floor.name) or {}) for floor in scan}
+        names = {floor.name: {plain(room.name): room.name for room in floor.rooms if room.name} for floor in scan}
+        for given_floor, areas in given.items():
+            floor = scanned(given_floor)
+            for given_room, area in areas.items():
+                if plain(given_room) not in names[floor]:
+                    has = ", ".join(names[floor].values()) or "none"
+                    msg = f"The scanned floor '{floor}' has no room called '{given_room}' (its rooms: {has})."
+                    raise ServiceValidationError(msg)
+                room = names[floor][plain(given_room)]
+                if area:
+                    rooms[floor][room] = self._map_area(area).id
+                else:
+                    rooms[floor].pop(room, None)
+        kept = {
+            floor: {
+                room: area
+                for room, area in said.items()
+                if room in names[floor].values() and self.ar.async_get_area(area) is not None
+            }
+            for floor, said in rooms.items()
+        }
+        return {floor: said for floor, said in kept.items() if said}
+
+    def _map_area(self, value: str) -> AreaEntry:
+        """The area an action names (by name or id)."""
+        area = self.ar.async_get_area(value) or self._map_named_area(value, None)
+        if area is None:
+            known = ", ".join(sorted(area.name for area in self.ar.async_list_areas())) or "none are set up"
+            msg = f"'{value}' is not an area in Home Assistant (areas: {known})."
+            raise ServiceValidationError(msg)
+        return area
+
     async def service_set_map_background(self, call: ServiceCall) -> ServiceResponse:
         """
         Put a floor plan image behind the map (``path`` and its ``width`` in metres), or remove it (no path).
@@ -872,6 +1005,8 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         Each floor of the file is paired with a Home Assistant floor by its room names; ``floors``
         ({scanned floor: Home Assistant floor, or nothing to leave it out}) settles it by hand, and
         ``offsets`` ({scanned floor: [x, y]}) moves a floor that the scan placed apart from the rest.
+        ``rooms`` ({scanned floor: {room: area, or nothing}}) says which area a room is when its name
+        in the scan is not the area's; nothing lets the room go by its name again.
 
         ``content`` is the file's text instead of its path, for a file that is not on this machine:
         Bermuda keeps a copy of its own (under ``name``, as far as anyone is told).
@@ -903,7 +1038,11 @@ class BermudaMapMixin(BermudaMapKnownMixin):
 
         # The same file imported again (after scanning more rooms, say) keeps what was settled before.
         saved = self.map_walls_setting()
-        chosen = {name: value for name, value in saved[1].items() if value[0]} if saved and saved[0] == path else {}
+        same = saved is not None and saved[0] == path
+        chosen = {name: value for name, value in saved[1].items() if value[0]} if saved and same else {}
+        rooms = self._map_said_rooms(
+            scan, self.map_walls_rooms() if same else {}, call.data.get("rooms") or {}, scanned
+        )
         for given, floor in (call.data.get("floors") or {}).items():
             name = scanned(given)
             chosen[name] = (self._map_floor(floor).floor_id if floor else None, *chosen.get(name, (None, 0.0, 0.0))[1:])
@@ -914,11 +1053,15 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         setting = {
             "path": path,
             "floors": {name: {"floor": floor_id, "x": x, "y": y} for name, (floor_id, x, y) in assigned.items()},
+            "corner": self.map_walls_kept_corner(path, scan),
         }
+        if rooms:
+            setting["rooms"] = rooms
         if content is not None:
             await self.hass.async_add_executor_job(self._map_keep_upload, content)
         self._update_options(**{CONF_MAP_WALLS: setting})
-        return cast("ServiceResponse", {"walls": {"path": path, "floors": self.map_walls_report(scan, assigned)}})
+        report = self.map_walls_report(scan, assigned, rooms)
+        return cast("ServiceResponse", {"walls": {"path": path, "floors": report}})
 
     async def service_set_map_floor_height(self, call: ServiceCall) -> ServiceResponse:
         """Say how far one floor is above the next (metres); it is taken out of distances measured between floors."""
