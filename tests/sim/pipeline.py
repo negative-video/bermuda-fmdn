@@ -12,7 +12,10 @@ Only the Home Assistant objects around the pipeline are stand-ins.
 
 from __future__ import annotations
 
+import importlib
+import json
 import math
+import os
 import random
 import statistics
 from contextlib import contextmanager
@@ -34,7 +37,7 @@ from custom_components.bermuda.const import (
     MOBILITY_MOVING,
     UPDATE_INTERVAL,
 )
-from custom_components.bermuda.coordinator_map import FRESH_SECONDS, LOCATE_EVERY
+from custom_components.bermuda.coordinator_map import FRESH_SECONDS, LOCATE_EVERY, proxy_reading
 from custom_components.bermuda.map_calibrate import MIN_READINGS, Observation, propose
 from custom_components.bermuda.position import Fix, PositionTracker, Reading
 
@@ -43,15 +46,22 @@ from .world import FLOOR_HEIGHT, TYPICAL_POWER, House, Proxy
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+# For trying a constant out: BERMUDA_SIM_TUNE='{"rssi_window.WINDOW_SECONDS": 12}' sets it in every process.
+for _name, _value in json.loads(os.environ.get("BERMUDA_SIM_TUNE", "{}")).items():
+    _module, _constant = _name.rsplit(".", 1)
+    setattr(importlib.import_module(f"custom_components.bermuda.{_module}"), _constant, _value)
+
 
 @dataclass(frozen=True)
 class Arm:
     """Which of the map maths a run uses: each switch is one change, so each can be scored on its own."""
 
     name: str
+    level: bool = False  # distances from each advert's level over the last seconds, not its smoothed distance
 
 
 BASELINE = Arm("baseline")
+LEVEL = Arm("1 level", level=True)
 
 
 @dataclass
@@ -197,7 +207,10 @@ class Bermuda:
                 continue
             other_floor = proxy.level != level
             rise = FLOOR_HEIGHT * abs(proxy.level - level) if other_floor else 0.0
-            readings.append(Reading(proxy.x, proxy.y, advert.rssi_distance, rise, other_floor))
+            if self.arm.level:
+                readings.append(proxy_reading(advert, (proxy.x, proxy.y), rise, now, other_floor=other_floor))
+            else:
+                readings.append(Reading(proxy.x, proxy.y, advert.rssi_distance, rise, other_floor))
         return readings
 
     def locate(self, address: str, level: int) -> Fix | None:
@@ -304,7 +317,8 @@ def calibrate(house: House, known: list[Known], arm: Arm, rng: random.Random, se
                 for proxy, advert in bermuda.devices[place.address].adverts.items():
                     if advert.rssi is not None and (advert.stamp or 0.0) > stamps.get(proxy, 0.0):
                         stamps[proxy] = advert.stamp
-                        taken.setdefault(proxy, []).append(float(advert.rssi))
+                        level = advert.level(clock.now) if arm.level else None
+                        taken.setdefault(proxy, []).append(level.rssi if level else float(advert.rssi))
 
             bermuda.device(place.address)
             play(house, bermuda, [sender], seconds, rng, sample)

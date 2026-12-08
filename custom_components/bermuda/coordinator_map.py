@@ -109,6 +109,21 @@ REACH_MIN, REACH_MAX = 1.0, 40.0  # metres: what a proxy's reach for a device ma
 RECEPTION_TRIM_EVERY = 60.0  # seconds between clearing old hearings out of the reception log
 
 
+def proxy_reading(
+    advert: BermudaAdvert, place: tuple[float, float], rise: float, now: float, *, other_floor: bool
+) -> Reading:
+    """
+    One proxy's reading of a device, as the position solver wants it.
+
+    The distance is the one its level over the last seconds stands for (``BermudaAdvert.level_distance``).
+    An advert with a distance and no readings to take a level from (one that was given its distance
+    some other way) goes by that distance.
+    """
+    measured = advert.level_distance(now)
+    metres = measured[0] if measured is not None else cast("float", advert.rssi_distance)
+    return Reading(place[0], place[1], metres, rise, other_floor)
+
+
 class BermudaMapMixin(BermudaMapKnownMixin):
     """Lay the proxies out on a plan and put the tracked devices on it."""
 
@@ -647,7 +662,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
                 proxy_level is not None and device.floor_level is not None and proxy_level != device.floor_level
             )
             rise = floor_height * abs(proxy_level - device.floor_level) if other_floor else 0.0  # type: ignore[operator]
-            readings.append(Reading(place[0], place[1], cast("float", advert.rssi_distance), rise, other_floor))
+            readings.append(proxy_reading(advert, place, rise, now, other_floor=other_floor))
         return readings
 
     def _reception_note(self, now: float) -> None:

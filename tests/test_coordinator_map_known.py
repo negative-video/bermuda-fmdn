@@ -22,7 +22,13 @@ from custom_components.bermuda.const import (
     LEARN_MAX_SECONDS,
     SUBENTRY_TYPE_CALIBRATION,
 )
-from custom_components.bermuda.coordinator_map_known import HEARD_WITHIN, HERE_SECONDS, HERE_TEACH_GRACE, MAX_SPOTS
+from custom_components.bermuda.coordinator_map_known import (
+    HEARD_WITHIN,
+    HERE_SECONDS,
+    HERE_TEACH_GRACE,
+    MAX_SPOTS,
+    OLD_SPOT_DB,
+)
 from custom_components.bermuda.map_calibrate import MIN_READINGS
 from custom_components.bermuda.position import Fix
 from tests.test_coordinator_map import A, B, C, _device, _hear, _proxy, _put_on, _set_walls, coordinator, home, plans  # noqa: F401
@@ -107,6 +113,22 @@ async def test_a_fixed_device_is_where_it_was_put_and_heard_from_there(
     # Moved: what was heard belonged to the old place. Taken off: gone.
     live.map_place(devices={TV: [2, 2, None]})
     assert live.map_observations() == []
+    # What is kept from here on is the kitchen proxy's level of it (see ``rssi_window``), from the readings
+    # since it was put where it is now: the strong ones count, a dip does not pull the level down.
+    advert = tv.get_scanner(A)
+    moved = live._known_since[TV]
+    stamps, readings = [moved - 1.0], [-40]  # heard where it was before: left out
+    for second, rssi in enumerate([-80, -70, -75, -72, -71, -90], start=1):
+        _reads(tv, kitchen, rssi, moved + second)
+        stamps.insert(0, moved + second)
+        readings.insert(0, rssi)
+        advert.window_stamp, advert.window_rssi = list(stamps), list(readings)
+        live._known_sample(moved + second)
+    kept = list(live._known_heard[(TV, A)])
+    assert kept[:2] == [-80.0, -70.0]
+    assert all(-72.0 < level <= -70.0 for level in kept[1:])
+    (seen_again,) = live.map_observations()
+    assert seen_again.rssi == pytest.approx(-70.0, abs=0.5)  # the middle reading is -73.5
     assert live.map_placed() == {TV: (2.0, 2.0, None)}
     (drawn,) = live.map_snapshot()["devices"]
     assert drawn["floor_id"] == "upstairs"  # put on no floor: the floor its room is on
@@ -238,6 +260,12 @@ async def test_a_device_that_is_here_now_leaves_a_spot_and_teaches_its_room(
     (seen,) = live.map_observations()
     assert (seen.device, seen.proxy, seen.rssi, seen.count) == (PHONE, A, -63.5, 6)
     assert seen.metres == pytest.approx(math.hypot(1.0, 0.5), abs=1e-3)
+    # The spot says that it holds levels. One kept before levels were holds the middle reading, which is
+    # a few dB under the level it would have had: it is raised by that much.
+    assert spot["levels"] is True
+    live.map_spots = [{key: value for key, value in spot.items() if key != "levels"}]
+    assert live.map_observations()[0].rssi == -63.5 + OLD_SPOT_DB
+    live.map_spots = [spot]
 
     # Spots are kept over a restart.
     await live._known_save()

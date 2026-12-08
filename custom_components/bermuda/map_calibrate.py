@@ -65,7 +65,7 @@ class Observation:
     device: str  # its address: a device has one strength, wherever it was put down
     proxy: str
     metres: float  # the real distance between them, floors included
-    rssi: float  # dBm: the middle of the raw readings (before the proxy's correction)
+    rssi: float  # dBm: the middle of the levels the proxy had of it (``rssi_window``), before its correction
     count: int = MIN_READINGS
 
 

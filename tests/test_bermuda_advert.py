@@ -383,3 +383,40 @@ def test_calculate_data_normal_insert_and_average_not_lower_than_raw(bermuda_adv
 
     assert bermuda_advert.hist_distance_by_interval[0] == 2.0
     assert bermuda_advert.rssi_distance == bermuda_advert.rssi_distance_raw
+
+
+def test_the_level_is_taken_from_the_last_raw_readings(bermuda_advert, mock_advertisement_data, mock_scanner_device):
+    """The map's level: readings as they came, the level high up them, turned into metres once."""
+    assert (bermuda_advert.window_stamp, bermuda_advert.window_rssi) == ([123.45], [-70])
+    for second, rssi in enumerate([-72, -64, -90], start=1):
+        mock_scanner_device.async_as_scanner_get_stamp.return_value = 123.45 + second
+        mock_advertisement_data.rssi = rssi
+        bermuda_advert.update_advertisement(mock_advertisement_data, mock_scanner_device)
+    assert bermuda_advert.window_rssi == [-90, -64, -72, -70]  # newest first, no correction added, not smoothed
+
+    level = bermuda_advert.level(127.0)
+    assert -66 < level.rssi <= -64  # the strong readings, not the dip that came last
+    assert level.age == pytest.approx(0.55)
+    assert level.samples > 3
+    # Only what was heard since a moment: the last reading alone.
+    assert bermuda_advert.level(127.0, since=125.5).rssi == -90
+    assert bermuda_advert.level(500.0) is None  # nothing heard lately
+
+    # In metres: the proxy's correction (+5) and the device's strength (-59) at fade rate 2.
+    metres, same = bermuda_advert.level_distance(127.0)
+    assert same == level
+    assert metres == pytest.approx(10 ** ((-59 - round(level.rssi + 5, 1)) / 20))
+    assert bermuda_advert.level_distance(500.0) is None
+    # A device with no strength of its own goes by the shared one; with neither there is no distance.
+    bermuda_advert.ref_power = 0
+    assert bermuda_advert.level_distance(127.0)[0] == pytest.approx(metres)
+    bermuda_advert.conf_ref_power = None
+    assert bermuda_advert.level_distance(127.0) is None
+
+
+def test_the_level_forgets_a_device_that_went_away(bermuda_advert):
+    bermuda_advert.stamp = 0.0
+    bermuda_advert.new_stamp = None
+    bermuda_advert.calculate_data()
+    assert bermuda_advert.rssi_distance is None
+    assert (bermuda_advert.window_stamp, bermuda_advert.window_rssi) == ([], [])

@@ -29,10 +29,22 @@ import time
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 
-from .pipeline import BASELINE, PHONE, Arm, Bermuda, Sender, Settings, calibrate, known_places, play, simulated_time
+from .pipeline import (
+    BASELINE,
+    LEVEL,
+    PHONE,
+    Arm,
+    Bermuda,
+    Sender,
+    Settings,
+    calibrate,
+    known_places,
+    play,
+    simulated_time,
+)
 from .world import TYPICAL_POWER, House, make_house, random_place, walk
 
-ARMS = [BASELINE]
+ARMS = [BASELINE, LEVEL]
 WARM_UP = 25.0
 
 

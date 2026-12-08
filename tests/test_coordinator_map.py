@@ -104,6 +104,9 @@ def _hear(device: BermudaDevice, proxy: BermudaDevice, metres: float, stamp: flo
         advert = device.get_scanner(proxy.address)
     advert.rssi_distance = metres
     advert.stamp = stamp
+    # The distance is given here outright: no readings for the map to take a level (and a distance) from.
+    advert.window_stamp.clear()
+    advert.window_rssi.clear()
 
 
 @pytest.fixture
@@ -508,6 +511,23 @@ async def test_the_height_between_floors_is_a_setting(hass, setup_bermuda_entry,
     _hear(keys, a, 1.0, now)
     _hear(keys, b, 8.0, now)
     assert sorted(reading.dz for reading in live._map_readings(keys, now)) == [0.0, pytest.approx(6.92)]
+
+
+async def test_a_position_goes_by_each_proxys_level_of_the_device(coordinator):
+    kitchen = _proxy(coordinator, A, "Kitchen")
+    keys = _device(coordinator, "aa:00:00:00:00:07", "Keys")
+    coordinator.map_plan = {A: (2.0, 3.0)}
+    now = 4000.0
+    _hear(keys, kitchen, 9.0, now)
+    advert = keys.get_scanner(A)
+    # No readings to take a level from: the distance the advert was given stands.
+    (reading,) = coordinator._map_readings(keys, now)
+    assert (reading.x, reading.y, reading.distance) == (2.0, 3.0, 9.0)
+    # With readings, the distance is the one their level stands for, not the smoothed one.
+    advert.window_stamp, advert.window_rssi = [now - 1, now - 2, now - 3], [-70, -64, -66]
+    (reading,) = coordinator._map_readings(keys, now)
+    assert reading.distance == pytest.approx(advert.level_distance(now)[0])
+    assert reading.distance == pytest.approx(10 ** ((-55.0 + 64.0) / 30), rel=0.05)  # the strong reading, not 9 m
 
 
 async def test_refresh_runs_the_whole_cycle_and_saves(hass, coordinator):

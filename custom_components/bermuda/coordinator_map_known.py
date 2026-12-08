@@ -16,6 +16,12 @@ Both feed ``map_calibrate.propose``, which works out the fade rate, each proxy's
 each device's own strength from those known distances; ``map_calibrate`` (here) saves them with
 the same settings the guided calibration writes. Only pinned proxies count: a proxy Bermuda placed
 itself has no known distance to anything.
+
+**What is kept of a reading.** Not the reading itself but the proxy's *level* of the device at that
+moment (``rssi_window``): the number a position is worked out from. Settings worked out from levels
+are right for levels; worked out from the middle of the raw readings they would leave every
+position a few dB out, as a level sits above the middle reading. Spots kept before levels were
+(they hold the middle reading) are raised by ``OLD_SPOT_DB``, the usual difference.
 """
 
 from __future__ import annotations
@@ -63,6 +69,7 @@ HERE_TEACH_GRACE = 20.0  # with a room to teach it listens until that is taught,
 HEARD_WITHIN = 15.0  # a reading older than this was taken before the device was put down
 KEEP_READINGS = 90  # readings kept of a fixed device by one proxy: the newest, so a moved proxy is forgotten
 MAX_SPOTS = 80  # spots kept; the oldest go first
+OLD_SPOT_DB = 3.0  # a level is about this far above the middle reading a spot kept before levels were
 
 
 class BermudaMapKnownMixin:
@@ -97,6 +104,7 @@ class BermudaMapKnownMixin:
         self.map_here_done: dict[str, Any] | None = None  # how the last one ended
         self._known_heard: dict[tuple[str, str], deque[float]] = {}  # (fixed device, proxy) -> raw readings
         self._known_stamp: dict[tuple[str, str], float] = {}  # (device, proxy) -> the newest advert taken
+        self._known_since: dict[str, float] = {}  # fixed device -> when it was put where it is (this run)
         self._known_store: Store[dict[str, Any]] = Store(hass, KNOWN_STORAGE_VERSION, KNOWN_STORAGE_KEY)
 
     async def _known_load(self) -> None:
@@ -148,6 +156,7 @@ class BermudaMapKnownMixin:
             # What was heard of it belongs to where it was.
             for key in [key for key in self._known_heard if key[0] == address]:
                 del self._known_heard[key]
+            self._known_since[address] = monotonic_time_coarse()
         return placed
 
     def _known_floor_moved(self, floor_id: str, dx: float, dy: float, placed: dict[str, list[Any]]) -> None:
@@ -231,7 +240,9 @@ class BermudaMapKnownMixin:
         done.update(kept=bool(heard), proxies=len(heard))
         if heard:
             spot = {key: run[key] for key in ("device", "name", "x", "y", "floor_id")}
-            spot.update(id=uuid.uuid4().hex[:8], at=dt_util.utcnow().isoformat(timespec="seconds"), heard=heard)
+            spot.update(
+                id=uuid.uuid4().hex[:8], at=dt_util.utcnow().isoformat(timespec="seconds"), heard=heard, levels=True
+            )
             self.map_spots = [*self.map_spots, spot][-MAX_SPOTS:]
             self._known_store.async_delay_save(self._known_data, 1.0)
         self.map_here_done = done
@@ -261,10 +272,14 @@ class BermudaMapKnownMixin:
                 ):
                     continue
                 self._known_stamp[key] = stamp
+                # The proxy's level now, from what it heard since the device was put there.
+                since = self._known_since.get(address) if address in placed else here["started"]  # type: ignore[index]
+                level = advert.level(now, since)
+                heard = level.rssi if level is not None else float(advert.rssi)
                 if address in placed:
-                    self._known_heard.setdefault(key, deque(maxlen=KEEP_READINGS)).append(float(advert.rssi))
+                    self._known_heard.setdefault(key, deque(maxlen=KEEP_READINGS)).append(heard)
                 else:
-                    here["heard"].setdefault(advert.scanner_address, []).append(float(advert.rssi))  # type: ignore[index]
+                    here["heard"].setdefault(advert.scanner_address, []).append(heard)  # type: ignore[index]
         if here is not None and self._known_here_over(here, now):
             self._known_finish_here()
 
@@ -292,10 +307,13 @@ class BermudaMapKnownMixin:
                         Observation(address, proxy.address, distance, statistics.median(readings), len(readings))
                     )
         for spot in self.map_spots:
+            raise_by = 0.0 if spot.get("levels") else OLD_SPOT_DB
             for proxy_address, (rssi, count) in spot["heard"].items():
                 if (pinned := proxies.get(proxy_address)) is not None:
                     distance = metres(spot["x"], spot["y"], spot.get("floor_id"), pinned)
-                    seen.append(Observation(spot["device"], proxy_address, distance, float(rssi), int(count)))
+                    seen.append(
+                        Observation(spot["device"], proxy_address, distance, float(rssi) + raise_by, int(count))
+                    )
         return seen
 
     # --- what that says -------------------------------------------------------------

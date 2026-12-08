@@ -40,6 +40,7 @@ from .rssi_filters import (
     ema,
     rssi_dispersion,
 )
+from .rssi_window import KEEP_READINGS, Level, window_level
 from .util import clean_charbuf, rssi_to_metres
 
 if TYPE_CHECKING:
@@ -99,6 +100,9 @@ class BermudaAdvert:
         self.hist_rssi: list[int] = []
         self.hist_rssi_adjusted: list[float] = []  # offset-adjusted RSSI samples (pre-filter)
         self.hist_rssi_filtered: list[float] = []  # filtered RSSI history (for dispersion)
+        # The last readings as they came (raw dBm) and when, newest first: what the map's level is taken from.
+        self.window_stamp: list[float] = []
+        self.window_rssi: list[int] = []
         self.hist_distance: list[float | None] = []
         self.hist_distance_by_interval: list[float | None] = []  # updated per-interval
         self.hist_interval: list[float | None] = []  # WARNING: This is actually "age of ad when we polled"
@@ -206,6 +210,10 @@ class BermudaAdvert:
 
             self.stamp = new_stamp or 0
             self.hist_stamp.insert(0, self.stamp)
+            self.window_stamp.insert(0, self.stamp)
+            self.window_rssi.insert(0, self.rssi)
+            del self.window_stamp[KEEP_READINGS:]
+            del self.window_rssi[KEEP_READINGS:]
 
         self.tx_power = advertisementdata.tx_power
 
@@ -342,6 +350,30 @@ class BermudaAdvert:
             # modify in-place.
         return distance
 
+    def level(self, now: float, since: float | None = None) -> Level | None:
+        """
+        How loud this proxy hears the device over the last seconds (see ``rssi_window``); None: not heard lately.
+
+        In dBm as the proxy reported it. ``since`` leaves out what was heard at or before that moment.
+        """
+        return window_level(self.window_stamp, self.window_rssi, now, since=since)
+
+    def level_distance(self, now: float) -> tuple[float, Level] | None:
+        """
+        The distance that level stands for, with the level itself; None when there is none to go by.
+
+        This is the distance the map's position is worked out from: the level is turned into metres
+        once, with the proxy's correction and the device's strength. ``rssi_distance`` (what the
+        distance sensors and the room logic use) is smoothed in metres and keeps to the nearest
+        recent reading, which suits "which proxy is nearest" and reads short as a measurement.
+        """
+        level = self.level(now)
+        ref_power = self.conf_ref_power if self.ref_power == 0 else self.ref_power
+        if level is None or ref_power is None or self.conf_attenuation is None:
+            return None
+        metres = rssi_to_metres(round(level.rssi + self.conf_rssi_offset, 1), ref_power, self.conf_attenuation)
+        return (metres, level) if metres is not None else None
+
     def set_ref_power(self, value: float) -> float | None:
         """
         Set a new reference power and return the resulting distance.
@@ -437,6 +469,8 @@ class BermudaAdvert:
                 self.hist_distance_by_interval.clear()
             self.hist_rssi_filtered.clear()
             self.hist_rssi_adjusted.clear()
+            self.window_stamp.clear()
+            self.window_rssi.clear()
 
         else:
             # Add the current reading (whether new or old) to
