@@ -11,7 +11,7 @@ from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.bermuda.bermuda_device import BermudaDevice
 from custom_components.bermuda.const import CONF_MAP_MIRROR, CONF_MAP_PINS, DOMAIN
-from custom_components.bermuda.coordinator_map import BESIDE_METRES, FRESH_SECONDS, SAMPLE_EVERY
+from custom_components.bermuda.coordinator_map import BESIDE_METRES, FRESH_SECONDS, SAMPLE_EVERY, SAMPLE_SLOWEST
 from custom_components.bermuda.image import REDRAW_EVERY, _moved
 from custom_components.bermuda.map_layout import MIN_SAMPLES
 
@@ -74,7 +74,7 @@ def _walk_between(coordinator, proxies, metres, start=1000.0):
     now = start
     for beside in proxies:
         for _ in range(MIN_SAMPLES):
-            now += SAMPLE_EVERY
+            now += 3 * SAMPLE_SLOWEST  # long enough apart that each visit counts as new
             for other in proxies:
                 _hear(phone, other, 0.4 if other is beside else metres[frozenset((beside.address, other.address))], now)
             assert coordinator._map_collect(now)
@@ -93,8 +93,18 @@ async def test_distances_come_from_devices_beside_a_proxy(coordinator):
     _hear(phone, b, 5.0, 200.0)
     assert coordinator._map_collect(200.0)
     assert coordinator.map_pairs.count(A, B) == 1
-    assert not coordinator._map_collect(201.0)  # one sample per device and proxy every SAMPLE_EVERY seconds
+    assert not coordinator._map_collect(201.0)  # too soon after the last sample
     assert not coordinator._map_collect(200.0 + FRESH_SECONDS + SAMPLE_EVERY)  # readings gone stale
+
+    # A device that stays put is sampled less and less often, so it cannot drown out the others.
+    taken = []
+    for second in range(210, 400):
+        _hear(phone, a, 0.5, float(second))
+        _hear(phone, b, 5.0, float(second))
+        if coordinator._map_collect(float(second)):
+            taken.append(second)
+    assert taken == [210, 230, 270, 350]
+    assert coordinator._map_sampled[phone.address, A][1] == 16 * SAMPLE_EVERY
 
     lonely = _device(coordinator, "aa:00:00:00:00:02", "Lonely", tracked=False)
     _hear(lonely, a, 0.3, 300.0)
@@ -109,7 +119,7 @@ async def test_a_proxy_that_transmits_is_measured_directly(coordinator):
 
 
 async def test_old_sample_times_are_forgotten(coordinator):
-    coordinator._map_sampled = {(f"dev{i}", A): 0.0 for i in range(2001)}
+    coordinator._map_sampled = {(f"dev{i}", A): (0.0, SAMPLE_EVERY) for i in range(2001)}
     coordinator._map_collect(10_000.0)
     assert coordinator._map_sampled == {}
 

@@ -236,8 +236,9 @@ Whenever any Bluetooth device is within about 1.5 m of proxy A, the distance pro
 near enough, the distance from B to A. A phone left on the counter under a proxy, a thermometer on the shelf
 beside one, a proxy that itself transmits: each adds samples. Once a pair has 8 samples Bermuda trusts the middle
 value, and from the pairs it has it draws the only arrangement that fits (multidimensional scaling, then a spring
-relaxation). The samples are saved across restarts. Carrying a phone slowly past each proxy, pausing beside it for
-a minute, is the quick way to fill it in.
+relaxation). The samples are saved across restarts, and a device that never moves is sampled less and less often
+so it cannot drown out the others. Carrying a phone to each proxy and leaving it beside it for a couple of minutes
+is the quick way to fill the plan in.
 
 The plan's distances are *radio* distances: a wall between two proxies makes them look further apart than a tape
 measure says. Devices are measured through the same walls, so positions are consistent with the plan, but it is a

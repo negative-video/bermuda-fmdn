@@ -40,8 +40,49 @@ def test_the_picture_is_well_formed_and_names_everything():
     assert "within 1.5 m · Kitchen" in texts
     assert "d2" in texts  # a nameless device falls back to its address
     assert "within 12.0 m" in texts
-    assert "6.0 m" in texts  # the measured pair
     assert any(text.startswith("Not placed yet: Attic") for text in texts)
+
+
+def test_labels_that_would_collide_are_moved_apart_and_tied_back_to_their_dots():
+    snapshot = _snapshot()
+    snapshot["devices"] = [
+        {
+            "address": f"d{i}",
+            "name": f"Device number {i}",
+            "area": "Kitchen",
+            "x": 3.0,
+            "y": 0.0,
+            "error": 1.0,
+            "slot": i,
+        }
+        for i in range(12)
+    ]
+    root = ET.fromstring(render_svg(snapshot))  # noqa: S314
+    rows = {
+        (node.get("x"), node.get("y"))
+        for node in root.iter(f"{SVG}text")
+        if (node.text or "").startswith("Device number")
+    }
+    assert len(rows) >= 9  # every free row around the dot is used before any label has to share one
+    leaders = [
+        node for node in root.iter(f"{SVG}line") if node.get("class") == "axis" and not node.get("stroke-dasharray")
+    ]
+    assert len(leaders) >= 8
+
+
+def test_proxies_in_a_line_get_a_hint_until_three_are_pinned():
+    snapshot = _snapshot()
+    snapshot["proxies"][2].update(x=-5.0, y=0.0)
+    assert any("one straight line" in text for text in _texts(render_svg(snapshot)))
+    snapshot["proxies"][2].update(y=4.0)
+    assert not any("one straight line" in text for text in _texts(render_svg(snapshot)))
+    snapshot["proxies"][2].update(y=0.0)
+    for proxy in snapshot["proxies"]:
+        proxy["pinned"] = True
+    assert not any("one straight line" in text for text in _texts(render_svg(snapshot)))
+    for proxy in snapshot["proxies"]:
+        proxy.update(x=1.0, y=1.0, pinned=False)  # all on one spot is a line too
+    assert any("one straight line" in text for text in _texts(render_svg(snapshot)))
 
 
 def test_devices_past_the_last_colour_are_grey_and_the_far_right_label_flips():

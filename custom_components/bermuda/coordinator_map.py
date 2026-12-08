@@ -42,7 +42,8 @@ MAP_STORAGE_VERSION = 1
 MAP_SAVE_DELAY = 120.0  # seconds: new samples trickle in constantly, so writes are batched
 FRESH_SECONDS = 15.0  # a proxy's reading older than this says nothing about where the device is now
 BESIDE_METRES = 1.5  # a device this close to a proxy stands in for the proxy itself
-SAMPLE_EVERY = 10.0  # seconds between samples from one device beside one proxy
+SAMPLE_EVERY = 10.0  # seconds between the first samples from one device beside one proxy...
+SAMPLE_SLOWEST = 3600.0  # ...doubling each time up to this, so a device that never moves cannot drown out the rest
 PLAN_EVERY = 30.0  # seconds between redrawing the proxies' plan
 FLOOR_HEIGHT = 2.8  # metres from one floor to the next
 
@@ -73,7 +74,8 @@ class BermudaMapMixin:
         self._map_store: Store[dict[str, Any]] = Store(hass, MAP_STORAGE_VERSION, MAP_STORAGE_KEY)
         self._map_loaded = False
         self._map_trackers: dict[str, PositionTracker] = {}
-        self._map_sampled: dict[tuple[str, str], float] = {}  # (device, proxy it is beside) -> last sample time
+        # (device, proxy it is beside) -> (last sample time, wait before its next one)
+        self._map_sampled: dict[tuple[str, str], tuple[float, float]] = {}
         self._map_plan_next = 0.0
         self._map_slots: dict[str, int] = {}  # device address -> its colour on the picture, kept while running
         entry.async_create_background_task(hass, self._map_load(), "Load Bermuda map", eager_start=True)
@@ -168,14 +170,16 @@ class BermudaMapMixin:
                     continue
                 beside, others = nearest.scanner_address, [a for a in heard if a is not nearest]
             key = (device.address, beside)
-            if not others or now - self._map_sampled.get(key, -math.inf) < SAMPLE_EVERY:
+            last, wait = self._map_sampled.get(key, (-math.inf, SAMPLE_EVERY))
+            if not others or now - last < wait:
                 continue
-            self._map_sampled[key] = now
+            # Back for the first time in a while counts as new; otherwise each sample waits twice as long.
+            self._map_sampled[key] = (now, SAMPLE_EVERY if now - last > 2 * wait else min(2 * wait, SAMPLE_SLOWEST))
             for advert in others:
                 self.map_pairs.add(beside, advert.scanner_address, cast("float", advert.rssi_distance))
             added = True
         if len(self._map_sampled) > 2000:  # devices with rotating addresses come and go: forget the old ones
-            self._map_sampled = {k: t for k, t in self._map_sampled.items() if now - t < 600}
+            self._map_sampled = {k: v for k, v in self._map_sampled.items() if now - v[0] < 2 * v[1]}
         return added
 
     def _map_pair_metres(self, a: BermudaDevice, b: BermudaDevice) -> float | None:

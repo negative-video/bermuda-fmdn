@@ -26,8 +26,12 @@ MARGIN_METRES = 1.5  # room left around everything drawn
 MIN_SPAN_METRES = 6.0  # never zoom in closer than this
 ERROR_IN_VIEW = 3.0  # m: an error circle makes room for itself up to this radius
 PAD = 28.0  # px kept clear at the picture's edges
-FOOTER = 44.0  # px kept for the scale bar and the status line
-FLIP_LABEL_AT = 0.72  # labels right of this share of the width are written to the left instead
+FOOTER = 44.0  # px kept for the scale bar and the key
+NOTE_ROW = 20.0  # px more when there is something to tell the user
+LABEL_ROW = 34.0  # px a device label is moved by when it would sit on top of another
+LINE_METRES = 0.3  # proxies all within this of one straight line count as "in a line"
+PINS_FOR_SHAPE = 3
+FLIP_LABEL_AT = 0.72  # labels right of this share of the width are written to the left first
 SERIES = 8  # colours available; later devices are grey
 
 # A validated colour-blind-safe order (light surface, dark surface). Text never wears these.
@@ -85,6 +89,50 @@ def _empty(snapshot: dict[str, Any]) -> str:
     )
 
 
+def _in_a_line(points: list[tuple[float, float]]) -> bool:
+    """Whether the points all lie (near enough) on one straight line."""
+    (ax, ay), (bx, by) = max(
+        ((p, q) for p in points for q in points),
+        key=lambda pair: math.hypot(pair[1][0] - pair[0][0], pair[1][1] - pair[0][1]),
+    )
+    length = math.hypot(bx - ax, by - ay)
+    if length < LINE_METRES:
+        return True
+    return all(abs((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / length <= LINE_METRES for x, y in points)
+
+
+def _overlaps(box: tuple[float, float, float, float], others: list[tuple[float, float, float, float]]) -> bool:
+    return any(box[0] < o[2] and o[0] < box[2] and box[1] < o[3] and o[1] < box[3] for o in others)
+
+
+def _place_label(
+    cx: float,
+    cy: float,
+    width: float,
+    taken: list[tuple[float, float, float, float]],
+    bottom: float,
+) -> tuple[float, float, str]:
+    """
+    Where a device's two-line label goes: beside its dot if that is free, else the nearest free row.
+
+    Returns the text's x, the y of the dot's row it sits on, and its anchor; the box is added to ``taken``.
+    """
+    sides = ("end", "start") if cx > WIDTH * FLIP_LABEL_AT else ("start", "end")
+    choice: tuple[float, float, str] | None = None
+    for shift in (0, 1, -1, 2, -2, 3, -3, 4, -4):
+        row = cy + shift * LABEL_ROW
+        for anchor in sides:
+            tx = cx + 12 if anchor == "start" else cx - 12
+            box = (tx, row - 14, tx + width, row + 19) if anchor == "start" else (tx - width, row - 14, tx, row + 19)
+            if choice is None:
+                choice = (tx, row, anchor)  # the fallback when the picture is simply full
+            if box[0] >= 0 and box[2] <= WIDTH and box[1] >= 0 and box[3] <= bottom and not _overlaps(box, taken):
+                taken.append(box)
+                return tx, row, anchor
+    assert choice is not None  # noqa: S101 (the loop always sets it)
+    return choice
+
+
 def render_svg(snapshot: dict[str, Any]) -> str:
     """Draw ``BermudaMapMixin.map_snapshot()`` output as an SVG document."""
     placed = [p for p in snapshot.get("proxies", ()) if p.get("x") is not None and p.get("y") is not None]
@@ -92,6 +140,21 @@ def render_svg(snapshot: dict[str, Any]) -> str:
         return _empty(snapshot)
     unplaced = [p for p in snapshot.get("proxies", ()) if p.get("x") is None or p.get("y") is None]
     devices = list(snapshot.get("devices", ()))
+
+    notes: list[str] = []
+    if unplaced:
+        notes.append(
+            "Not placed yet: " + ", ".join(str(p.get("area") or p.get("name") or p["address"]) for p in unplaced)
+        )
+    if (
+        len(placed) >= PINS_FOR_SHAPE
+        and sum(1 for p in placed if p.get("pinned")) < PINS_FOR_SHAPE
+        and _in_a_line([(p["x"], p["y"]) for p in placed])
+    ):
+        notes.append(
+            "The proxies measure as one straight line. Pin them (bermuda.pin_proxy) to give the map its shape."
+        )
+    footer = FOOTER + (NOTE_ROW if notes else 0.0)
 
     # --- what has to fit ----------------------------------------------------
     xs = [p["x"] for p in placed]
@@ -105,9 +168,10 @@ def render_svg(snapshot: dict[str, Any]) -> str:
     mid_x, mid_y = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
 
     inner_width = WIDTH - 2 * PAD
-    height = min(max(inner_width * span_y / span_x + 2 * PAD + FOOTER, MIN_HEIGHT), MAX_HEIGHT)
-    inner_height = height - 2 * PAD - FOOTER
+    height = min(max(inner_width * span_y / span_x + 2 * PAD + footer, MIN_HEIGHT), MAX_HEIGHT)
+    inner_height = height - 2 * PAD - footer
     scale = min(inner_width / span_x, inner_height / span_y)  # px per metre
+    plot_bottom = height - footer
 
     def px(x: float, y: float) -> tuple[float, float]:
         return (WIDTH / 2 + (x - mid_x) * scale, PAD + inner_height / 2 + (y - mid_y) * scale)
@@ -118,22 +182,22 @@ def render_svg(snapshot: dict[str, Any]) -> str:
             f'height="{height:.0f}" role="img" aria-label="Bermuda map: {len(placed)} proxies, {len(devices)} devices">'
         ),
         f"<style>{_STYLE}</style>",
+        f'<defs><clipPath id="plot"><rect width="{WIDTH:.0f}" height="{plot_bottom:.1f}" rx="12"/></clipPath></defs>',
         '<rect class="bg" width="100%" height="100%" rx="12"/>',
+        '<g clip-path="url(#plot)">',
     ]
 
     # --- grid (recessive) ---------------------------------------------------
     step = _grid_step(max(span_x, span_y))
     left, right = mid_x - WIDTH / 2 / scale, mid_x + WIDTH / 2 / scale
     top, bottom = mid_y - (PAD + inner_height / 2) / scale, mid_y + (inner_height / 2 + PAD) / scale
-    grid_bottom = height - FOOTER
     out.append('<g class="grid" stroke-width="1">')
     for k in range(math.ceil(left / step), math.floor(right / step) + 1):
         gx = px(k * step, 0)[0]
-        out.append(f'<line x1="{gx:.1f}" y1="0" x2="{gx:.1f}" y2="{grid_bottom:.1f}"/>')
+        out.append(f'<line x1="{gx:.1f}" y1="0" x2="{gx:.1f}" y2="{plot_bottom:.1f}"/>')
     for k in range(math.ceil(top / step), math.floor(bottom / step) + 1):
         gy = px(0, k * step)[1]
-        if gy <= grid_bottom:
-            out.append(f'<line x1="0" y1="{gy:.1f}" x2="{WIDTH:.0f}" y2="{gy:.1f}"/>')
+        out.append(f'<line x1="0" y1="{gy:.1f}" x2="{WIDTH:.0f}" y2="{gy:.1f}"/>')
     out.append("</g>")
 
     # --- the distances the plan was drawn from ------------------------------
@@ -145,48 +209,58 @@ def render_svg(snapshot: dict[str, Any]) -> str:
         out.append(
             f'<line class="axis" x1="{a[0]:.1f}" y1="{a[1]:.1f}" x2="{b[0]:.1f}" y2="{b[1]:.1f}" '
             'stroke-width="1" stroke-dasharray="4 4"/>'
-            f'<text x="{(a[0] + b[0]) / 2:.1f}" y="{(a[1] + b[1]) / 2 - 5:.1f}" text-anchor="middle" '
-            f'font-size="11" class="ink2">{_metres(pair["metres"])}</text>'
         )
 
     # --- devices: error circles first, so no dot hides under another's circle ---
-    for device in devices:
-        cx, cy = px(device["x"], device["y"])
-        slot = min(int(device.get("slot", SERIES)), SERIES)
+    spots = [
+        (device, *px(device["x"], device["y"]), min(int(device.get("slot", SERIES)), SERIES)) for device in devices
+    ]
+    for device, cx, cy, slot in spots:
+        radius = max(device["error"] * scale, 8)
         out.append(
-            f'<circle class="s{slot}" cx="{cx:.1f}" cy="{cy:.1f}" r="{max(device["error"] * scale, 8):.1f}" '
-            'fill="currentColor" fill-opacity="0.10" stroke="currentColor" stroke-opacity="0.55" stroke-width="1"/>'
+            f'<circle class="s{slot}" cx="{cx:.1f}" cy="{cy:.1f}" r="{radius:.1f}" fill="currentColor" '
+            # A wide circle says "somewhere around here": the wider, the fainter, so several can overlap.
+            f'fill-opacity="{min(max(4.0 / radius, 0.03), 0.12):.3f}" stroke="currentColor" stroke-opacity="0.55" '
+            'stroke-width="1"/>'
         )
 
     # --- proxies ------------------------------------------------------------
+    taken: list[tuple[float, float, float, float]] = []  # boxes no device label may cover
     for proxy in placed:
         cx, cy = where[proxy["address"]]
-        label = proxy.get("area") or proxy.get("name") or proxy["address"]
+        label = str(proxy.get("area") or proxy.get("name") or proxy["address"])
+        half = max(len(label) * 3.4, 8)
+        taken.append((cx - half, cy - 8, cx + half, cy + 27))
         out.append(
             f'<rect class="{"proxy" if proxy.get("pinned") else "proxy-auto"}" x="{cx - 6:.1f}" y="{cy - 6:.1f}" '
             'width="12" height="12" rx="3" stroke-width="2"/>'
             f'<text x="{cx:.1f}" y="{cy + 22:.1f}" text-anchor="middle" font-size="12" class="ink">'
-            f"{escape(str(label))}</text>"
+            f"{escape(label)}</text>"
         )
+    taken += [(cx - 9, cy - 9, cx + 9, cy + 9) for _device, cx, cy, _slot in spots]
 
     # --- device dots and labels ---------------------------------------------
-    for device in devices:
-        cx, cy = px(device["x"], device["y"])
-        slot = min(int(device.get("slot", SERIES)), SERIES)
-        flip = cx > WIDTH * FLIP_LABEL_AT
-        tx, anchor = (cx - 12, "end") if flip else (cx + 12, "start")
+    for device, cx, cy, slot in spots:
+        name = str(device.get("name") or device["address"])
         detail = f"within {_metres(device['error'])}"
         if device.get("area"):
             detail += f" · {device['area']}"
+        tx, row, anchor = _place_label(cx, cy, max(len(name) * 7.6, len(detail) * 6.0) + 4, taken, plot_bottom)
+        if row != cy:  # moved out of the way: a thin line ties the label back to its dot
+            out.append(
+                f'<line class="axis" x1="{cx:.1f}" y1="{cy:.1f}" x2="{tx + (-4 if anchor == "start" else 4):.1f}" '
+                f'y2="{row + 2:.1f}" stroke-width="1"/>'
+            )
         out.append(
             f'<circle class="s{slot} ring" cx="{cx:.1f}" cy="{cy:.1f}" r="6" fill="currentColor" stroke-width="2"/>'
-            f'<text x="{tx:.1f}" y="{cy - 1:.1f}" text-anchor="{anchor}" font-size="13" font-weight="600" '
-            f'class="ink">{escape(str(device.get("name") or device["address"]))}</text>'
-            f'<text x="{tx:.1f}" y="{cy + 14:.1f}" text-anchor="{anchor}" font-size="11" class="ink2">'
+            f'<text x="{tx:.1f}" y="{row - 1:.1f}" text-anchor="{anchor}" font-size="13" font-weight="600" '
+            f'class="ink">{escape(name)}</text>'
+            f'<text x="{tx:.1f}" y="{row + 14:.1f}" text-anchor="{anchor}" font-size="11" class="ink2">'
             f"{escape(detail)}</text>"
         )
+    out.append("</g>")
 
-    # --- footer: scale bar, key, status -------------------------------------
+    # --- footer: scale bar, key, notes --------------------------------------
     bar_y = height - 18
     out.append(
         f'<line class="axis" x1="{PAD:.0f}" y1="{bar_y:.0f}" x2="{PAD + step * scale:.1f}" y2="{bar_y:.0f}" '
@@ -201,12 +275,13 @@ def render_svg(snapshot: dict[str, Any]) -> str:
         f'<rect class="proxy-auto" x="{key_x + 100:.1f}" y="{bar_y - 5:.0f}" width="10" height="10" rx="2.5" '
         'stroke-width="1.5"/>'
         f'<text x="{key_x + 116:.1f}" y="{bar_y + 4:.0f}" font-size="11" class="ink2">proxy, placed by Bermuda</text>'
+        f'<text x="{WIDTH - PAD:.0f}" y="{bar_y + 4:.0f}" text-anchor="end" font-size="11" class="ink2">'
+        "circle = how far off a device may be</text>"
     )
-    if unplaced:
-        names = ", ".join(str(p.get("area") or p.get("name") or p["address"]) for p in unplaced)
+    if notes:
         out.append(
-            f'<text x="{WIDTH - PAD:.0f}" y="{bar_y + 4:.0f}" text-anchor="end" font-size="11" class="ink2">'
-            f"Not placed yet: {escape(names)}</text>"
+            f'<text x="{PAD:.0f}" y="{bar_y - NOTE_ROW + 2:.0f}" font-size="11" class="ink2">'
+            f"{escape(' · '.join(notes))}</text>"
         )
     out.append("</svg>")
     return "".join(out)
