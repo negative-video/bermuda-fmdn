@@ -9,6 +9,14 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.4.3] (2026-12-07)
+
+### Fixed
+
+* A device whose side of a row of proxies is unknown no longer jumps to a proxy when that proxy is the only one
+  to hear it for a moment (a side effect of 0.4.2). Both of its possible places are now followed from fix to fix,
+  and it is put on one side only when the readings make that side clearly the better fit.
+
 ## [0.4.2] (2026-12-07)
 
 ### Fixed

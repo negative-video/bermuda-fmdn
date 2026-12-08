@@ -240,7 +240,7 @@ def solve_position(
     readings: Sequence[Reading],
     prior: tuple[float, float, float] | None = None,
     *,
-    side_known: bool = True,
+    other: tuple[float, float] | None = None,
 ) -> Fix | None:
     """
     The point that best fits the proxies' distances, or None when there are no readings.
@@ -249,22 +249,20 @@ def solve_position(
     have got since (metres). Without one, a loose assumption that the device is somewhere around
     the proxies that hear it stands in, which keeps the answer sensible with one or two proxies.
 
-    ``side_known`` says whether that earlier position can be trusted about which side of a row of
-    proxies the device is on. It cannot when it came from a fix that was itself between two equally
-    good places (pass one of those two as the prior): then only the readings may decide, or the
-    answer would settle on one side by chance.
+    ``other`` is for an earlier fix that was between two equally good places: pass one of the two
+    as the prior and the second here. Each is then followed up on its own, and the device is only
+    put on one side when the readings make that side clearly the better fit, never by chance.
     """
     readings = [r for r in readings if r.distance > 0 and math.isfinite(r.distance)]
     if not readings:
         return None
     distances = [max(r.distance, CORE_METRES) for r in readings]
     centre = _start_point(readings)
-    mirrored_prior = prior is not None and not side_known
     if prior is None:
         spread = min(max(median(distances), FIRST_FIX_MIN_SPREAD), FIRST_FIX_MAX_SPREAD)
         prior = (*centre, spread)
         start = centre
-        side_known = False
+        other = None
     else:
         prior = (prior[0], prior[1], max(prior[2], CORE_METRES))
         # Start from the earlier position: with two proxies that is what keeps it on the right side.
@@ -284,27 +282,27 @@ def solve_position(
         factor = min(max(factor, -SCALE_LIMIT), SCALE_LIMIT)
         distances = [d / math.exp(factor) for d in distances]
         x, y, cost, data_cost, spread = _fit(readings, distances, prior, (x, y))
-    # A mirror image that fits as well as the answer: report the point between them, covering both.
+    # Is there a second place that fits as well? Either the mirror image of the answer in the line
+    # of proxies, or what the other of two earlier candidates has become.
+    mirror = _mirror(readings, x, y)
+    if other is None:
+        rival = _fit(readings, distances, prior, mirror)
+    else:
+        rival_prior = (other[0], other[1], prior[2])
+        rival = min(
+            (_fit(readings, distances, rival_prior, point) for point in (other, mirror)), key=lambda fit: fit[2]
+        )
     half_gap = 0.0
     side = None
-    # An earlier position that did not know its side is as good a guess mirrored.
-    other_prior = (*_mirror(readings, prior[0], prior[1]), prior[2]) if mirrored_prior else prior
-    other = _fit(readings, distances, other_prior, _mirror(readings, x, y))
-    gap = math.hypot(other[0] - x, other[1] - y)
+    gap = math.hypot(rival[0] - x, rival[1] - y)
     if gap > SAME_PLACE:
-        if side_known:  # the earlier position counts towards telling the two apart
-            tied = other[2] - cost < AMBIGUOUS_COST
-        else:  # only the readings do, and they may prefer the mirror image
-            tied = abs(other[3] - data_cost) < AMBIGUOUS_COST
-            if not tied and other[3] < data_cost:
-                # The guess carried forward was the wrong one of the two, so it says nothing
-                # about where on this side the device is: fit again as if for the first time.
-                fresh = (*centre, min(max(median(distances), FIRST_FIX_MIN_SPREAD), FIRST_FIX_MAX_SPREAD))
-                x, y, cost, data_cost, spread = _fit(readings, distances, fresh, (other[0], other[1]))
-        if tied:
+        if abs(rival[2] - cost) < AMBIGUOUS_COST:
+            # Nothing to choose between them: report the point between the two, covering both.
             side = (x, y)
-            x, y, half_gap = (x + other[0]) / 2, (y + other[1]) / 2, gap / 2
-            data_cost, spread = max(data_cost, other[3]), max(spread, other[4])
+            x, y, half_gap = (x + rival[0]) / 2, (y + rival[1]) / 2, gap / 2
+            data_cost, spread = max(data_cost, rival[3]), max(spread, rival[4])
+        elif rival[2] < cost:
+            x, y, cost, data_cost, spread = rival
     # Readings that contradict each other more than their expected scatter widen the error.
     misfit = math.sqrt(max(data_cost, 0.0) / len(readings))
     # However poor the geometry, the device is no farther from its nearest proxy than that proxy
@@ -339,15 +337,16 @@ class PositionTracker:
             # somewhere else is it taken to be on the move, and allowed a walking pace.
             jump = math.hypot(fix.x - self.fix.x, fix.y - self.fix.y)
             speed = WALK_SPEED if jump > self.fix.error + fix.error else STILL_SPEED
-            last, sure = (self.fix.x, self.fix.y), self.fix.error
+            last, sure, other = (self.fix.x, self.fix.y), self.fix.error, None
             if self.fix.side is not None:
-                # The last fix was between two places: lean on one of them (the solver treats its
-                # mirror image alike), with the error that place had on its own.
+                # The last fix was between two places: follow both up, each with the error it had
+                # on its own.
                 last = self.fix.side
+                other = (2 * self.fix.x - last[0], 2 * self.fix.y - last[1])
                 apart = math.hypot(last[0] - self.fix.x, last[1] - self.fix.y)
                 sure = math.sqrt(max(sure**2 - apart**2, CORE_METRES**2))
             reach = math.hypot(sure, speed * max(elapsed, 0.0))
-            fix = solve_position(readings, (*last, reach), side_known=self.fix.side is None)
+            fix = solve_position(readings, (*last, reach), other=other)
         if fix is not None:
             self.fix, self.stamp = fix, now
         return self.fix

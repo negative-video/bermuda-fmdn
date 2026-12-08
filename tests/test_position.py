@@ -205,6 +205,21 @@ def test_tracker_does_not_drift_to_one_side_of_a_row_of_proxies():
     assert inside > 100
 
 
+def test_tracker_holds_its_place_when_only_one_proxy_hears_for_a_moment():
+    # On a row of proxies (so the side is never known), the two far proxies go quiet for a few
+    # seconds. The device was at x = 4 a moment ago: it has not jumped to the proxy at x = 10.
+    row = [(0.0, 0.0), (5.0, 0.0), (10.0, 0.0)]
+    truth = (4.0, 2.0)
+    tracker = PositionTracker()
+    for second in range(20):
+        tracker.update(_readings(truth, anchors=row), float(second))
+    for second in range(20, 26):
+        fix = tracker.update(_readings(truth, anchors=row[2:]), float(second))
+        assert fix.x == pytest.approx(4.0, abs=1.0)
+        assert abs(fix.y) < 0.5
+        assert fix.error < 6.0  # wider, as one proxy knows little, but not "anywhere around that proxy"
+
+
 def test_tracker_keeps_a_side_it_learned_from_better_placed_proxies():
     row = [(0.0, 0.0), (5.0, 0.0), (10.0, 0.0)]
     truth = (4.0, 3.0)
@@ -237,10 +252,10 @@ def test_a_vague_earlier_position_does_not_settle_the_side():
 
 
 def test_readings_overrule_a_guessed_side():
-    # The earlier fix was between two places and (4, -3) is the one carried forward. Now a proxy
-    # off the row hears the device as well, and only (4, 3) fits.
+    # The earlier fix was between (4, -3) and (4, 3). Now a proxy off the row hears the device as
+    # well, and only (4, 3) fits.
     anchors = [(0.0, 0.0), (5.0, 0.0), (10.0, 0.0), (5.0, 6.0)]
-    fix = solve_position(_readings((4.0, 3.0), anchors=anchors), prior=(4.0, -3.0, 1.5), side_known=False)
+    fix = solve_position(_readings((4.0, 3.0), anchors=anchors), prior=(4.0, -3.0, 1.5), other=(4.0, 3.0))
     assert not fix.ambiguous
     assert (fix.x, fix.y) == pytest.approx((4.0, 3.0), abs=0.4)
 
