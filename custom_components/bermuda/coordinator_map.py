@@ -18,6 +18,7 @@ no position.
 from __future__ import annotations
 
 import math
+from time import perf_counter
 from typing import TYPE_CHECKING, Any, cast
 
 import voluptuous as vol
@@ -46,6 +47,8 @@ SAMPLE_EVERY = 10.0  # seconds between the first samples from one device beside 
 SAMPLE_SLOWEST = 3600.0  # ...doubling each time up to this, so a device that never moves cannot drown out the rest
 PLAN_EVERY = 30.0  # seconds between redrawing the proxies' plan
 FLOOR_HEIGHT = 2.8  # metres from one floor to the next
+LOCATE_EVERY = 2.0  # seconds between two fixes of the same device
+LOCATE_BUDGET = 0.03  # seconds a cycle may spend on fixes; devices left over go first next cycle
 
 
 class BermudaMapMixin:
@@ -77,6 +80,7 @@ class BermudaMapMixin:
         # (device, proxy it is beside) -> (last sample time, wait before its next one)
         self._map_sampled: dict[tuple[str, str], tuple[float, float]] = {}
         self._map_plan_next = 0.0
+        self._map_located: dict[str, float] = {}  # device address -> when its position was last worked out
         self._map_slots: dict[str, int] = {}  # device address -> its colour on the picture, kept while running
         entry.async_create_background_task(hass, self._map_load(), "Load Bermuda map", eager_start=True)
 
@@ -214,28 +218,46 @@ class BermudaMapMixin:
         pins = {address: place for address, place in self.map_pins().items() if address in by_address}
         self.map_plan = apply_pins(plan, pins, mirror=bool(self.options.get(CONF_MAP_MIRROR, False)))
 
+    def _map_readings(self, device: BermudaDevice, now: float) -> list[Reading]:
+        """What the placed proxies currently measure to a device, as the solver wants it."""
+        readings = []
+        for advert in self._map_heard(device, now):
+            place = self.map_plan.get(advert.scanner_address)
+            if place is None:
+                continue
+            proxy_level = advert.scanner_device.floor_level
+            other_floor = (
+                proxy_level is not None and device.floor_level is not None and proxy_level != device.floor_level
+            )
+            rise = FLOOR_HEIGHT * abs(proxy_level - device.floor_level) if other_floor else 0.0  # type: ignore[operator]
+            readings.append(Reading(place[0], place[1], cast("float", advert.rssi_distance), rise, other_floor))
+        return readings
+
     def _map_locate(self, now: float) -> None:
-        """Work out where each tracked device is on the plan."""
-        fixes: dict[str, Fix] = {}
-        if self.map_plan:
-            for device in self.devices.values():
-                if not device.create_sensor or device.is_scanner:
-                    continue
-                readings = []
-                for advert in self._map_heard(device, now):
-                    place = self.map_plan.get(advert.scanner_address)
-                    if place is None:
-                        continue
-                    proxy_level = advert.scanner_device.floor_level
-                    other_floor = (
-                        proxy_level is not None and device.floor_level is not None and proxy_level != device.floor_level
-                    )
-                    rise = FLOOR_HEIGHT * abs(proxy_level - device.floor_level) if other_floor else 0.0  # type: ignore[operator]
-                    readings.append(Reading(place[0], place[1], cast("float", advert.rssi_distance), rise, other_floor))
-                tracker = self._map_trackers.setdefault(device.address, PositionTracker())
-                if (fix := tracker.update(readings, now)) is not None:
-                    fixes[device.address] = fix
-        self.map_fixes = fixes
+        """
+        Work out where each tracked device is on the plan.
+
+        A device is re-fixed every LOCATE_EVERY seconds, longest-waiting first, and a cycle stops
+        starting new fixes once LOCATE_BUDGET is spent, so a house full of tracked devices cannot
+        slow the update cycle down: the rest simply keep their last position a little longer.
+        """
+        if not self.map_plan:
+            self.map_fixes = {}
+            return
+        tracked = [d for d in self.devices.values() if d.create_sensor and not d.is_scanner]
+        self._map_trackers = {d.address: self._map_trackers.get(d.address) or PositionTracker() for d in tracked}
+        self._map_located = {d.address: self._map_located.get(d.address, -math.inf) for d in tracked}
+        started = perf_counter()
+        for device in sorted(tracked, key=lambda d: self._map_located[d.address]):
+            if now - self._map_located[device.address] < LOCATE_EVERY:
+                break
+            self._map_located[device.address] = now
+            self._map_trackers[device.address].update(self._map_readings(device, now), now)
+            if perf_counter() - started > LOCATE_BUDGET:
+                break  # at least one each cycle, however slow the machine
+        self.map_fixes = {
+            address: tracker.fix for address, tracker in self._map_trackers.items() if tracker.fix is not None
+        }
 
     # --- reading it ---------------------------------------------------------
 

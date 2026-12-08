@@ -11,7 +11,14 @@ from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.bermuda.bermuda_device import BermudaDevice
 from custom_components.bermuda.const import CONF_MAP_MIRROR, CONF_MAP_PINS, DOMAIN
-from custom_components.bermuda.coordinator_map import BESIDE_METRES, FRESH_SECONDS, SAMPLE_EVERY, SAMPLE_SLOWEST
+from custom_components.bermuda import coordinator_map
+from custom_components.bermuda.coordinator_map import (
+    BESIDE_METRES,
+    FRESH_SECONDS,
+    LOCATE_EVERY,
+    SAMPLE_EVERY,
+    SAMPLE_SLOWEST,
+)
 from custom_components.bermuda.image import REDRAW_EVERY, _moved
 from custom_components.bermuda.map_layout import MIN_SAMPLES
 
@@ -162,6 +169,40 @@ async def test_plan_positions_and_snapshot(hass, coordinator):
 
     del coordinator.devices[keys.address]  # a located device that has since been pruned is left off
     assert coordinator.map_snapshot()["devices"] == []
+
+
+async def test_locating_is_spread_over_cycles(coordinator, monkeypatch):
+    a, b = _proxy(coordinator, A, "Kitchen"), _proxy(coordinator, B, "Lounge")
+    now = _walk_between(coordinator, [a, b], {frozenset((A, B)): 4.0})
+    coordinator._map_draw_plan()
+    tags = [_device(coordinator, f"ec:00:00:00:00:0{n}", f"Tag {n}") for n in range(1, 4)]
+    for tag in tags:
+        _hear(tag, a, 1.0, now)
+        _hear(tag, b, 3.5, now)
+
+    # A clock that jumps past the budget after every look: one device is located per cycle,
+    # the one that has waited longest first.
+    clock = iter(range(0, 1000, 10))
+    monkeypatch.setattr(coordinator_map, "perf_counter", lambda: float(next(clock)))
+    coordinator._map_locate(now)
+    assert len(coordinator.map_fixes) == 1
+    coordinator._map_locate(now + 0.1)
+    coordinator._map_locate(now + 0.2)
+    assert set(coordinator.map_fixes) == {tag.address for tag in tags}
+
+    # Nobody is located again until LOCATE_EVERY has passed.
+    monkeypatch.setattr(coordinator_map, "perf_counter", lambda: 0.0)
+    stamps = dict(coordinator._map_located)
+    coordinator._map_locate(now + 0.3)
+    assert coordinator._map_located == stamps
+    coordinator._map_locate(now + 0.3 + LOCATE_EVERY)
+    assert all(stamp > stamps[address] for address, stamp in coordinator._map_located.items())
+
+    # A device that stops being tracked is dropped from the map.
+    tags[0].create_sensor = False
+    coordinator._map_locate(now + 10.0)
+    assert tags[0].address not in coordinator.map_fixes
+    assert tags[0].address not in coordinator._map_located
 
 
 async def test_pins_move_the_plan_and_bad_pins_are_ignored(coordinator):

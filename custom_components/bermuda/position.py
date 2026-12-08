@@ -23,6 +23,11 @@ proxies around the device give a small radius; two proxies, or proxies all in a 
 tell one side of the line from the other, and the radius says so. A reading that fits badly (the
 circles do not meet) widens it further.
 
+**Two places that fit equally well.** Proxies in a row (or only two of them) cannot tell a point
+from its mirror image on the other side of the row. Rather than pick a side at random, the fit
+tries several starting points, and when the best answer's mirror image fits as well as it does,
+the position reported is the point between the two with a radius that covers both.
+
 **Steadying.** Each new fix starts from the previous one: the device cannot have moved further
 than a person walks in the time since, so the previous position counts as one more (soft)
 measurement. That removes most of the second-to-second jitter and keeps the answer on the right
@@ -58,6 +63,10 @@ WALL_KNEE = 1.0  # a proxy reading farther than fits, by more than this many sca
 SCALE_MIN_PROXIES = 3  # with fewer, "everything reads far" cannot be told from "it is far"
 SCALE_SIGMA = 0.35  # how much a device's own loudness typically shifts every distance (ratio, log units)
 SCALE_LIMIT = math.log(2.0)  # never correct by more than a factor of two either way
+RING_STARTS = 4  # the fit is also started from this many points on the nearest proxy's ring
+NEAR_STARTS = 3  # ...and from this many of the nearest proxies themselves
+SAME_PLACE = 0.25  # m: two answers closer than this are the same answer
+AMBIGUOUS_COST = 1.0  # a mirror image fitting this nearly as well cannot be told from the answer itself
 FORGET_SECONDS = 120.0  # an old fix says nothing about where the device is after this long unheard
 
 
@@ -120,8 +129,8 @@ def _fit(
     distances: Sequence[float],
     prior: tuple[float, float, float],
     start: tuple[float, float],
-) -> tuple[float, float, float, float]:
-    """Best point for these distances: returns (x, y, cost of the readings alone, error radius)."""
+) -> tuple[float, float, float, float, float]:
+    """Best point from one start: returns (x, y, total cost, cost of the readings alone, error radius)."""
     prior_x, prior_y, prior_sigma = prior
     x, y = start
 
@@ -167,7 +176,7 @@ def _fit(
             improved = cost - new_cost
             cost = new_cost
             damping = max(damping / 3, 1e-6)
-            if improved < 1e-9 or math.hypot(step_x, step_y) < 1e-3:
+            if improved < 1e-6 or math.hypot(step_x, step_y) < 1e-2:
                 break
         else:
             damping *= 10
@@ -178,7 +187,45 @@ def _fit(
     # How far off the geometry allows: the trace of the inverse matrix.
     spread = math.sqrt((a + c) / (a * c - b * b))
     data_cost = cost - ((x - prior_x) ** 2 + (y - prior_y) ** 2) / prior_sigma**2
-    return x, y, data_cost, spread
+    return x, y, cost, data_cost, spread
+
+
+def _starts(
+    readings: Sequence[Reading], distances: Sequence[float], first: tuple[float, float]
+) -> list[tuple[float, float]]:
+    """Places to start the fit from: one start can settle in a poor answer when proxies are in a row."""
+    order = sorted(range(len(readings)), key=lambda i: distances[i])
+    nearest = readings[order[0]]
+    radius = math.sqrt(max(distances[order[0]] ** 2 - nearest.dz**2, CORE_METRES**2))
+    ring = [
+        (
+            nearest.x + radius * math.cos(2 * math.pi * k / RING_STARTS),
+            nearest.y + radius * math.sin(2 * math.pi * k / RING_STARTS),
+        )
+        for k in range(RING_STARTS)
+    ]
+    return [first, *ring, *((readings[i].x, readings[i].y) for i in order[:NEAR_STARTS])]
+
+
+def _mirror(readings: Sequence[Reading], x: float, y: float) -> tuple[float, float]:
+    """
+    The other place the readings would fit as well if the proxies cannot tell sides apart.
+
+    That is the point's mirror image in the line the proxies lie along; with a single proxy (or
+    several in one spot), which cannot tell any direction from another, the point straight across it.
+    """
+    n = len(readings)
+    mean_x, mean_y = sum(r.x for r in readings) / n, sum(r.y for r in readings) / n
+    sxx = sum((r.x - mean_x) ** 2 for r in readings)
+    syy = sum((r.y - mean_y) ** 2 for r in readings)
+    sxy = sum((r.x - mean_x) * (r.y - mean_y) for r in readings)
+    if sxx + syy < CORE_METRES**2:
+        return 2 * mean_x - x, 2 * mean_y - y
+    angle = 0.5 * math.atan2(2 * sxy, sxx - syy)  # direction of the proxies' longest spread
+    ux, uy = math.cos(angle), math.sin(angle)
+    along = (x - mean_x) * ux + (y - mean_y) * uy
+    foot_x, foot_y = mean_x + along * ux, mean_y + along * uy
+    return 2 * foot_x - x, 2 * foot_y - y
 
 
 def solve_position(
@@ -206,7 +253,10 @@ def solve_position(
         # Start from the earlier position: with two proxies that is what keeps it on the right side.
         start = (prior[0], prior[1])
 
-    x, y, data_cost, spread = _fit(readings, distances, prior, start)
+    x, y, cost, data_cost, spread = min(
+        (_fit(readings, distances, prior, point) for point in _starts(readings, distances, start)),
+        key=lambda fit: fit[2],
+    )
     if len(readings) >= SCALE_MIN_PROXIES:
         # A weak or strong transmitter (a phone in a pocket, a loud beacon) makes every proxy read
         # too far or too near by the same factor. Estimate that factor from how the readings miss
@@ -216,13 +266,21 @@ def solve_position(
         factor = sum(w * m for w, m in zip(weights, miss, strict=True)) / (sum(weights) + 1.0 / SCALE_SIGMA**2)
         factor = min(max(factor, -SCALE_LIMIT), SCALE_LIMIT)
         distances = [d / math.exp(factor) for d in distances]
-        x, y, data_cost, spread = _fit(readings, distances, prior, (x, y))
+        x, y, cost, data_cost, spread = _fit(readings, distances, prior, (x, y))
+    # A mirror image that fits as well as the answer: report the point between them, covering both.
+    half_gap = 0.0
+    other = _fit(readings, distances, prior, _mirror(readings, x, y))
+    gap = math.hypot(other[0] - x, other[1] - y)
+    if gap > SAME_PLACE and other[2] - cost < AMBIGUOUS_COST:
+        x, y, half_gap = (x + other[0]) / 2, (y + other[1]) / 2, gap / 2
+        data_cost, spread = max(data_cost, other[3]), max(spread, other[4])
     # Readings that contradict each other more than their expected scatter widen the error.
     misfit = math.sqrt(max(data_cost, 0.0) / len(readings))
     # However poor the geometry, the device is no farther from its nearest proxy than that proxy
     # says (give or take), so the geometry's share of the error cannot sensibly be larger than that.
     reach = max(REACH_FACTOR * min(distances), FIRST_FIX_MIN_SPREAD)
-    return Fix(x, y, min(min(spread, reach) * max(1.0, misfit), MAX_ERROR), len(readings), round(misfit, 2))
+    error = math.hypot(min(spread, reach) * max(1.0, misfit), half_gap)
+    return Fix(x, y, min(error, MAX_ERROR), len(readings), round(misfit, 2))
 
 
 @dataclass

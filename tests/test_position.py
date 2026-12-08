@@ -13,6 +13,7 @@ from custom_components.bermuda.position import (
     Fix,
     PositionTracker,
     Reading,
+    _mirror,
     solve_position,
 )
 
@@ -87,6 +88,51 @@ def test_a_prior_keeps_a_two_proxy_fix_on_the_side_it_was_on():
     assert above.y > 1.0
     assert below.y < -1.0
     assert above.x == pytest.approx(3.0, abs=0.2)
+
+
+def test_proxies_in_a_row_cannot_tell_the_side_and_say_so():
+    # Three proxies along a hallway; the device is really 3 m off to one side of it.
+    row = [(0.0, 0.0), (5.0, 0.0), (10.0, 0.0)]
+    truth = (4.0, 3.0)
+    fix = solve_position(_readings(truth, anchors=row))
+    assert fix.x == pytest.approx(4.0, abs=0.3)
+    assert fix.y == pytest.approx(0.0, abs=0.05)  # on the line: neither side is preferred
+    assert math.hypot(fix.x - truth[0], fix.y - truth[1]) <= fix.error  # ...and the radius reaches both
+
+
+def test_proxies_in_a_row_with_a_prior_stay_on_the_known_side():
+    row = [(0.0, 0.0), (5.0, 0.0), (10.0, 0.0)]
+    above = solve_position(_readings((4.0, 3.0), anchors=row), prior=(4.0, 2.5, 1.0))
+    below = solve_position(_readings((4.0, 3.0), anchors=row), prior=(4.0, -2.5, 1.0))
+    assert above.y == pytest.approx(3.0, abs=0.4)
+    assert below.y == pytest.approx(-3.0, abs=0.4)
+    assert above.error < solve_position(_readings((4.0, 3.0), anchors=row)).error
+
+
+def test_a_poor_starting_point_does_not_trap_the_fit():
+    # A stale prior far from the truth, but loose: the readings should win from any start.
+    fix = solve_position(_readings((7.0, 5.0)), prior=(-20.0, -20.0, 40.0))
+    assert math.hypot(fix.x - 7.0, fix.y - 5.0) < 0.3
+
+
+def test_a_thin_triangle_stays_honest_about_its_error():
+    rng = random.Random(11)
+    thin = [(0.0, 0.0), (6.0, 0.4), (12.0, 0.0)]
+    trials, inside = 200, 0
+    for _ in range(trials):
+        truth = (rng.uniform(0.0, 12.0), rng.uniform(-4.0, 4.0))
+        fix = solve_position(_readings(truth, anchors=thin, noise=0.3, rng=rng))
+        inside += math.hypot(fix.x - truth[0], fix.y - truth[1]) <= fix.error
+    assert inside / trials > 0.75
+
+
+def test_the_mirror_image_is_taken_across_the_line_of_proxies():
+    row = [Reading(0.0, 0.0, 1.0), Reading(4.0, 0.0, 1.0), Reading(8.0, 0.0, 1.0)]
+    assert _mirror(row, 3.0, 2.0) == pytest.approx((3.0, -2.0))
+    slanted = [Reading(0.0, 0.0, 1.0), Reading(3.0, 3.0, 1.0)]
+    assert _mirror(slanted, 3.0, 0.0) == pytest.approx((0.0, 3.0))
+    # One proxy (or several stacked) cannot tell any direction: straight across it.
+    assert _mirror([Reading(2.0, 2.0, 1.0)], 3.0, 2.5) == pytest.approx((1.0, 1.5))
 
 
 def test_near_proxies_count_for_more_than_far_ones():
