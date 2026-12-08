@@ -28,6 +28,7 @@ CYCLE_PHASES = {
     "area_overrides",
     "learning",
     "microlocations",
+    "map",
     "configured_seed",
     "entity_creation",
     "prune",

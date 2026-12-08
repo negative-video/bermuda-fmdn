@@ -31,6 +31,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Bermuda
         "cycle_stats": coordinator.cycle_stats,
         "fmdn": coordinator.fmdn_diagnostics(),
         "learning": coordinator.learning_diagnostics(),
+        "map": coordinator.map_diagnostics(),
         "irk_manager": coordinator.redact_data(coordinator.irk_manager.async_diagnostics_no_redactions()),
         "devices": await coordinator.service_dump_devices(call),
         "bt_manager": coordinator.redact_data(bt_diags),

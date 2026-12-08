@@ -53,6 +53,8 @@ from .const import (
     CONF_LEARNING_ENABLED,
     CONF_LEARNING_SUSTAINED,
     CONF_LEARNING_THRESHOLD,
+    CONF_MAP_MIRROR,
+    CONF_MAP_PINS,
     CONF_MAX_RADIUS,
     CONF_MAX_VELOCITY,
     CONF_PRESENCE_IGNORE,
@@ -87,6 +89,7 @@ from .const import (
 )
 from .coordinator_fmdn import BermudaFmdnMixin
 from .coordinator_learning import BermudaLearningMixin
+from .coordinator_map import BermudaMapMixin
 from .coordinator_metadevices import BermudaMetadeviceMixin
 from .coordinator_microlocation import BermudaMicrolocationMixin
 from .coordinator_scanners import BermudaScannerMixin
@@ -117,6 +120,7 @@ class BermudaDataUpdateCoordinator(
     BermudaMetadeviceMixin,
     BermudaFmdnMixin,
     BermudaLearningMixin,
+    BermudaMapMixin,
     BermudaMicrolocationMixin,
     DataUpdateCoordinator[None],
 ):
@@ -273,6 +277,8 @@ class BermudaDataUpdateCoordinator(
                 CONF_ROOM_DOORS,
                 CONF_ROOM_GATES,
                 CONF_PRESENCE_IGNORE,
+                CONF_MAP_PINS,
+                CONF_MAP_MIRROR,
             ):
                 self.options[key] = val
 
@@ -300,6 +306,7 @@ class BermudaDataUpdateCoordinator(
         # Micro-location (sub-area RF fingerprinting) + the MCP-friendly services.
         self._microloc_init(hass, entry)
         self._learning_init(hass, entry)
+        self._map_init(hass, entry)
 
         # Register for newly discovered / changed BLE devices
         self.config_entry.async_on_unload(
@@ -682,6 +689,11 @@ class BermudaDataUpdateCoordinator(
             self._refresh_microlocations()
             await asyncio.sleep(0)
             _mark("microlocations")
+
+            # Phase 4c: the map. Proxy-to-proxy distances, the plan drawn from them, and each
+            # tracked device's position on it. Additive too: rooms are decided above.
+            self._refresh_map()
+            _mark("map")
 
             # If any *configured* devices have not yet been seen, create device
             # entries for them so they will claim the restored sensors in HA

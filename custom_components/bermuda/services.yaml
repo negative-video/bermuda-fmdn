@@ -233,3 +233,84 @@ reset_learning:
       example: "sofa"
       selector:
         text:
+
+map:
+  name: Map
+  description: >-
+    Returns the map: where each proxy sits on the plan, where each tracked device is
+    (with its error radius), and the proxy-to-proxy distances the plan was drawn from.
+
+pin_proxy:
+  name: Pin a proxy on the map
+  description: >-
+    Gives a proxy real coordinates in metres. With one pin the plan is moved; with two it is
+    also turned and scaled; with three or more it is un-mirrored too.
+  fields:
+    proxy:
+      name: Proxy
+      description: The proxy's name or Bluetooth address.
+      required: true
+      example: "Kitchen proxy"
+      selector:
+        text:
+    x:
+      name: X
+      description: Metres to the right of your chosen corner of the floor plan.
+      required: true
+      example: 3.5
+      selector:
+        number:
+          min: -1000
+          max: 1000
+          step: 0.01
+          mode: box
+          unit_of_measurement: m
+    y:
+      name: Y
+      description: Metres down from your chosen corner of the floor plan.
+      required: true
+      example: 1.2
+      selector:
+        number:
+          min: -1000
+          max: 1000
+          step: 0.01
+          mode: box
+          unit_of_measurement: m
+
+unpin_proxy:
+  name: Unpin a proxy
+  description: Removes a proxy's pin, or every pin when no proxy is named.
+  fields:
+    proxy:
+      name: Proxy
+      description: The proxy's name or Bluetooth address. Leave empty to remove all pins.
+      required: false
+      selector:
+        text:
+
+flip_map:
+  name: Mirror the map
+  description: >-
+    Mirrors the plan. Bermuda cannot tell a plan from its mirror image until three proxies
+    are pinned; use this if left and right are swapped.
+  fields:
+    mirror:
+      name: Mirrored
+      description: Turn mirroring on or off. Leave empty to switch it.
+      required: false
+      selector:
+        boolean:
+
+reset_map:
+  name: Reset the map
+  description: >-
+    Forgets the proxy-to-proxy distances Bermuda has collected, so the plan is measured afresh.
+    Name a proxy to forget only its distances after moving it. Pins are kept.
+  fields:
+    proxy:
+      name: Proxy
+      description: The proxy that was moved. Leave empty to forget everything.
+      required: false
+      selector:
+        text:

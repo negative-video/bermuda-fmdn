@@ -1,0 +1,349 @@
+"""
+The map, mixed into the coordinator: where the proxies are, and where each tracked device is.
+
+Each update cycle this
+
+1. **collects proxy-to-proxy distances** from whatever Bluetooth devices happen to be right
+   beside a proxy (see ``map_layout``), saved across restarts;
+2. now and then **redraws the plan** of the proxies from those distances, then moves it onto
+   any pins the user set;
+3. **locates every tracked device** on that plan from the distances the proxies measure to it
+   (see ``position``), with an error radius.
+
+Nothing here changes a device's Area: the room logic stays in charge of rooms, and the map is an
+extra. Until the proxies have heard enough to be placed (or been pinned), devices simply have
+no position.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import TYPE_CHECKING, Any, cast
+
+import voluptuous as vol
+from bluetooth_data_tools import monotonic_time_coarse
+from homeassistant.core import SupportsResponse
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+
+from .const import CONF_MAP_MIRROR, CONF_MAP_PINS, DOMAIN
+from .map_layout import MIN_SEPARATION, PairDistances, apply_pins, lay_out
+from .position import Fix, PositionTracker, Reading
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse
+
+    from . import BermudaConfigEntry
+    from .bermuda_advert import BermudaAdvert
+    from .bermuda_device import BermudaDevice
+
+MAP_STORAGE_KEY = "bermuda_map"
+MAP_STORAGE_VERSION = 1
+MAP_SAVE_DELAY = 120.0  # seconds: new samples trickle in constantly, so writes are batched
+FRESH_SECONDS = 15.0  # a proxy's reading older than this says nothing about where the device is now
+BESIDE_METRES = 1.5  # a device this close to a proxy stands in for the proxy itself
+SAMPLE_EVERY = 10.0  # seconds between samples from one device beside one proxy
+PLAN_EVERY = 30.0  # seconds between redrawing the proxies' plan
+FLOOR_HEIGHT = 2.8  # metres from one floor to the next
+
+
+class BermudaMapMixin:
+    """Lay the proxies out on a plan and put the tracked devices on it."""
+
+    # Class-level default so a coordinator that skipped __init__ (as some tests build) stays inert.
+    _map_ready: bool = False
+
+    if TYPE_CHECKING:
+        # Provided by BermudaDataUpdateCoordinator.
+        hass: HomeAssistant
+        options: dict[str, Any]
+        devices: dict[str, BermudaDevice]
+        _scanners: set[BermudaDevice]
+
+        def _require_device(self, value: str) -> BermudaDevice: ...
+        def _update_options(self, **changes: Any) -> None: ...
+
+    def _map_init(self, hass: HomeAssistant, entry: BermudaConfigEntry) -> None:
+        """Set up the store (loaded in the background), bookkeeping and the ``map`` service."""
+        from homeassistant.helpers.storage import Store  # noqa: PLC0415 (lazy, like the other stores)
+
+        self.map_pairs = PairDistances()
+        self.map_plan: dict[str, tuple[float, float]] = {}  # proxy address -> (x, y) in metres
+        self.map_fixes: dict[str, Fix] = {}  # tracked device address -> where it is
+        self._map_store: Store[dict[str, Any]] = Store(hass, MAP_STORAGE_VERSION, MAP_STORAGE_KEY)
+        self._map_loaded = False
+        self._map_trackers: dict[str, PositionTracker] = {}
+        self._map_sampled: dict[tuple[str, str], float] = {}  # (device, proxy it is beside) -> last sample time
+        self._map_plan_next = 0.0
+        self._map_slots: dict[str, int] = {}  # device address -> its colour on the picture, kept while running
+        entry.async_create_background_task(hass, self._map_load(), "Load Bermuda map", eager_start=True)
+
+        proxy = vol.Required("proxy")
+        number = vol.Coerce(float)
+        services = [
+            ("map", self.service_map, vol.Schema({}), SupportsResponse.ONLY),
+            (
+                "pin_proxy",
+                self.service_pin_proxy,
+                vol.Schema({proxy: cv.string, vol.Required("x"): number, vol.Required("y"): number}),
+                SupportsResponse.OPTIONAL,
+            ),
+            (
+                "unpin_proxy",
+                self.service_unpin_proxy,
+                vol.Schema({vol.Optional("proxy"): cv.string}),
+                SupportsResponse.OPTIONAL,
+            ),
+            (
+                "flip_map",
+                self.service_flip_map,
+                vol.Schema({vol.Optional("mirror"): cv.boolean}),
+                SupportsResponse.OPTIONAL,
+            ),
+            (
+                "reset_map",
+                self.service_reset_map,
+                vol.Schema({vol.Optional("proxy"): cv.string}),
+                SupportsResponse.OPTIONAL,
+            ),
+        ]
+        for name, handler, schema, response in services:
+            hass.services.async_register(DOMAIN, name, handler, schema, response)  # type: ignore[arg-type]
+
+        async def _unload() -> None:
+            for name, *_ in services:
+                hass.services.async_remove(DOMAIN, name)
+            if self._map_loaded:  # a reload must not lose the samples still waiting to be written
+                await self._map_store.async_save(self.map_pairs.to_dict())
+
+        entry.async_on_unload(_unload)
+        self._map_ready = True
+
+    async def _map_load(self) -> None:
+        """Load the saved proxy-to-proxy samples."""
+        self.map_pairs.load(await self._map_store.async_load())
+        self._map_loaded = True
+
+    # --- per-cycle ----------------------------------------------------------
+
+    def _refresh_map(self) -> None:
+        """Run after the room logic each cycle."""
+        if not self._map_ready or not self._map_loaded:
+            return
+        now = monotonic_time_coarse()
+        if self._map_collect(now):
+            self._map_store.async_delay_save(self.map_pairs.to_dict, MAP_SAVE_DELAY)
+        if now >= self._map_plan_next:
+            self._map_plan_next = now + PLAN_EVERY
+            self._map_draw_plan()
+        self._map_locate(now)
+
+    def _map_heard(self, device: BermudaDevice, now: float) -> list[BermudaAdvert]:
+        """The device's current readings: one per proxy that heard it lately and gave a distance."""
+        proxies = {scanner.address for scanner in self._scanners}
+        return [
+            advert
+            for advert in device.adverts.values()
+            if advert.rssi_distance is not None
+            and advert.rssi_distance > 0
+            and advert.scanner_address in proxies
+            and now - (advert.stamp or 0.0) <= FRESH_SECONDS
+        ]
+
+    def _map_collect(self, now: float) -> bool:
+        """Take proxy-to-proxy samples from devices that are beside a proxy. Returns whether any were added."""
+        added = False
+        for device in self.devices.values():
+            if len(device.adverts) < (1 if device.is_scanner else 2):
+                continue
+            heard = self._map_heard(device, now)
+            if device.is_scanner:
+                # A proxy that also transmits is the best case: the others measure it directly.
+                beside, others = device.address, [a for a in heard if a.scanner_address != device.address]
+            else:
+                if len(heard) < 2:
+                    continue
+                nearest = min(heard, key=lambda advert: cast("float", advert.rssi_distance))
+                if cast("float", nearest.rssi_distance) > BESIDE_METRES:
+                    continue
+                beside, others = nearest.scanner_address, [a for a in heard if a is not nearest]
+            key = (device.address, beside)
+            if not others or now - self._map_sampled.get(key, -math.inf) < SAMPLE_EVERY:
+                continue
+            self._map_sampled[key] = now
+            for advert in others:
+                self.map_pairs.add(beside, advert.scanner_address, cast("float", advert.rssi_distance))
+            added = True
+        if len(self._map_sampled) > 2000:  # devices with rotating addresses come and go: forget the old ones
+            self._map_sampled = {k: t for k, t in self._map_sampled.items() if now - t < 600}
+        return added
+
+    def _map_pair_metres(self, a: BermudaDevice, b: BermudaDevice) -> float | None:
+        """Two proxies' distance along the floor: the measured one with any height difference taken out."""
+        metres = self.map_pairs.distance(a.address, b.address)
+        if metres is None:
+            return None
+        if a.floor_level is not None and b.floor_level is not None and a.floor_level != b.floor_level:
+            rise = FLOOR_HEIGHT * abs(a.floor_level - b.floor_level)
+            metres = math.sqrt(max(metres**2 - rise**2, MIN_SEPARATION**2))
+        return metres
+
+    def map_pins(self) -> dict[str, tuple[float, float]]:
+        """Proxies the user gave real coordinates (address -> x, y in metres)."""
+        pins: dict[str, tuple[float, float]] = {}
+        for address, place in (self.options.get(CONF_MAP_PINS) or {}).items():
+            try:
+                pins[str(address)] = (float(place[0]), float(place[1]))
+            except IndexError, TypeError, ValueError:
+                continue
+        return pins
+
+    def _map_draw_plan(self) -> None:
+        """Lay the proxies out from the distances collected so far, then move the plan onto the pins."""
+        by_address = {scanner.address: scanner for scanner in self._scanners}
+        plan = lay_out(
+            list(by_address),
+            lambda a, b: self._map_pair_metres(by_address[a], by_address[b]),
+        )
+        if len(plan) == 1 and len(by_address) > 1:
+            plan = {}  # one proxy "placed" only because nothing is measured yet: no plan to speak of
+        pins = {address: place for address, place in self.map_pins().items() if address in by_address}
+        self.map_plan = apply_pins(plan, pins, mirror=bool(self.options.get(CONF_MAP_MIRROR, False)))
+
+    def _map_locate(self, now: float) -> None:
+        """Work out where each tracked device is on the plan."""
+        fixes: dict[str, Fix] = {}
+        if self.map_plan:
+            for device in self.devices.values():
+                if not device.create_sensor or device.is_scanner:
+                    continue
+                readings = []
+                for advert in self._map_heard(device, now):
+                    place = self.map_plan.get(advert.scanner_address)
+                    if place is None:
+                        continue
+                    proxy_level = advert.scanner_device.floor_level
+                    other_floor = (
+                        proxy_level is not None and device.floor_level is not None and proxy_level != device.floor_level
+                    )
+                    rise = FLOOR_HEIGHT * abs(proxy_level - device.floor_level) if other_floor else 0.0  # type: ignore[operator]
+                    readings.append(Reading(place[0], place[1], cast("float", advert.rssi_distance), rise, other_floor))
+                tracker = self._map_trackers.setdefault(device.address, PositionTracker())
+                if (fix := tracker.update(readings, now)) is not None:
+                    fixes[device.address] = fix
+        self.map_fixes = fixes
+
+    # --- reading it ---------------------------------------------------------
+
+    def map_snapshot(self) -> dict[str, Any]:
+        """The plan and everything on it, for the map picture, the ``map`` service and diagnostics."""
+        pins = self.map_pins()
+        scanners = sorted(self._scanners, key=lambda scanner: scanner.address)
+        proxies = [
+            {
+                "address": scanner.address,
+                "name": scanner.name,
+                "area": scanner.area_name,
+                "floor": scanner.floor_name,
+                "x": self.map_plan[scanner.address][0] if scanner.address in self.map_plan else None,
+                "y": self.map_plan[scanner.address][1] if scanner.address in self.map_plan else None,
+                "pinned": scanner.address in pins,
+            }
+            for scanner in scanners
+        ]
+        devices = []
+        for address, fix in sorted(self.map_fixes.items()):
+            device = self.devices.get(address)
+            if device is None:
+                continue
+            devices.append(
+                {
+                    "address": address,
+                    "name": device.name,
+                    "area": device.area_name,
+                    "floor": device.floor_name,
+                    "x": round(fix.x, 2),
+                    "y": round(fix.y, 2),
+                    "error": round(fix.error, 2),
+                    "slot": self._map_slots.setdefault(address, len(self._map_slots)),
+                    "proxies": fix.proxies,
+                    "misfit": fix.misfit,
+                }
+            )
+        pairs = []
+        for i, a in enumerate(scanners):
+            for b in scanners[i + 1 :]:
+                count = self.map_pairs.count(a.address, b.address)
+                if count:
+                    metres = self._map_pair_metres(a, b)
+                    pairs.append(
+                        {
+                            "a": a.name,
+                            "b": b.name,
+                            "a_address": a.address,
+                            "b_address": b.address,
+                            "samples": count,
+                            "metres": round(metres, 2) if metres is not None else None,
+                        }
+                    )
+        return {"proxies": proxies, "devices": devices, "pairs": pairs}
+
+    def map_diagnostics(self) -> dict[str, Any]:
+        """Map state for the diagnostics download (no addresses or names)."""
+        return {
+            "proxies_placed": len(self.map_plan),
+            "proxies_pinned": len(self.map_pins()),
+            "pairs_measured": len(self.map_pairs.samples),
+            "devices_located": len(self.map_fixes),
+        }
+
+    # --- actions ------------------------------------------------------------
+
+    def _map_proxy(self, value: str) -> BermudaDevice:
+        """The proxy an action names (by name, address or device id)."""
+        device = self._require_device(value)
+        if device not in self._scanners:
+            msg = f"'{device.name}' is not a Bluetooth proxy Bermuda knows."
+            raise ServiceValidationError(msg)
+        return device
+
+    async def service_map(self, call: ServiceCall) -> ServiceResponse:
+        """Return the plan: each proxy's place, each tracked device's position, and the distances behind it."""
+        return cast("ServiceResponse", self.map_snapshot())
+
+    async def service_pin_proxy(self, call: ServiceCall) -> ServiceResponse:
+        """Give a proxy real coordinates (metres); the plan is moved, turned and scaled to match the pins."""
+        proxy = self._map_proxy(call.data["proxy"])
+        pins = {address: list(place) for address, place in self.map_pins().items()}
+        pins[proxy.address] = [round(call.data["x"], 2), round(call.data["y"], 2)]
+        self._update_options(**{CONF_MAP_PINS: pins})
+        return {"pinned": proxy.name, "x": pins[proxy.address][0], "y": pins[proxy.address][1], "pins": len(pins)}
+
+    async def service_unpin_proxy(self, call: ServiceCall) -> ServiceResponse:
+        """Remove one proxy's pin, or every pin when no proxy is named."""
+        pins = {address: list(place) for address, place in self.map_pins().items()}
+        if "proxy" in call.data:
+            removed = int(pins.pop(self._map_proxy(call.data["proxy"]).address, None) is not None)
+        else:
+            removed = len(pins)
+            pins = {}
+        if removed:
+            self._update_options(**{CONF_MAP_PINS: pins})
+        return {"removed": removed, "pins": len(pins)}
+
+    async def service_flip_map(self, call: ServiceCall) -> ServiceResponse:
+        """Mirror the plan (two pins cannot tell a plan from its mirror image): toggle, or set with ``mirror``."""
+        mirror = bool(call.data.get("mirror", not self.options.get(CONF_MAP_MIRROR, False)))
+        self._update_options(**{CONF_MAP_MIRROR: mirror})
+        return {"mirror": mirror}
+
+    async def service_reset_map(self, call: ServiceCall) -> ServiceResponse:
+        """Forget the collected proxy-to-proxy distances: all of them, or one proxy's after it was moved."""
+        address = self._map_proxy(call.data["proxy"]).address if "proxy" in call.data else None
+        before = len(self.map_pairs.samples)
+        self.map_pairs.forget(address)
+        for tracker in self._map_trackers.values():
+            tracker.reset()
+        self._map_plan_next = 0.0
+        await self._map_store.async_save(self.map_pairs.to_dict())
+        return {"forgotten": before - len(self.map_pairs.samples)}
