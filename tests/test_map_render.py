@@ -7,6 +7,8 @@ from xml.etree import ElementTree as ET
 import pytest
 
 from custom_components.bermuda.map_render import SERIES, _grid_step, render_svg
+from custom_components.bermuda.map_walls import parse_fml
+from tests.test_map_walls import fml_text
 
 SVG = "{http://www.w3.org/2000/svg}"
 
@@ -178,3 +180,69 @@ def test_proxies_say_their_floor_when_the_plan_spans_floors():
     texts = _texts(render_svg(two))
     assert "Kitchen (Main)" in texts
     assert "Attic (Top)" in texts
+
+
+def test_one_floors_map_names_its_floor_and_draws_the_other_floors_proxies_faintly():
+    snapshot = _snapshot() | {"floor": "Main <ground>"}
+    for proxy in snapshot["proxies"]:
+        proxy["other_floor"] = proxy["floor"] != "Main"
+    svg = render_svg(snapshot)
+    texts = _texts(svg)
+    assert "Main <ground>" in texts  # the floor's name, in the corner
+    assert ET.fromstring(svg).get("aria-label").startswith("Bermuda map, Main <ground>:")  # noqa: S314
+    assert not any(text.startswith("Not placed yet") for text in texts)  # the attic's proxy is not this floor's
+
+    snapshot["proxies"][2].update(x=3.0, y=4.0)
+    root = ET.fromstring(render_svg(snapshot))  # noqa: S314
+    faint = [group for group in root.iter(f"{SVG}g") if group.get("opacity") == "0.45"]
+    assert [[node.text for node in group.iter(f"{SVG}text")] for group in faint] == [["Attic (Top)"]]
+    assert "Kitchen" in _texts(render_svg(snapshot))  # this floor's own proxies need no floor after their name
+
+    snapshot["proxies"][0].update(x=None, y=None)  # one of this floor's own is not placed
+    assert any(text == "Not placed yet: Kitchen" for text in _texts(render_svg(snapshot)))
+
+    for proxy in snapshot["proxies"]:
+        proxy["x"] = proxy["y"] = None
+    assert "Main <ground>: no plan yet" in _texts(render_svg(snapshot))
+
+
+def test_a_scanned_plan_is_drawn_as_rooms_walls_doors_and_windows():
+    drawing = parse_fml(fml_text())[0].drawing()  # a kitchen and a lounge; three walls, a window, a door, an entry
+    snapshot = _snapshot() | {"floor": "Main", "walls": drawing}
+    for proxy in snapshot["proxies"]:
+        proxy["other_floor"] = proxy["floor"] != "Main"
+    svg = render_svg(snapshot)
+    root = ET.fromstring(svg)  # noqa: S314 (our own output)
+    assert len(root.findall(f".//{SVG}g[@class='room']/{SVG}polygon")) == 2
+    assert len(root.findall(f".//{SVG}g[@class='wall']/{SVG}line")) == 3
+    assert len([node for node in root.iter(f"{SVG}line") if node.get("class") == "gap"]) == 3
+    assert len([node for node in root.iter(f"{SVG}line") if node.get("class") == "pane"]) == 1  # the window
+    texts = _texts(svg)
+    assert "Lounge" in texts
+    assert texts.count("Kitchen") == 1  # the proxy in the kitchen names it already
+    assert "stroke-dasharray" not in svg  # no distance lines across the rooms
+    assert "prefers-color-scheme" in svg  # drawn in the picture's own colours: fine in the dark too
+    # The picture is framed around the whole plan (10 m wide), not just around the proxies.
+    marks = root.find(f".//{SVG}g[@font-size='10']")
+    assert {"0", "10"} <= {node.text for node in marks if node.get("y") == "11"}
+
+    # A proxy on another floor that happens to sit over the kitchen does not name this floor's kitchen.
+    snapshot["proxies"][0].update(other_floor=True, floor="Cellar")
+    texts = _texts(render_svg(snapshot))
+    assert "Kitchen" in texts
+    assert "Kitchen (Cellar)" in texts
+
+    # Over a floor plan image the rooms are left clear, to show the image.
+    both = render_svg(snapshot | {"background": _background()}, "data:image/png;base64,AAAA")
+    assert 'class="room" fill-opacity="0"' in both
+    assert "<image" in both
+
+
+def test_a_scanned_plan_alone_is_shown_so_proxies_can_be_pinned_on_it():
+    drawing = parse_fml(fml_text())[1].drawing()
+    svg = render_svg({"proxies": [], "devices": [], "pairs": [], "floor": "Upstairs", "walls": drawing})
+    texts = _texts(svg)
+    assert "Bedroom" in texts
+    assert "Upstairs" in texts
+    assert len([text for text in texts if text.startswith("No proxies placed yet")]) == 1
+    assert "Upstairs: no plan yet" not in texts

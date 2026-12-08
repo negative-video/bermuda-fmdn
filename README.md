@@ -24,7 +24,7 @@ beacon is. Everything is calculated locally: no cloud, no extra hardware, no net
 | | |
 |---|---|
 | **Rooms** | Each tracked device gets an Area sensor that says which room it is in, plus distance, floor and a home/away `device_tracker` you can attach to a Person. |
-| **[The map](#the-map)** | Bermuda works out where your proxies are relative to each other and draws every tracked device on that plan, on top of your own floor plan image if you give it one, with a circle showing how far off it may be. |
+| **[The map](#the-map)** | Bermuda works out where your proxies are relative to each other and draws every tracked device on that plan, on top of your own floor plan image or the walls from a room-scanning app if you give it one, with a circle showing how far off it may be. A home with several floors gets a map for each floor. |
 | **[Places](#places)** | Name a spot ("Key hook", "Sofa") once with any device; every tracked device is then recognised there. Ask Assist "where are my keys?". |
 | **[Room learning](#room-learning)** | Teach a room that keeps getting confused with its neighbour, once, with any phone. Works for rooms that have no proxy at all. |
 | **[Find Hub tags](#google-find-hub-tags)** | Google Find Hub tags and phones, which change their address every few minutes, are followed as one device. |
@@ -131,6 +131,8 @@ changes a device's Area.
   error radius: the device is most likely somewhere inside it. Without a floor plan, dashed lines join the proxies
   whose distance has been measured. The numbers along the top and left edges are metres. The entity's `proxies`
   and `devices` attributes carry the same positions, for cards and templates that want to draw their own.
+- **One more map for each floor** (`image.bermuda_global_map_<floor>`) in a home with
+  [more than one floor](#more-than-one-floor), showing only the devices on that floor.
 - **`bermuda.map`**, the same data as an action response, plus the measured distance and sample count for every
   pair of proxies.
 - **Configure → Map**, where you pin proxies, add a floor plan and see what has been measured so far. Everything
@@ -147,8 +149,8 @@ each proxy in turn for a couple of minutes fills the plan in quickly.
 
 These are *radio* distances: a wall or a floor between two proxies makes them look further apart than a tape
 measure says. Devices are measured through the same walls, so positions are consistent with the plan, but it is a
-sketch of the house as radio sees it, not a survey. Proxies on different floors are drawn on the same plan, with
-the height between floors taken out of their distances.
+sketch of the house as radio sees it, not a survey. Proxies on different floors share the one plan, with the
+height between floors taken out of their distances (see [more than one floor](#more-than-one-floor)).
 
 **Your floor plan behind it**
 
@@ -169,7 +171,76 @@ data:
   width: 12.5              # metres, the whole image
 ```
 
-**Pins: making it match your home**
+<a id="a-scanned-floor-plan"></a>**A scanned floor plan: walls and rooms from a scanning app**
+
+A room-scanning app on a phone with LiDAR measures your rooms as you walk through them. Bermuda reads such an
+app's export and draws the walls, doors, windows and room names on each floor's map. It brings its own scale, so
+there is no width to work out, and it is drawn in the map's own colours, light or dark.
+
+1. Scan your rooms. Give each room the name its Area has in Home Assistant ("Guest Bedroom"): that is how Bermuda
+   tells which floor of the scan is which floor of your home.
+2. Export the whole property as **FML** (in RoomScan LiDAR: *FML (standard)*; magicplan and Floorplanner export
+   it too) and save the file in the `www` folder of your Home Assistant configuration.
+3. Open **Configure → Map → Scanned floor plan**, give the file as `/local/your-home.fml`, and check on the next
+   screen that each scanned floor is paired with the right floor of your home.
+
+```yaml
+action: bermuda.set_map_walls
+data:
+  path: /local/home.fml
+  floors:                  # only when the pairing by room names is not right
+    1st Floor: Main Floor
+  offsets:                 # only when the app put a floor apart from the others
+    2nd Floor: [1.5, 0]
+```
+
+One file holds every floor. The top-left corner of everything scanned is the plan's (0, 0), and every floor is
+moved by the same amount, so floors that line up in the scan line up on the maps. Each scanned floor gets its own
+map at once, even before a proxy is known there: read your proxies' places off its metre marks and
+[pin](#pins) them. A half-finished scan is fine. Scan more rooms later, export over the same file, and open the
+screen again: the pairing and any moves you made are kept.
+
+The scan is drawn on the floors' own maps, not on the whole-house map, where the floors lie on top of each other.
+A floor can have a picture as well; the walls are then drawn over it. For now the walls are only a drawing:
+positions are not yet kept inside them.
+
+<a id="more-than-one-floor"></a>**More than one floor**
+
+Bermuda works positions out on one plan for the whole house: every floor shares the same x and y, so a spot
+directly above another has the same coordinates, and a proxy upstairs still helps to place a device downstairs.
+What you get per floor is the picture:
+
+- Each floor with a proxy on it gets its own map, named **Map: _floor_**. It shows the devices whose room is on
+  that floor. The proxies on other floors are drawn faintly, with their floor after their name, because they
+  helped to place what you see.
+- Each floor's map can have its own floor plan image: **Configure → Map → Floor plan image for one floor's map**,
+  or the `floor` field of the action. If the pictures of two floors do not start at the same corner of the house,
+  say where this one's left and top edges are (`x`, `y`) so that they line up; the faint proxies from the other
+  floor show whether they do.
+- The whole-house **Map** is still there and still draws every floor on top of each other.
+
+```yaml
+action: bermuda.set_map_background
+data:
+  floor: Upstairs          # leave out for the whole-house map
+  path: /local/upstairs.png
+  width: 12.5
+```
+
+Two things Bermuda needs from you:
+
+- **A level on every floor** (Settings → Areas, labels & zones → edit the floor). The level is how Bermuda
+  knows that two floors are one or two storeys apart. Without it, distances measured between floors are used as
+  if they were on the same floor.
+- **The height between floors**, if yours is not about 2.8 m: **Configure → Map → Height between floors**, or
+  `bermuda.set_map_floor_height`. Measure from one floor's surface to the next floor's surface.
+
+Which floor a device is on comes from its room, not from the map: Bluetooth signal strength cannot tell heights
+apart reliably, so the room logic decides the floor and the map places the device on it. A device whose room has
+no floor appears on the whole-house map only. A home with a single floor has no per-floor map unless you give
+that floor a plan image of its own.
+
+<a id="pins"></a>**Pins: making it match your home**
 
 Left to itself the plan does not know which way is north or whether it is mirrored. Pick a corner as (0, 0) (with a
 floor plan: its top-left corner), with x to the right and y *down* the page, and tell Bermuda where each proxy
@@ -343,8 +414,8 @@ mode to low latency. Calibration is much quicker and the readings steadier.
 | Nearest scanner, Nearest RSSI, Area last seen, Area switch diagnostic | Detail for troubleshooting. Disabled until you enable them. |
 | Distance to *proxy*, Unfiltered distance to *proxy* | One of each per proxy. Disabled until you enable them. |
 
-**For the whole house** (the *Bermuda Global* device): the **Map** image, and counts of proxies, active proxies,
-devices and visible devices.
+**For the whole house** (the *Bermuda Global* device): the **Map** image, a **Map: _floor_** image for each floor
+in a home with several, and counts of proxies, active proxies, devices and visible devices.
 
 Sensor updates are rate-limited (10 s by default) to keep the recorder quiet, but a device getting closer always
 updates at once.
@@ -357,7 +428,9 @@ Every setting that matters can be driven without the menus, so automations, Assi
 |---|---|
 | `bermuda.map` | The map as data: proxies, device positions with error radius, measured distances. |
 | `bermuda.pin_proxy` · `unpin_proxy` · `flip_map` · `reset_map` | Fit [the map](#the-map) to your home, or measure it afresh. |
-| `bermuda.set_map_background` | Draw the map on your floor plan image, or remove it. |
+| `bermuda.set_map_background` | Draw the map on your floor plan image, or remove it. With `floor`, the image is for that floor's own map. |
+| `bermuda.set_map_walls` | Draw each floor's map on a [scanned floor plan](#a-scanned-floor-plan) (an FML export), or remove it. |
+| `bermuda.set_map_floor_height` | Say how far one floor is above the next. |
 | `bermuda.calibrate_location` · `where_is` · `list_locations` · `rename_location` · `remove_location` | Mark and query [places](#places). `where_is` also gives the device's position on the map. |
 | `bermuda.learn_room` · `reset_learning` | Teach or forget a room ([room learning](#room-learning)). |
 | `bermuda.track_device` · `untrack_device` | Start or stop tracking a device. |
@@ -437,7 +510,8 @@ Read a position off the map in a template (metres, with the error radius):
 - **Proxies need an Area.** A Repairs notice walks you through fixing any that do not have one.
 - **Devices that change address cannot be followed without a key or an iBeacon identity.** That includes iPhones,
   most Android phones, AirTags and SmartTags.
-- **The map is a sketch.** See [what to expect](#the-map). It mixes floors on one plan.
+- **The map is a sketch.** See [what to expect](#the-map). A device's floor comes from its room: the map does not
+  work out heights.
 - **USB adaptors are second-class**: no advert timestamps, so everything is coarser.
 
 ## Troubleshooting

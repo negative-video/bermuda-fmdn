@@ -319,7 +319,8 @@ set_map_background:
   name: Set the map's floor plan
   description: >-
     Draws the map on a floor plan image. Give the image and how wide it is in real life;
-    call it with no image to remove the floor plan.
+    call it with no image to remove the floor plan. Name a floor to set the image of that
+    floor's own map.
   fields:
     path:
       name: Image
@@ -364,5 +365,64 @@ set_map_background:
           min: -500
           max: 500
           step: 0.01
+          unit_of_measurement: m
+          mode: box
+    floor:
+      name: Floor
+      description: The floor whose own map the image is for. Leave empty for the whole-house map.
+      required: false
+      selector:
+        floor:
+
+set_map_walls:
+  name: Set the map's scanned floor plan
+  description: >-
+    Draws each floor's map on the walls and rooms from a room-scanning app's FML export.
+    Call it with no file to remove the scanned plan.
+  fields:
+    path:
+      name: FML file
+      description: >-
+        The export of the whole property, in the www folder of your configuration, given as
+        /local/your-home.fml. Leave empty to remove the scanned plan.
+      required: false
+      example: /local/home.fml
+      selector:
+        text:
+    floors:
+      name: Floors
+      description: >-
+        Which floor of your home each scanned floor is, when Bermuda's pairing by room names is
+        not right: scanned floor name, then your floor's name (or nothing, to leave that floor out).
+      required: false
+      example: '{"1st Floor": "Main Floor", "2nd Floor": "Upstairs"}'
+      selector:
+        object:
+    offsets:
+      name: Move floors
+      description: >-
+        Moves a scanned floor that the app placed apart from the others: scanned floor name,
+        then x and y in metres.
+      required: false
+      example: '{"2nd Floor": [1.5, 0]}'
+      selector:
+        object:
+
+set_map_floor_height:
+  name: Set the height between floors
+  description: >-
+    Says how far one floor is above the next. Bermuda takes this height out of distances
+    measured between floors.
+  fields:
+    height:
+      name: Height
+      description: Metres from one floor's surface to the next floor's surface.
+      required: true
+      example: 2.8
+      selector:
+        number:
+          min: 2
+          max: 6
+          step: 0.05
           unit_of_measurement: m
           mode: box

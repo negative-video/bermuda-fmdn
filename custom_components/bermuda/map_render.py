@@ -14,6 +14,14 @@ pinning proxies.
 With a floor plan image behind it, the picture always uses its light colours (floor plans are
 drawn on white) and is framed around the whole image.
 
+A scanned floor plan (the snapshot's ``walls``: rooms, walls, doors and windows in metres, see
+``map_walls``) is drawn as lines in the picture's own colours, so it works in light and dark, with
+each room's name in it unless a proxy there already says it.
+
+A snapshot of one floor (it carries the floor's name as ``floor``) is drawn with that name in the
+top-right corner, and the proxies on other floors, which still help to place this floor's devices,
+faint and with their own floor's name after theirs.
+
 Pure string building, no Home Assistant imports.
 """
 
@@ -21,7 +29,10 @@ from __future__ import annotations
 
 import math
 from html import escape
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 WIDTH = 800.0  # px
 MIN_HEIGHT = 420.0
@@ -40,11 +51,14 @@ FLIP_LABEL_AT = 0.72  # labels right of this share of the width are written to t
 SERIES = 8  # colours available; later devices are grey
 IMAGE_OPACITY = 0.7  # the floor plan is drawn faint, so what is on it stands out
 TICK_GAP = 34.0  # px: metre marks closer together than this are thinned out
+OTHER_FLOOR_OPACITY = 0.45  # a proxy on another floor, on one floor's map
+MIN_WALL = 2.0  # px: a wall is never drawn thinner than this
 
 # A validated colour-blind-safe order (light surface, dark surface). Text never wears these.
 _LIGHT = """
 .bg{fill:#ffffff}.grid{stroke:#e7e7e7}.axis{stroke:#c2c2c2}.ink{fill:#191919}.ink2{fill:#666666}
 .proxy{fill:#191919;stroke:#ffffff}.proxy-auto{fill:#ffffff;stroke:#191919}.ring{stroke:#ffffff}
+.room{fill:#f3f1ec}.wall{stroke:#3d3d3d}.gap{stroke:#f3f1ec}.pane{stroke:#7fa9d1}
 .halo{paint-order:stroke;stroke:#ffffff;stroke-width:3px;stroke-linejoin:round}
 .s0{color:#257de0}.s1{color:#f47230}.s2{color:#00b894}.s3{color:#f2a600}
 .s4{color:#ee7fac}.s5{color:#008a17}.s6{color:#6a4ce2}.s7{color:#ec4647}.s8{color:#8a8a8a}
@@ -54,6 +68,7 @@ _DARK = """
 @media (prefers-color-scheme: dark){
 .bg{fill:#191919}.grid{stroke:#303030}.axis{stroke:#474747}.ink{fill:#efefef}.ink2{fill:#9c9c9c}
 .proxy{fill:#efefef;stroke:#191919}.proxy-auto{fill:#191919;stroke:#efefef}.ring{stroke:#191919}
+.room{fill:#2b2b2b}.wall{stroke:#c9c9c9}.gap{stroke:#2b2b2b}.pane{stroke:#5f8bb3}
 .halo{stroke:#191919}
 .s0{color:#338ced}.s1{color:#e76624}.s2{color:#00a888}.s3{color:#d28e05}
 .s4{color:#e24d8b}.s5{color:#0aac23}.s6{color:#9887ef}.s7{color:#eb6263}.s8{color:#8a8a8a}
@@ -77,6 +92,7 @@ def _metres(value: float) -> str:
 def _empty(snapshot: dict[str, Any]) -> str:
     """The picture before there is a plan: say what Bermuda is waiting for."""
     proxies = len(snapshot.get("proxies", ()))
+    floor = snapshot.get("floor")
     possible = proxies * (proxies - 1) // 2
     measured = sum(1 for pair in snapshot.get("pairs", ()) if pair.get("metres") is not None)
     if proxies == 0:
@@ -97,7 +113,8 @@ def _empty(snapshot: dict[str, Any]) -> str:
         f'width="{WIDTH:.0f}" height="{MIN_HEIGHT:.0f}" role="img" aria-label="Bermuda map: no plan yet">'
         f'<style>{_STYLE}</style><rect class="bg" width="100%" height="100%" rx="12"/>'
         f'<text x="{WIDTH / 2:.0f}" y="{MIN_HEIGHT / 2 - 34:.0f}" text-anchor="middle" font-size="20" '
-        f'font-weight="600" class="ink">No plan yet</text>{text}</svg>'
+        f'font-weight="600" class="ink">{escape(f"{floor}: no plan yet" if floor else "No plan yet")}</text>'
+        f"{text}</svg>"
     )
 
 
@@ -145,20 +162,46 @@ def _place_label(
     return choice
 
 
-def render_svg(snapshot: dict[str, Any], background_href: str | None = None) -> str:
-    """
-    Draw ``BermudaMapMixin.map_snapshot()`` output as an SVG document.
+def _draw_rooms(walls: dict[str, Any], px: Callable[[float, float], tuple[float, float]], *, clear: bool) -> list[str]:
+    """The rooms' floors of a scanned plan, to go under the grid. Over a floor plan image they are left clear."""
+    out = [f'<g class="room"{' fill-opacity="0"' if clear else ""}>']
+    for room in walls["rooms"]:
+        corners = " ".join(f"{x:.1f},{y:.1f}" for x, y in (px(*corner) for corner in room["outline"]))
+        out.append(f'<polygon points="{corners}"/>')
+    out.append("</g>")
+    return out
 
-    ``background_href`` is the floor plan image (a ``data:`` address) to draw where the snapshot's
-    ``background`` says it goes.
-    """
-    placed = [p for p in snapshot.get("proxies", ()) if p.get("x") is not None and p.get("y") is not None]
-    image = snapshot.get("background") if background_href else None
-    if not placed and not image:
-        return _empty(snapshot)
-    unplaced = [p for p in snapshot.get("proxies", ()) if p.get("x") is None or p.get("y") is None]
-    devices = list(snapshot.get("devices", ()))
 
+def _draw_walls(
+    walls: dict[str, Any], px: Callable[[float, float], tuple[float, float]], scale: float, said: set[str]
+) -> list[str]:
+    """A scanned plan's walls, the doors and windows cut into them, and the names of the rooms not in ``said``."""
+    thickest = max((wall[4] for wall in walls["walls"]), default=0.1) * scale
+    out = ['<g class="wall" stroke-linecap="round">']
+    for x1, y1, x2, y2, thickness in walls["walls"]:
+        (ax, ay), (bx, by) = px(x1, y1), px(x2, y2)
+        out.append(
+            f'<line x1="{ax:.1f}" y1="{ay:.1f}" x2="{bx:.1f}" y2="{by:.1f}" '
+            f'stroke-width="{max(thickness * scale, MIN_WALL):.1f}"/>'
+        )
+    out.append("</g>")
+    for opening in walls["openings"]:
+        (ax, ay), (bx, by) = px(*opening["line"][:2]), px(*opening["line"][2:])
+        line = f'x1="{ax:.1f}" y1="{ay:.1f}" x2="{bx:.1f}" y2="{by:.1f}"'
+        out.append(f'<line class="gap" {line} stroke-width="{max(thickest, MIN_WALL) + 1.5:.1f}"/>')
+        if opening["kind"] == "window":
+            out.append(f'<line class="pane" {line} stroke-width="{max(thickest / 3, 1.5):.1f}"/>')
+    out.append('<g class="ink2 halo" font-size="11" text-anchor="middle">')
+    for room in walls["rooms"]:
+        if room["name"] and room["name"].casefold() not in said:
+            rx, ry = px(*room["label"])
+            out.append(f'<text x="{rx:.1f}" y="{ry + 4:.1f}">{escape(room["name"])}</text>')
+    out.append("</g>")
+    return out
+
+
+def _notes(placed: list[dict[str, Any]], unplaced: list[dict[str, Any]], *, has_plan: bool) -> list[str]:
+    """What the user should know about the plan, for the line above the key."""
     notes: list[str] = []
     if unplaced:
         notes.append(
@@ -172,8 +215,32 @@ def render_svg(snapshot: dict[str, Any], background_href: str | None = None) -> 
         notes.append(
             "The proxies measure as one straight line. Pin them (bermuda.pin_proxy) to give the map its shape."
         )
-    if image and not placed:
+    if has_plan and not placed:
         notes = ["No proxies placed yet: pin them where they are on the floor plan (Configure, Map)."]
+    return notes
+
+
+def render_svg(snapshot: dict[str, Any], background_href: str | None = None) -> str:
+    """
+    Draw ``BermudaMapMixin.map_snapshot()`` output as an SVG document.
+
+    ``background_href`` is the floor plan image (a ``data:`` address) to draw where the snapshot's
+    ``background`` says it goes.
+    """
+    placed = [p for p in snapshot.get("proxies", ()) if p.get("x") is not None and p.get("y") is not None]
+    image = snapshot.get("background") if background_href else None
+    walls = snapshot.get("walls")  # a scanned floor plan: rooms, walls, doors and windows
+    if not placed and not image and not walls:
+        return _empty(snapshot)
+    floor = snapshot.get("floor")  # one floor's map: proxies on other floors are marked ``other_floor``
+    unplaced = [
+        p
+        for p in snapshot.get("proxies", ())
+        if (p.get("x") is None or p.get("y") is None) and not p.get("other_floor")
+    ]
+    devices = list(snapshot.get("devices", ()))
+
+    notes = _notes(placed, unplaced, has_plan=bool(image or walls))
     footer = FOOTER + (NOTE_ROW if notes else 0.0)
 
     # --- what has to fit ----------------------------------------------------
@@ -186,6 +253,9 @@ def render_svg(snapshot: dict[str, Any], background_href: str | None = None) -> 
     if image:
         xs += [image["x"] - IMAGE_MARGIN_METRES, image["x"] + image["width"] + IMAGE_MARGIN_METRES]
         ys += [image["y"] - IMAGE_MARGIN_METRES, image["y"] + image["height"] + IMAGE_MARGIN_METRES]
+    if walls:
+        xs += [walls["bounds"][0] - IMAGE_MARGIN_METRES, walls["bounds"][2] + IMAGE_MARGIN_METRES]
+        ys += [walls["bounds"][1] - IMAGE_MARGIN_METRES, walls["bounds"][3] + IMAGE_MARGIN_METRES]
     span_x = max(max(xs) - min(xs), MIN_SPAN_METRES)
     span_y = max(max(ys) - min(ys), MIN_SPAN_METRES)
     mid_x, mid_y = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
@@ -199,10 +269,12 @@ def render_svg(snapshot: dict[str, Any], background_href: str | None = None) -> 
     def px(x: float, y: float) -> tuple[float, float]:
         return (WIDTH / 2 + (x - mid_x) * scale, PAD + inner_height / 2 + (y - mid_y) * scale)
 
+    which = f", {escape(str(floor))}" if floor else ""
     out: list[str] = [
         (
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH:.0f} {height:.0f}" width="{WIDTH:.0f}" '
-            f'height="{height:.0f}" role="img" aria-label="Bermuda map: {len(placed)} proxies, {len(devices)} devices">'
+            f'height="{height:.0f}" role="img" aria-label="Bermuda map{which}: '
+            f'{len(placed)} proxies, {len(devices)} devices">'
         ),
         # A floor plan is drawn on white: over one, the picture keeps its light colours.
         f"<style>{_LIGHT if image else _STYLE}</style>",
@@ -217,6 +289,8 @@ def render_svg(snapshot: dict[str, Any], background_href: str | None = None) -> 
             f'width="{image["width"] * scale:.1f}" height="{image["height"] * scale:.1f}" '
             f'preserveAspectRatio="none" opacity="{IMAGE_OPACITY}"/>'
         )
+    if walls:
+        out += _draw_rooms(walls, px, clear=bool(image))
 
     # --- grid (recessive), with metre marks along the top and left edges ------
     step = _grid_step(max(span_x, span_y))
@@ -237,10 +311,16 @@ def render_svg(snapshot: dict[str, Any], background_href: str | None = None) -> 
             ticks.append(f'<text x="4" y="{gy - 3:.1f}">{k * step:g}</text>')
     out.append(f'</g><g class="ink2 halo" font-size="10">{"".join(ticks)}</g>')
 
-    # --- the distances the plan was drawn from ------------------------------
+    # --- a scanned floor plan: walls, then doors and windows cut into them, then room names ---
     where = {p["address"]: px(p["x"], p["y"]) for p in placed}
+    if walls:
+        # A room with one of this floor's proxies in it is named by the proxy's label already.
+        said = {str(p.get("area") or "").casefold() for p in placed if not p.get("other_floor")}
+        out += _draw_walls(walls, px, scale, said)
+
+    # --- the distances the plan was drawn from ------------------------------
     # (Left out over a floor plan, where they would only be lines across the rooms.)
-    for pair in () if image else snapshot.get("pairs", ()):
+    for pair in () if image or walls else snapshot.get("pairs", ()):
         a, b = where.get(pair.get("a_address")), where.get(pair.get("b_address"))
         if a is None or b is None or pair.get("metres") is None:
             continue
@@ -265,19 +345,30 @@ def render_svg(snapshot: dict[str, Any], background_href: str | None = None) -> 
     # --- proxies ------------------------------------------------------------
     # Boxes no device label may cover: the metre marks, then each proxy and its name.
     taken: list[tuple[float, float, float, float]] = [(0, 0, WIDTH, 13), (0, 0, 24, plot_bottom)]
+    if floor:
+        title = str(floor)
+        taken.append((WIDTH - PAD - len(title) * 8.4, 14, WIDTH, 38))
+        out.append(
+            f'<text x="{WIDTH - PAD:.0f}" y="32" text-anchor="end" font-size="14" font-weight="600" '
+            f'class="ink halo">{escape(title)}</text>'
+        )
     floors = {p.get("floor") for p in placed if p.get("floor")}
     for proxy in placed:
         cx, cy = where[proxy["address"]]
         label = str(proxy.get("area") or proxy.get("name") or proxy["address"])
-        if len(floors) > 1 and proxy.get("floor"):
-            label += f" ({proxy['floor']})"  # floors are drawn on top of each other: say which one
+        elsewhere = bool(proxy.get("other_floor"))
+        # Floors are drawn on top of each other: say which one. On one floor's map, only for the others.
+        if proxy.get("floor") and (elsewhere if floor else len(floors) > 1):
+            label += f" ({proxy['floor']})"
         half = max(len(label) * 3.4, 8)
         taken.append((cx - half, cy - 8, cx + half, cy + 27))
         out.append(
-            f'<rect class="{"proxy" if proxy.get("pinned") else "proxy-auto"}" x="{cx - 6:.1f}" y="{cy - 6:.1f}" '
+            f'<g opacity="{OTHER_FLOOR_OPACITY}">'
+            * elsewhere
+            + f'<rect class="{"proxy" if proxy.get("pinned") else "proxy-auto"}" x="{cx - 6:.1f}" y="{cy - 6:.1f}" '
             'width="12" height="12" rx="3" stroke-width="2"/>'
             f'<text x="{cx:.1f}" y="{cy + 22:.1f}" text-anchor="middle" font-size="12" class="ink halo">'
-            f"{escape(label)}</text>"
+            f"{escape(label)}</text>" + "</g>" * elsewhere
         )
     taken += [(cx - 9, cy - 9, cx + 9, cy + 9) for _device, cx, cy, _slot in spots]
 

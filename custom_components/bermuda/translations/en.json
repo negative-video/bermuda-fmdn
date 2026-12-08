@@ -96,6 +96,9 @@
     "image": {
       "map": {
         "name": "Map"
+      },
+      "map_floor": {
+        "name": "Map: {floor}"
       }
     },
     "number": {
@@ -236,7 +239,8 @@
       "no_devices": "No Bluetooth devices are nearby to calibrate with.",
       "no_places": "No places have been marked yet.",
       "no_proxies": "No Bluetooth proxies have been found yet.",
-      "no_tracked_devices": "No tracked devices to teach. Add one first."
+      "no_tracked_devices": "No tracked devices to teach. Add one first.",
+      "no_floors": "Home Assistant has no floors yet. Add them under Settings, Areas, labels & zones, and put your areas on them."
     },
     "error": {
       "bluetooth_not_available": "No Bluetooth adapter or proxy is available to track private devices.",
@@ -254,7 +258,9 @@
       "place_cannot_start": "Pick a visible device and give the place a name.",
       "some_active": "You have at least some active devices, this is good.",
       "unknown": "Could not enrol the device. Check the IRK and try again.",
-      "unstable": "The signal was jumpy. Hold the phone still, away from walls and people, and try again."
+      "unstable": "The signal was jumpy. Hold the phone still, away from walls and people, and try again.",
+      "map_walls_bad": "That file cannot be used. {problem}",
+      "map_walls_same_floor": "Two scanned floors cannot be the same floor of your home. Leave one of them out."
     },
     "progress": {
       "learning": "Learning **{room}** with **{device}**. {samples} of {wanted} readings, about {left} left. Keep the phone where it is.",
@@ -504,10 +510,13 @@
         "title": "Manage"
       },
       "map": {
-        "description": "The map draws your proxies on a plan and puts every tracked device on it (the **Map** image entity). Bermuda places the proxies by itself from the distances it measures between them; pinning them where they really are makes the plan match your home.\n\n{status}",
+        "description": "The map draws your proxies on a plan and puts every tracked device on it (the **Map** image entity). Bermuda places the proxies by itself from the distances it measures between them; pinning them where they really are makes the plan match your home.\n\nA home with more than one floor also gets a map for each floor (**Map: floor name**), showing only the devices on that floor, on that floor's own plan image if you give it one.\n\n{status}",
         "menu_options": {
-          "map_background": "Floor plan image",
           "map_pins": "Pin proxies (say where they really are)",
+          "map_walls": "Scanned floor plan (walls and rooms from a scanning app)",
+          "map_background": "Floor plan image for the whole-house map",
+          "map_floor": "Floor plan image for one floor's map",
+          "map_floor_height": "Height between floors",
           "map_reset": "Measure again (after moving a proxy)"
         },
         "title": "Map"
@@ -520,7 +529,31 @@
           "y": "Top edge is at y"
         },
         "description": "Draw the map on a picture of your home. Put a PNG or JPEG (up to 1.5 MB) in the `www` folder of your Home Assistant configuration and give it here as `/local/your-file.png`. Then say how wide the picture is in real life: measure a wall you can see on it and work it out from there.\n\nThe picture's top-left corner is the plan's 0, 0 unless you move it. Afterwards pin your proxies where they are on the picture. Empty the first box to remove the floor plan.",
-        "title": "Floor plan image"
+        "title": "Floor plan image: whole house"
+      },
+      "map_floor": {
+        "title": "Floor plan image: one floor",
+        "description": "Each floor has a map of its own, showing only the devices on that floor. Pick the floor to give a plan image to.",
+        "data": {
+          "floor": "Floor"
+        }
+      },
+      "map_floor_background": {
+        "title": "Floor plan image: {floor}",
+        "description": "Draw the map of **{floor}** on a picture of that floor. Put a PNG or JPEG (up to 1.5 MB) in the `www` folder of your Home Assistant configuration and give it here as `/local/your-file.png`. Then say how wide the picture is in real life: measure a wall you can see on it and work it out from there.\n\nAll floors share one set of coordinates, so that a spot directly above another has the same x, y. The picture's top-left corner is at 0, 0 unless you move it: if this floor's picture does not start at the same corner of the house as the others, say here where its left and top edges are. Proxies on other floors are drawn faintly on this floor's map, which shows whether the pictures line up. Empty the first box to remove the floor plan.",
+        "data": {
+          "path": "Image",
+          "width": "Real-life width of the whole image",
+          "x": "Left edge is at x",
+          "y": "Top edge is at y"
+        }
+      },
+      "map_floor_height": {
+        "title": "Height between floors",
+        "description": "How far one floor is above the next, floor surface to floor surface. A proxy upstairs measures a device downstairs through this height; Bermuda takes it out so that only the distance along the floor is left. It uses each floor's **level** in Home Assistant to know how many floors apart two things are, so give every floor a level.",
+        "data": {
+          "height": "Height from one floor to the next"
+        }
       },
       "map_pins": {
         "data": {
@@ -528,6 +561,17 @@
         },
         "description": "For each proxy you know the place of, type it as **x, y** in metres, for example `3.5, 1.2`. x runs to the right and y runs down, as on the map picture, whose metre marks along the top and left edges you can read places off. Leave a box empty to let Bermuda place that proxy.\n\nOne pin moves the plan, two also turn and scale it, three or more fix its shape. With exactly two pins the plan may come out mirrored: switch **Mirror the plan** if left and right are swapped.\n\n{status}",
         "title": "Pin proxies"
+      },
+      "map_walls": {
+        "title": "Scanned floor plan",
+        "description": "Draw each floor's map on the walls and rooms of your home, as scanned with a room-scanning app (RoomScan LiDAR, magicplan, Floorplanner and others). Export the whole property as **FML**, put the file in the `www` folder of your Home Assistant configuration and give it here as `/local/your-home.fml`. One file holds every floor.\n\nThe scan brings its own scale, so there is nothing to measure. After scanning more rooms, export again over the same file and come back here. Empty the box to remove the scanned plan.",
+        "data": {
+          "path": "FML file"
+        }
+      },
+      "map_walls_floors": {
+        "title": "Scanned floor plan: which floor is which",
+        "description": "The file holds these floors:\n\n{found}\n\nFor each, pick the floor of your home it is. Bermuda has paired them by their room names where it could.\n\nAll floors share one set of coordinates, with the top-left corner of everything scanned at 0, 0. If the scanning app put a floor apart from the others, move it here by **x, y** metres (x to the right, y down) until a spot directly above another has the same place on both maps; the faint proxies from other floors on each floor's map show whether they line up."
       },
       "map_reset": {
         "data": {
@@ -789,7 +833,7 @@
       "name": "Set global calibration"
     },
     "set_map_background": {
-      "description": "Draws the map on a floor plan image. Give the image and how wide it is in real life; call it with no image to remove the floor plan.",
+      "description": "Draws the map on a floor plan image. Give the image and how wide it is in real life; call it with no image to remove the floor plan. Name a floor to set the image of that floor's own map.",
       "fields": {
         "path": {
           "description": "A PNG or JPEG of up to 1.5 MB. Put it in the www folder of your configuration and give it as /local/your-file.png. Leave empty to remove the floor plan.",
@@ -806,9 +850,41 @@
         "y": {
           "description": "Where the image's top edge is on the plan, in metres. Usually 0.",
           "name": "Top edge"
+        },
+        "floor": {
+          "name": "Floor",
+          "description": "The floor whose own map the image is for. Leave empty for the whole-house map."
         }
       },
       "name": "Set the map's floor plan"
+    },
+    "set_map_walls": {
+      "name": "Set the map's scanned floor plan",
+      "description": "Draws each floor's map on the walls and rooms from a room-scanning app's FML export. Call it with no file to remove the scanned plan.",
+      "fields": {
+        "path": {
+          "name": "FML file",
+          "description": "The export of the whole property, in the www folder of your configuration, given as /local/your-home.fml. Leave empty to remove the scanned plan."
+        },
+        "floors": {
+          "name": "Floors",
+          "description": "Which floor of your home each scanned floor is, when Bermuda's pairing by room names is not right: scanned floor name, then your floor's name (or nothing, to leave that floor out)."
+        },
+        "offsets": {
+          "name": "Move floors",
+          "description": "Moves a scanned floor that the app placed apart from the others: scanned floor name, then x and y in metres."
+        }
+      }
+    },
+    "set_map_floor_height": {
+      "name": "Set the height between floors",
+      "description": "Says how far one floor is above the next. Bermuda takes this height out of distances measured between floors.",
+      "fields": {
+        "height": {
+          "name": "Height",
+          "description": "Metres from one floor's surface to the next floor's surface."
+        }
+      }
     },
     "set_scanner_offset": {
       "description": "Set a per-scanner RSSI offset (the per-proxy calibration step, as a service).",

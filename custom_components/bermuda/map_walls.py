@@ -1,0 +1,315 @@
+"""
+A scanned floor plan behind the map: the walls, rooms, doors and windows of each floor.
+
+Room-scanning apps (RoomScan LiDAR, magicplan, Floorplanner and others) can export a home as an
+FML file: JSON holding every floor with its walls as lines, its rooms as named outlines and the
+doors and windows along each wall, all in centimetres. This module reads such a file into plain
+shapes in metres, which the map picture then draws behind a floor's proxies and devices. Unlike
+a picture of a floor plan, the scale is known and the rooms have names.
+
+**One set of coordinates.** Every floor of a file is moved by the same amount, so that the
+top-left corner of everything scanned is at (0, 0). Floors that line up in the scan therefore
+still line up here; a floor can afterwards be moved on its own (``ScannedFloor.moved``) when the
+app placed it apart from the others.
+
+**Which floor is which.** A file names its floors freely ("1st Floor"), so ``match_floor`` pairs
+a scanned floor with a Home Assistant floor by the rooms on it: the floor most of its room names
+belong to, or failing that the floor of the same name.
+
+Pure geometry and parsing, no Home Assistant imports: the caller checks that the path may be read.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from collections import Counter
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+
+MAX_BYTES = 5_000_000  # a whole house is tens of kilobytes; this only keeps a wrong file from being swallowed
+CENTIMETRES = 0.01  # FML lengths are centimetres
+MIN_ROOM_CORNERS = 3
+LABEL_GRID = 14  # a room's name is put at the best of this many squared candidate points
+LABEL_NEARLY = 0.85  # candidates with this share of the most space count as equally good
+OPENING_KINDS = ("door", "entryway", "window")
+_WORDS = re.compile(r"[^a-z0-9]+")
+
+
+class WallsError(ValueError):
+    """The file cannot be used; the message says why in plain words."""
+
+
+@dataclass(frozen=True)
+class Room:
+    """A room: its name and its outline, corner by corner, in metres."""
+
+    name: str
+    outline: tuple[tuple[float, float], ...]
+    label: tuple[float, float]  # where the name is best written: the point furthest from every wall
+
+
+@dataclass(frozen=True)
+class Wall:
+    """A wall as the line along its middle, and how thick it is (metres)."""
+
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+    thickness: float
+
+
+@dataclass(frozen=True)
+class Opening:
+    """A door, an open entryway or a window: the stretch of a wall it takes up."""
+
+    kind: str
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+
+
+@dataclass(frozen=True)
+class ScannedFloor:
+    """One floor of a scan."""
+
+    name: str
+    rooms: tuple[Room, ...]
+    walls: tuple[Wall, ...]
+    openings: tuple[Opening, ...]
+
+    def points(self) -> list[tuple[float, float]]:
+        """Every corner and wall end on the floor."""
+        points = [corner for room in self.rooms for corner in room.outline]
+        points += [end for wall in self.walls for end in ((wall.x1, wall.y1), (wall.x2, wall.y2))]
+        return points
+
+    def bounds(self) -> tuple[float, float, float, float]:
+        """The box around everything on the floor: left, top, right, bottom."""
+        xs, ys = zip(*self.points(), strict=True)
+        return (min(xs), min(ys), max(xs), max(ys))
+
+    def moved(self, dx: float, dy: float) -> ScannedFloor:
+        """The same floor, shifted by ``(dx, dy)`` metres (and every number rounded to the millimetre)."""
+
+        def at(x: float, y: float) -> tuple[float, float]:
+            return (round(x + dx, 3), round(y + dy, 3))
+
+        return ScannedFloor(
+            self.name,
+            tuple(
+                replace(room, outline=tuple(at(*corner) for corner in room.outline), label=at(*room.label))
+                for room in self.rooms
+            ),
+            tuple(Wall(*at(w.x1, w.y1), *at(w.x2, w.y2), w.thickness) for w in self.walls),
+            tuple(Opening(o.kind, *at(o.x1, o.y1), *at(o.x2, o.y2)) for o in self.openings),
+        )
+
+    def drawing(self) -> dict[str, Any]:
+        """The floor as plain lists and numbers, for the map snapshot and the picture."""
+        return {
+            "name": self.name,
+            "bounds": list(self.bounds()),
+            "rooms": [
+                {"name": room.name, "outline": [list(corner) for corner in room.outline], "label": list(room.label)}
+                for room in self.rooms
+            ],
+            "walls": [[w.x1, w.y1, w.x2, w.y2, w.thickness] for w in self.walls],
+            "openings": [{"kind": o.kind, "line": [o.x1, o.y1, o.x2, o.y2]} for o in self.openings],
+        }
+
+
+# --- geometry -----------------------------------------------------------------
+
+
+def _inside(x: float, y: float, outline: tuple[tuple[float, float], ...]) -> bool:
+    """Whether a point is inside an outline (a ray to the right crosses its edge an odd number of times)."""
+    inside = False
+    for (ax, ay), (bx, by) in zip(outline, outline[1:] + outline[:1], strict=True):
+        if (ay > y) != (by > y) and x < ax + (y - ay) * (bx - ax) / (by - ay):
+            inside = not inside
+    return inside
+
+
+def _to_edge(x: float, y: float, outline: tuple[tuple[float, float], ...]) -> float:
+    """How far a point is from the nearest stretch of an outline."""
+    nearest = math.inf
+    for (ax, ay), (bx, by) in zip(outline, outline[1:] + outline[:1], strict=True):
+        length_squared = (bx - ax) ** 2 + (by - ay) ** 2
+        along = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / length_squared if length_squared else 0.0
+        along = min(max(along, 0.0), 1.0)
+        nearest = min(nearest, math.hypot(x - (ax + along * (bx - ax)), y - (ay + along * (by - ay))))
+    return nearest
+
+
+def label_point(outline: tuple[tuple[float, float], ...]) -> tuple[float, float]:
+    """
+    Where to write a room's name: inside the room, with as much space around it as there is.
+
+    The middle of an L-shaped room can lie outside the room, so candidate points on a grid over
+    the room are tried instead. Of those with (nearly) the most space around them, the one nearest
+    the middle of the room's box is taken, which in a plain rectangle is its centre.
+    """
+    xs, ys = zip(*outline, strict=True)
+    left, top, width, height = min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
+    middle = (left + width / 2, top + height / 2)
+    spaced = []
+    for i in range(LABEL_GRID):
+        for j in range(LABEL_GRID):
+            x, y = left + width * (i + 0.5) / LABEL_GRID, top + height * (j + 0.5) / LABEL_GRID
+            if _inside(x, y, outline):
+                spaced.append((_to_edge(x, y, outline), (x, y)))
+    if not spaced:
+        return (round(middle[0], 3), round(middle[1], 3))
+    most = max(space for space, _point in spaced)
+    roomy = [point for space, point in spaced if space >= LABEL_NEARLY * most]
+    best = min(roomy, key=lambda point: math.dist(point, middle))
+    return (round(best[0], 3), round(best[1], 3))
+
+
+# --- reading a file -----------------------------------------------------------
+
+
+def _point(raw: Any) -> tuple[float, float]:
+    return (float(raw["x"]) * CENTIMETRES, float(raw["y"]) * CENTIMETRES)
+
+
+def _read_floor(raw: dict[str, Any], number: int) -> ScannedFloor | None:
+    """One floor of an FML file, in the file's own coordinates (metres); None when nothing is drawn on it."""
+    designs = [design for design in raw.get("designs") or () if isinstance(design, dict)]
+    design = next((d for d in designs if d.get("walls") or d.get("areas")), None)
+    if design is None:
+        return None
+    rooms = []
+    for area in design.get("areas") or ():
+        outline: list[tuple[float, float]] = []
+        for corner in area.get("poly") or ():
+            point = _point(corner)
+            if not outline or math.dist(point, outline[-1]) > CENTIMETRES:
+                outline.append(point)
+        if len(outline) > 1 and math.dist(outline[0], outline[-1]) <= CENTIMETRES:
+            outline.pop()
+        if len(outline) >= MIN_ROOM_CORNERS:
+            rooms.append(Room(str(area.get("name") or "").strip(), tuple(outline), (0.0, 0.0)))
+    walls, openings = [], []
+    for wall in design.get("walls") or ():
+        (ax, ay), (bx, by) = _point(wall["a"]), _point(wall["b"])
+        length = math.hypot(bx - ax, by - ay)
+        if length <= CENTIMETRES:
+            continue
+        walls.append(Wall(ax, ay, bx, by, float(wall.get("thickness") or 10.0) * CENTIMETRES))
+        for opening in wall.get("openings") or ():
+            kind = str(opening.get("type") or "")
+            if kind not in OPENING_KINDS:
+                continue
+            middle = float(opening.get("t", 0.5))
+            half = float(opening.get("width") or 0.0) * CENTIMETRES / 2 / length
+            start, end = max(middle - half, 0.0), min(middle + half, 1.0)
+            if end > start:
+                openings.append(
+                    Opening(
+                        kind,
+                        ax + (bx - ax) * start,
+                        ay + (by - ay) * start,
+                        ax + (bx - ax) * end,
+                        ay + (by - ay) * end,
+                    )
+                )
+    if not rooms and not walls:
+        return None
+    name = str(raw.get("name") or "").strip() or f"Floor {number}"
+    return ScannedFloor(name, tuple(rooms), tuple(walls), tuple(openings))
+
+
+def parse_fml(text: str | bytes) -> list[ScannedFloor]:
+    """
+    Read an FML file's text into its floors, in metres, top-left corner of the whole scan at (0, 0).
+
+    Floors keep the order they have in the file. Floors with nothing drawn on them are left out,
+    and two floors by one name are told apart by a number after the second.
+    """
+    try:
+        data = json.loads(text)
+    except ValueError as err:
+        msg = "The file is not an FML floor plan (FML files are JSON text). Export it again as 'FML (standard)'."
+        raise WallsError(msg) from err
+    if not isinstance(data, dict) or not isinstance(data.get("floors"), list):
+        msg = "The file is JSON, but not an FML floor plan: it has no list of floors."
+        raise WallsError(msg)
+    floors: list[ScannedFloor] = []
+    try:
+        for number, raw in enumerate(data["floors"], start=1):
+            floor = _read_floor(raw, number) if isinstance(raw, dict) else None
+            if floor is not None:
+                floors.append(floor)
+    except (KeyError, TypeError, ValueError) as err:
+        msg = f"The FML file has a wall or a room Bermuda cannot read ({type(err).__name__}: {err})."
+        raise WallsError(msg) from err
+    if not floors:
+        msg = "The FML file has no walls or rooms in it. Scan at least one room before exporting."
+        raise WallsError(msg)
+
+    names: Counter[str] = Counter()
+    left = min(floor.bounds()[0] for floor in floors)
+    top = min(floor.bounds()[1] for floor in floors)
+    placed = []
+    for floor in floors:
+        names[floor.name] += 1
+        named = replace(floor, name=floor.name if names[floor.name] == 1 else f"{floor.name} ({names[floor.name]})")
+        shifted = named.moved(-left, -top)
+        placed.append(
+            replace(shifted, rooms=tuple(replace(room, label=label_point(room.outline)) for room in shifted.rooms))
+        )
+    return placed
+
+
+def load_walls(path: str | Path) -> list[ScannedFloor]:
+    """Read an FML file from disk. Blocking."""
+    file = Path(path)
+    try:
+        size = file.stat().st_size
+        if size > MAX_BYTES:
+            msg = (
+                f"'{file.name}' is {size / 1e6:.1f} MB, which is far more than a floor plan export. Is it the FML file?"
+            )
+            raise WallsError(msg)
+        data = file.read_bytes()
+    except OSError as err:
+        msg = f"The floor plan file '{file}' cannot be read ({err.strerror or err})."
+        raise WallsError(msg) from err
+    return parse_fml(data)
+
+
+# --- which floor is which -----------------------------------------------------
+
+
+def plain(name: str) -> str:
+    """A name as it is compared: lower case, with punctuation and spacing evened out ("Master-Bath" = "master bath")."""
+    return _WORDS.sub(" ", name.casefold()).strip()
+
+
+def match_floor(floor: ScannedFloor, area_floors: dict[str, str | None], floor_names: dict[str, str]) -> str | None:
+    """
+    The Home Assistant floor a scanned floor is: by its rooms, else by its name.
+
+    ``area_floors`` maps each Home Assistant area's name to its floor's id (None when the area is
+    on no floor) and ``floor_names`` each floor's name to its id; both are compared with ``plain``.
+    """
+    areas = {plain(name): floor_id for name, floor_id in area_floors.items()}
+    votes = Counter(areas[plain(room.name)] for room in floor.rooms if areas.get(plain(room.name)))
+    if votes:
+        (winner, most), *rest = votes.most_common(2)
+        if not rest or rest[0][1] < most:
+            return winner
+    return {plain(name): floor_id for name, floor_id in floor_names.items()}.get(plain(floor.name))
+
+
+def matched_rooms(floor: ScannedFloor, area_names: list[str]) -> tuple[list[str], list[str]]:
+    """The floor's room names, split into those that are a Home Assistant area's name and those that are not."""
+    known = {plain(name) for name in area_names}
+    names = [room.name for room in floor.rooms if room.name]
+    return ([n for n in names if plain(n) in known], [n for n in names if plain(n) not in known])

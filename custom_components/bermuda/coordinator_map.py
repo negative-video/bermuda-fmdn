@@ -12,6 +12,17 @@ Each update cycle this
 
 A floor plan image can be put behind the picture (see ``map_background``).
 
+**Floors.** Positions are worked out on one plan for the whole house: a proxy on another floor
+still helps, with the height between the floors taken out of its distance. What differs per floor
+is the *picture*: ``map_snapshot(floor_id)`` is one floor's map, holding only the devices whose
+room is on that floor and that floor's own plan image, with the proxies on other floors marked so
+they can be drawn faintly. The whole-house map (no ``floor_id``) keeps drawing everything.
+
+**A scanned floor plan.** Instead of (or as well as) a picture, a floor's map can be drawn on the
+walls and rooms read from a room-scanning app's export (see ``map_walls``). One file holds every
+floor; each of its floors is paired with a Home Assistant floor, by its room names unless the user
+says otherwise.
+
 Nothing here changes a device's Area: the room logic stays in charge of rooms, and the map is an
 extra. Until the proxies have heard enough to be placed (or been pinned), devices simply have
 no position.
@@ -31,13 +42,25 @@ from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
-from .const import CONF_MAP_BACKGROUND, CONF_MAP_MIRROR, CONF_MAP_PINS, DOMAIN
+from .const import (
+    CONF_MAP_BACKGROUND,
+    CONF_MAP_FLOOR_BACKGROUNDS,
+    CONF_MAP_FLOOR_HEIGHT,
+    CONF_MAP_MIRROR,
+    CONF_MAP_PINS,
+    CONF_MAP_WALLS,
+    DEFAULT_MAP_FLOOR_HEIGHT,
+    DOMAIN,
+)
 from .map_background import Background, BackgroundError, background_setting, load_background
 from .map_layout import MIN_SEPARATION, PairDistances, apply_pins, lay_out
+from .map_walls import ScannedFloor, WallsError, load_walls, match_floor, matched_rooms, plain
 from .position import Fix, PositionTracker, Reading
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse
+    from homeassistant.helpers.area_registry import AreaRegistry
+    from homeassistant.helpers.floor_registry import FloorEntry, FloorRegistry
 
     from . import BermudaConfigEntry
     from .bermuda_advert import BermudaAdvert
@@ -53,7 +76,7 @@ BESIDE_METRES = 1.5  # a device this close to a proxy stands in for the proxy it
 SAMPLE_EVERY = 10.0  # seconds between the first samples from one device beside one proxy...
 SAMPLE_SLOWEST = 3600.0  # ...doubling each time up to this, so a device that never moves cannot drown out the rest
 PLAN_EVERY = 30.0  # seconds between redrawing the proxies' plan
-FLOOR_HEIGHT = 2.8  # metres from one floor to the next
+MIN_FLOOR_HEIGHT, MAX_FLOOR_HEIGHT = 2.0, 6.0  # metres from one floor to the next: what a setting may say
 LOCATE_EVERY = 2.0  # seconds between two fixes of the same device
 LOCATE_BUDGET = 0.03  # seconds a cycle may spend on fixes; devices left over go first next cycle
 
@@ -67,6 +90,8 @@ class BermudaMapMixin:
     if TYPE_CHECKING:
         # Provided by BermudaDataUpdateCoordinator.
         hass: HomeAssistant
+        ar: AreaRegistry
+        fr: FloorRegistry
         options: dict[str, Any]
         devices: dict[str, BermudaDevice]
         _scanners: set[BermudaDevice]
@@ -83,6 +108,11 @@ class BermudaMapMixin:
         self.map_fixes: dict[str, Fix] = {}  # tracked device address -> where it is
         self.map_background: Background | None = None  # the floor plan image, once read
         self.map_background_problem: str | None = None  # why the saved image could not be used
+        self.map_floor_backgrounds: dict[str, Background] = {}  # floor id -> that floor's own plan image
+        self.map_floor_background_problems: dict[str, str] = {}  # floor id -> why its image could not be used
+        self.map_walls: dict[str, ScannedFloor] = {}  # floor id -> that floor's scanned walls and rooms, in place
+        self.map_walls_scan: list[ScannedFloor] = []  # every floor of the scan file, as read
+        self.map_walls_problem: str | None = None  # why the saved scan could not be used
         self._map_store: Store[dict[str, Any]] = Store(hass, MAP_STORAGE_VERSION, MAP_STORAGE_KEY)
         self._map_loaded = False
         self._map_trackers: dict[str, PositionTracker] = {}
@@ -130,7 +160,28 @@ class BermudaMapMixin:
                         vol.Optional("width"): number,
                         vol.Optional("x", default=0.0): number,
                         vol.Optional("y", default=0.0): number,
+                        vol.Optional("floor"): cv.string,
                     }
+                ),
+                SupportsResponse.OPTIONAL,
+            ),
+            (
+                "set_map_walls",
+                self.service_set_map_walls,
+                vol.Schema(
+                    {
+                        vol.Optional("path"): cv.string,
+                        vol.Optional("floors"): {cv.string: vol.Any(None, cv.string)},
+                        vol.Optional("offsets"): {cv.string: vol.All([number], vol.Length(min=2, max=2))},
+                    }
+                ),
+                SupportsResponse.OPTIONAL,
+            ),
+            (
+                "set_map_floor_height",
+                self.service_set_map_floor_height,
+                vol.Schema(
+                    {vol.Required("height"): vol.All(number, vol.Range(min=MIN_FLOOR_HEIGHT, max=MAX_FLOOR_HEIGHT))}
                 ),
                 SupportsResponse.OPTIONAL,
             ),
@@ -148,7 +199,7 @@ class BermudaMapMixin:
         self._map_ready = True
 
     async def _map_load(self) -> None:
-        """Load the saved proxy-to-proxy samples."""
+        """Load the saved proxy-to-proxy samples and read the floor plan images."""
         self.map_pairs.load(await self._map_store.async_load())
         self._map_loaded = True
         setting = background_setting(self.options.get(CONF_MAP_BACKGROUND))
@@ -158,10 +209,31 @@ class BermudaMapMixin:
             except BackgroundError as err:
                 self.map_background_problem = str(err)
                 _LOGGER.warning("The map's floor plan is not shown: %s", err)
+        for floor_id, floor_setting in self.map_floor_settings().items():
+            try:
+                self.map_floor_backgrounds[floor_id] = await self.hass.async_add_executor_job(
+                    self._map_read_background, *floor_setting
+                )
+            except BackgroundError as err:
+                self.map_floor_background_problems[floor_id] = str(err)
+                _LOGGER.warning("The floor plan of floor '%s' is not shown on its map: %s", floor_id, err)
+        saved = self.map_walls_setting()
+        if saved is not None:
+            try:
+                self.map_walls_scan = await self.hass.async_add_executor_job(self._map_read_walls, saved[0])
+            except WallsError as err:
+                self.map_walls_problem = str(err)
+                _LOGGER.warning("The scanned floor plan is not shown: %s", err)
+            else:
+                assigned = self.map_walls_assign(self.map_walls_scan, saved[1])
+                for floor in self.map_walls_scan:
+                    home_floor, x, y = assigned[floor.name]
+                    if home_floor is not None:
+                        self.map_walls[home_floor] = floor.moved(x, y)
 
-    def _map_read_background(self, path: str, width: float, x: float, y: float) -> Background:
+    def _map_file(self, path: str, error: type[ValueError], example: str) -> Path:
         """
-        Read the floor plan image a setting names. Blocking: run it in the executor.
+        The file a setting names, if Home Assistant may read it (``error`` is raised when it may not).
 
         ``/local/plan.png`` is the ``www`` folder (the address the file has in a browser); a path
         that does not start with ``/`` is taken from the configuration folder.
@@ -174,11 +246,127 @@ class BermudaMapMixin:
             file = Path(self.hass.config.path(path))
         if not self.hass.config.is_allowed_path(str(file)):
             msg = (
-                f"Home Assistant is not allowed to read '{file}'. Put the image in the 'www' folder of your "
-                "configuration and give it as /local/your-file.png."
+                f"Home Assistant is not allowed to read '{file}'. Put the file in the 'www' folder of your "
+                f"configuration and give it as /local/{example}."
             )
-            raise BackgroundError(msg)
-        return load_background(file, width, x, y)
+            raise error(msg)
+        return file
+
+    def _map_read_background(self, path: str, width: float, x: float, y: float) -> Background:
+        """Read the floor plan image a setting names. Blocking: run it in the executor."""
+        return load_background(self._map_file(path, BackgroundError, "your-file.png"), width, x, y)
+
+    def _map_read_walls(self, path: str) -> list[ScannedFloor]:
+        """Read the scanned floor plan (an FML file) a setting names. Blocking: run it in the executor."""
+        return load_walls(self._map_file(path, WallsError, "your-home.fml"))
+
+    # --- floors -------------------------------------------------------------
+
+    def map_floor_height(self) -> float:
+        """Metres from one floor to the next (a setting; 2.8 m unless the user said otherwise)."""
+        try:
+            height = float(self.options.get(CONF_MAP_FLOOR_HEIGHT, DEFAULT_MAP_FLOOR_HEIGHT))
+        except TypeError, ValueError:
+            return DEFAULT_MAP_FLOOR_HEIGHT
+        return height if MIN_FLOOR_HEIGHT <= height <= MAX_FLOOR_HEIGHT else DEFAULT_MAP_FLOOR_HEIGHT
+
+    def map_floor_settings(self) -> dict[str, tuple[str, float, float, float]]:
+        """The saved floor plan of each floor that has its own: floor id -> ``(path, width, x, y)``."""
+        raw = self.options.get(CONF_MAP_FLOOR_BACKGROUNDS)
+        settings = {}
+        for floor_id, value in raw.items() if isinstance(raw, dict) else ():
+            setting = background_setting(value)
+            if setting is not None:
+                settings[str(floor_id)] = setting
+        return settings
+
+    def map_walls_setting(self) -> tuple[str, dict[str, tuple[str | None, float, float]]] | None:
+        """
+        The saved scan: its path, and what was settled for each of its floors.
+
+        Per scanned floor (by its name in the file): the Home Assistant floor it is (None: left
+        out) and how far it is moved, in metres.
+        """
+        raw = self.options.get(CONF_MAP_WALLS)
+        if not isinstance(raw, dict) or not raw.get("path"):
+            return None
+        floors: dict[str, tuple[str | None, float, float]] = {}
+        saved = raw.get("floors")
+        for name, value in saved.items() if isinstance(saved, dict) else ():
+            try:
+                floors[str(name)] = (value.get("floor") or None, float(value.get("x", 0.0)), float(value.get("y", 0.0)))
+            except AttributeError, TypeError, ValueError:
+                continue
+        return str(raw["path"]), floors
+
+    def map_walls_assign(
+        self, scan: list[ScannedFloor], chosen: dict[str, tuple[str | None, float, float]]
+    ) -> dict[str, tuple[str | None, float, float]]:
+        """
+        For every floor of a scan: the Home Assistant floor it is, and how far it is moved.
+
+        What the user chose stands; a floor nothing was chosen for is paired by its room names (the
+        floor most of them are areas of), else by its own name. A Home Assistant floor has one
+        drawing: the first scanned floor paired with it keeps it.
+        """
+        area_floors = {area.name: area.floor_id for area in self.ar.async_list_areas()}
+        floor_names = {floor.name: floor.floor_id for floor in self.fr.async_list_floors()}
+        assigned: dict[str, tuple[str | None, float, float]] = {}
+        taken: set[str] = set()
+        for floor in scan:
+            if floor.name in chosen:
+                floor_id, x, y = chosen[floor.name]
+                if floor_id is not None and self.fr.async_get_floor(floor_id) is None:
+                    floor_id = None  # that floor has since been deleted from Home Assistant
+            else:
+                floor_id, x, y = match_floor(floor, area_floors, floor_names), 0.0, 0.0
+            if floor_id in taken:
+                floor_id = None
+            if floor_id is not None:
+                taken.add(floor_id)
+            assigned[floor.name] = (floor_id, x, y)
+        return assigned
+
+    def map_walls_report(
+        self, scan: list[ScannedFloor], assigned: dict[str, tuple[str | None, float, float]]
+    ) -> list[dict[str, Any]]:
+        """What a scan holds and where it went, floor by floor, for the action's answer and the settings screen."""
+        area_names = [area.name for area in self.ar.async_list_areas()]
+        report = []
+        for floor in scan:
+            floor_id, x, y = assigned[floor.name]
+            entry = self.fr.async_get_floor(floor_id) if floor_id else None
+            areas, others = matched_rooms(floor, area_names)
+            report.append(
+                {
+                    "scan_floor": floor.name,
+                    "floor": entry.name if entry else None,
+                    "floor_id": floor_id,
+                    "x": x,
+                    "y": y,
+                    "rooms": areas,
+                    "rooms_not_areas": others,
+                }
+            )
+        return report
+
+    def map_floors(self) -> list[FloorEntry]:
+        """The floors that can have a map of their own: a proxy is on them, or they have a floor plan. Lowest first."""
+        ids = {scanner.floor_id for scanner in self._scanners if scanner.floor_id} | set(self.map_floor_settings())
+        ids |= set(self.map_walls)
+        floors = [floor for floor in map(self.fr.async_get_floor, ids) if floor is not None]
+        return sorted(floors, key=lambda floor: (floor.level is None, floor.level or 0, floor.name.casefold()))
+
+    def map_floors_with_own_map(self) -> list[FloorEntry]:
+        """
+        The floors that get a map picture of their own.
+
+        A home with a single floor has the whole-house map already; a second picture of the same
+        thing would only be clutter, unless the user gave that floor its own plan image.
+        """
+        floors = self.map_floors()
+        plans = set(self.map_floor_settings()) | set(self.map_walls)
+        return [floor for floor in floors if len(floors) > 1 or floor.floor_id in plans]
 
     # --- per-cycle ----------------------------------------------------------
 
@@ -242,7 +430,7 @@ class BermudaMapMixin:
         if metres is None:
             return None
         if a.floor_level is not None and b.floor_level is not None and a.floor_level != b.floor_level:
-            rise = FLOOR_HEIGHT * abs(a.floor_level - b.floor_level)
+            rise = self.map_floor_height() * abs(a.floor_level - b.floor_level)
             metres = math.sqrt(max(metres**2 - rise**2, MIN_SEPARATION**2))
         return metres
 
@@ -271,6 +459,7 @@ class BermudaMapMixin:
     def _map_readings(self, device: BermudaDevice, now: float) -> list[Reading]:
         """What the placed proxies currently measure to a device, as the solver wants it."""
         readings = []
+        floor_height = self.map_floor_height()
         for advert in self._map_heard(device, now):
             place = self.map_plan.get(advert.scanner_address)
             if place is None:
@@ -279,7 +468,7 @@ class BermudaMapMixin:
             other_floor = (
                 proxy_level is not None and device.floor_level is not None and proxy_level != device.floor_level
             )
-            rise = FLOOR_HEIGHT * abs(proxy_level - device.floor_level) if other_floor else 0.0  # type: ignore[operator]
+            rise = floor_height * abs(proxy_level - device.floor_level) if other_floor else 0.0  # type: ignore[operator]
             readings.append(Reading(place[0], place[1], cast("float", advert.rssi_distance), rise, other_floor))
         return readings
 
@@ -311,8 +500,13 @@ class BermudaMapMixin:
 
     # --- reading it ---------------------------------------------------------
 
-    def map_snapshot(self) -> dict[str, Any]:
-        """The plan and everything on it, for the map picture, the ``map`` service and diagnostics."""
+    def map_snapshot(self, floor_id: str | None = None) -> dict[str, Any]:
+        """
+        The plan and everything on it, for the map picture, the ``map`` service and diagnostics.
+
+        With a ``floor_id`` it is that floor's own map: only the devices whose room is on that
+        floor, that floor's plan image, and every proxy on another floor marked ``other_floor``.
+        """
         pins = self.map_pins()
         scanners = sorted(self._scanners, key=lambda scanner: scanner.address)
         proxies = [
@@ -321,16 +515,18 @@ class BermudaMapMixin:
                 "name": scanner.name,
                 "area": scanner.area_name,
                 "floor": scanner.floor_name,
+                "floor_id": scanner.floor_id,
                 "x": self.map_plan[scanner.address][0] if scanner.address in self.map_plan else None,
                 "y": self.map_plan[scanner.address][1] if scanner.address in self.map_plan else None,
                 "pinned": scanner.address in pins,
+                **({"other_floor": scanner.floor_id != floor_id} if floor_id is not None else {}),
             }
             for scanner in scanners
         ]
         devices = []
         for address, fix in sorted(self.map_fixes.items()):
             device = self.devices.get(address)
-            if device is None:
+            if device is None or (floor_id is not None and device.floor_id != floor_id):
                 continue
             devices.append(
                 {
@@ -338,6 +534,7 @@ class BermudaMapMixin:
                     "name": device.name,
                     "area": device.area_name,
                     "floor": device.floor_name,
+                    "floor_id": device.floor_id,
                     "x": round(fix.x, 2),
                     "y": round(fix.y, 2),
                     "error": round(fix.error, 2),
@@ -363,11 +560,39 @@ class BermudaMapMixin:
                             "metres": round(metres, 2) if metres is not None else None,
                         }
                     )
-        return {
-            "proxies": proxies,
-            "devices": devices,
-            "pairs": pairs,
+        snapshot: dict[str, Any] = {"proxies": proxies, "devices": devices, "pairs": pairs}
+        if floor_id is not None:
+            floor = self.fr.async_get_floor(floor_id)
+            background = self.map_floor_backgrounds.get(floor_id)
+            return snapshot | {
+                "floor": floor.name if floor else floor_id,
+                "floor_id": floor_id,
+                "background": background.geometry() if background else None,
+                "walls": self.map_walls[floor_id].drawing() if floor_id in self.map_walls else None,
+            }
+        return snapshot | {
             "background": self.map_background.geometry() if self.map_background else None,
+            "floor_height": self.map_floor_height(),
+            "floors": [
+                {
+                    "floor_id": floor.floor_id,
+                    "name": floor.name,
+                    "level": floor.level,
+                    "background": (
+                        self.map_floor_backgrounds[floor.floor_id].geometry()
+                        if floor.floor_id in self.map_floor_backgrounds
+                        else None
+                    ),
+                    # The floor of the scanned plan drawn on this floor's map, and the rooms on it.
+                    "scan_floor": self.map_walls[floor.floor_id].name if floor.floor_id in self.map_walls else None,
+                    "rooms": (
+                        [room.name for room in self.map_walls[floor.floor_id].rooms]
+                        if floor.floor_id in self.map_walls
+                        else []
+                    ),
+                }
+                for floor in self.map_floors()
+            ],
         }
 
     def map_diagnostics(self) -> dict[str, Any]:
@@ -379,6 +604,12 @@ class BermudaMapMixin:
             "devices_located": len(self.map_fixes),
             "background": self.map_background is not None,
             "background_problem": self.map_background_problem,
+            "floors": len(self.map_floors()),
+            "floor_backgrounds": len(self.map_floor_backgrounds),
+            "floor_background_problems": sorted(self.map_floor_background_problems.values()),
+            "floor_height": self.map_floor_height(),
+            "walls_floors": len(self.map_walls),
+            "walls_problem": self.map_walls_problem,
         }
 
     # --- actions ------------------------------------------------------------
@@ -436,13 +667,35 @@ class BermudaMapMixin:
         await self._map_store.async_save(self.map_pairs.to_dict())
         return before - len(self.map_pairs.samples)
 
+    def _map_floor(self, value: str) -> FloorEntry:
+        """The floor an action names (by name or id)."""
+        floor = self.fr.async_get_floor(value) or self.fr.async_get_floor_by_name(value)
+        if floor is None:
+            known = ", ".join(sorted(floor.name for floor in self.fr.async_list_floors())) or "none are set up"
+            msg = f"'{value}' is not a floor in Home Assistant (floors: {known})."
+            raise ServiceValidationError(msg)
+        return floor
+
     async def service_set_map_background(self, call: ServiceCall) -> ServiceResponse:
-        """Put a floor plan image behind the map (``path`` and its ``width`` in metres), or remove it (no path)."""
+        """
+        Put a floor plan image behind the map (``path`` and its ``width`` in metres), or remove it (no path).
+
+        With a ``floor`` the image is that floor's, shown on the floor's own map; without one it is
+        the whole-house map's.
+        """
+        floor = self._map_floor(call.data["floor"]) if call.data.get("floor") else None
+        named = {"floor": floor.name} if floor else {}
+        floor_plans = dict(self.options.get(CONF_MAP_FLOOR_BACKGROUNDS) or {})
         if "path" not in call.data:
-            removed = self.options.get(CONF_MAP_BACKGROUND) is not None
-            if removed:
-                self._update_options(**{CONF_MAP_BACKGROUND: None})
-            return {"background": None, "removed": removed}
+            if floor is not None:
+                removed = floor_plans.pop(floor.floor_id, None) is not None
+                if removed:
+                    self._update_options(**{CONF_MAP_FLOOR_BACKGROUNDS: floor_plans})
+            else:
+                removed = self.options.get(CONF_MAP_BACKGROUND) is not None
+                if removed:
+                    self._update_options(**{CONF_MAP_BACKGROUND: None})
+            return {"background": None, "removed": removed, **named}
         if "width" not in call.data:
             msg = "Say how wide the floor plan is in real life: 'width', in metres."
             raise ServiceValidationError(msg)
@@ -458,5 +711,57 @@ class BermudaMapMixin:
             )
         except BackgroundError as err:
             raise ServiceValidationError(str(err)) from err
-        self._update_options(**{CONF_MAP_BACKGROUND: setting})
-        return {"background": {**setting, "height": background.height}}
+        if floor is not None:
+            self._update_options(**{CONF_MAP_FLOOR_BACKGROUNDS: floor_plans | {floor.floor_id: setting}})
+        else:
+            self._update_options(**{CONF_MAP_BACKGROUND: setting})
+        return {"background": {**setting, "height": background.height}, **named}
+
+    async def service_set_map_walls(self, call: ServiceCall) -> ServiceResponse:
+        """
+        Draw each floor's map on a scanned floor plan (an FML file at ``path``), or remove it (no path).
+
+        Each floor of the file is paired with a Home Assistant floor by its room names; ``floors``
+        ({scanned floor: Home Assistant floor, or nothing to leave it out}) settles it by hand, and
+        ``offsets`` ({scanned floor: [x, y]}) moves a floor that the scan placed apart from the rest.
+        """
+        if "path" not in call.data:
+            removed = self.options.get(CONF_MAP_WALLS) is not None
+            if removed:
+                self._update_options(**{CONF_MAP_WALLS: None})
+            return {"walls": None, "removed": removed}
+        path = call.data["path"].strip()
+        try:
+            scan = await self.hass.async_add_executor_job(self._map_read_walls, path)
+        except WallsError as err:
+            raise ServiceValidationError(str(err)) from err
+        names = {plain(floor.name): floor.name for floor in scan}
+
+        def scanned(given: str) -> str:
+            if plain(given) not in names:
+                msg = f"The file has no floor called '{given}' (its floors: {', '.join(names.values())})."
+                raise ServiceValidationError(msg)
+            return names[plain(given)]
+
+        # The same file imported again (after scanning more rooms, say) keeps what was settled before.
+        saved = self.map_walls_setting()
+        chosen = {name: value for name, value in saved[1].items() if value[0]} if saved and saved[0] == path else {}
+        for given, floor in (call.data.get("floors") or {}).items():
+            name = scanned(given)
+            chosen[name] = (self._map_floor(floor).floor_id if floor else None, *chosen.get(name, (None, 0.0, 0.0))[1:])
+        assigned = self.map_walls_assign(scan, chosen)
+        for given, (x, y) in (call.data.get("offsets") or {}).items():
+            name = scanned(given)
+            assigned[name] = (assigned[name][0], round(x, 2), round(y, 2))
+        setting = {
+            "path": path,
+            "floors": {name: {"floor": floor_id, "x": x, "y": y} for name, (floor_id, x, y) in assigned.items()},
+        }
+        self._update_options(**{CONF_MAP_WALLS: setting})
+        return cast("ServiceResponse", {"walls": {"path": path, "floors": self.map_walls_report(scan, assigned)}})
+
+    async def service_set_map_floor_height(self, call: ServiceCall) -> ServiceResponse:
+        """Say how far one floor is above the next (metres); it is taken out of distances measured between floors."""
+        height = round(call.data["height"], 2)
+        self._update_options(**{CONF_MAP_FLOOR_HEIGHT: height})
+        return {"floor_height": height}

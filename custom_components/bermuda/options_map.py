@@ -6,7 +6,11 @@ things without writing YAML:
 
 * **Pin proxies**: type where each proxy really is (``x, y`` in metres, read off the metre marks
   on the map picture) and the plan is moved, turned and scaled to match.
-* **Floor plan**: an image to draw the map on, and how wide it is in real life.
+* **Floor plan**: an image to draw the map on, and how wide it is in real life: one for the
+  whole-house map, and one for each floor's own map.
+* **Scanned floor plan**: the walls and rooms from a room-scanning app's export (an FML file),
+  drawn on each floor's map, and which Home Assistant floor each scanned floor is.
+* **Height between floors**: what is taken out of a distance measured from one floor to another.
 * **Measure again**: forget the proxy-to-proxy distances after a proxy was moved.
 """
 
@@ -27,8 +31,17 @@ from homeassistant.helpers.selector import (
     TextSelector,
 )
 
-from .const import CONF_MAP_BACKGROUND, CONF_MAP_MIRROR, CONF_MAP_PINS
+from .const import (
+    CONF_MAP_BACKGROUND,
+    CONF_MAP_FLOOR_BACKGROUNDS,
+    CONF_MAP_FLOOR_HEIGHT,
+    CONF_MAP_MIRROR,
+    CONF_MAP_PINS,
+    CONF_MAP_WALLS,
+)
+from .coordinator_map import MAX_FLOOR_HEIGHT, MIN_FLOOR_HEIGHT
 from .map_background import MAX_WIDTH_METRES, MIN_WIDTH_METRES, BackgroundError, background_setting
+from .map_walls import ScannedFloor, WallsError
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigFlowResult
@@ -37,6 +50,8 @@ if TYPE_CHECKING:
     from .coordinator import BermudaDataUpdateCoordinator
 
 EVERY_PROXY = "all"
+LEAVE_OUT = "leave_out"  # a scanned floor that is no floor of the home (or not wanted on the map)
+MOVE_BY = ": move by x, y"  # after a scanned floor's name: the box that shifts it
 _PLACE = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*$")
 
 
@@ -68,6 +83,10 @@ class MapFlowMixin(OptionsFlow):
         async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
             """Provided by the handler (the main menu)."""
             ...
+
+    _map_floor_id: str | None = None  # the floor picked on the "one floor's plan" screen
+    _map_walls_path: str = ""  # the scanned plan just read on its screen, to be paired with floors on the next
+    _map_walls_scan: tuple[ScannedFloor, ...] = ()
 
     @property
     def _map_coordinator(self) -> BermudaDataUpdateCoordinator:
@@ -113,13 +132,47 @@ class MapFlowMixin(OptionsFlow):
         else:
             plan = f"`{setting[0]}`, {setting[1]:g} m wide"
         lines.append(f"\n**Floor plan**: {plan}")
+        scan = coordinator.map_walls_setting()
+        if scan is None:
+            plan = "none"
+        elif coordinator.map_walls_problem:
+            plan = f"`{scan[0]}` is not shown. {coordinator.map_walls_problem}"
+        else:
+            used = {floor.name for floor in coordinator.map_walls.values()}
+            unused = [floor.name for floor in coordinator.map_walls_scan if floor.name not in used]
+            plan = f"`{scan[0]}`, {len(used)} of its {len(coordinator.map_walls_scan)} floors drawn"
+            if unused:
+                plan += f" ({', '.join(unused)} left out: no floor of your home was matched to it)"
+        lines.append(f"\n**Scanned floor plan**: {plan}")
+        floors = coordinator.map_floors()
+        if floors:
+            floor_plans = coordinator.map_floor_settings()
+            lines.append(f"\n**Floors** ({coordinator.map_floor_height():g} m from one to the next)")
+            for floor in floors:
+                level = f"level {floor.level}" if floor.level is not None else "no level set in Home Assistant"
+                drawn = coordinator.map_walls.get(floor.floor_id)
+                if drawn is not None and floor.floor_id not in floor_plans:
+                    plan = f"scanned as '{drawn.name}', {len(drawn.rooms)} room{'s' if len(drawn.rooms) != 1 else ''}"
+                elif floor.floor_id not in floor_plans:
+                    plan = "no floor plan of its own"
+                elif floor.floor_id in coordinator.map_floor_background_problems:
+                    problem = coordinator.map_floor_background_problems[floor.floor_id]
+                    plan = f"`{floor_plans[floor.floor_id][0]}` is not shown. {problem}"
+                else:
+                    plan = f"`{floor_plans[floor.floor_id][0]}`, {floor_plans[floor.floor_id][1]:g} m wide"
+                lines.append(f"- {floor.name} ({level}): {plan}")
+            if len(floors) > 1 and any(floor.level is None for floor in floors):
+                lines.append(
+                    "\nGive every floor a level (Settings, Areas, edit the floor): without one Bermuda "
+                    "cannot tell how far apart two floors are."
+                )
         return "\n".join(lines)
 
     async def async_step_map(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Map menu."""
         return self.async_show_menu(
             step_id="map",
-            menu_options=["map_pins", "map_background", "map_reset"],
+            menu_options=["map_pins", "map_walls", "map_background", "map_floor", "map_floor_height", "map_reset"],
             description_placeholders={"status": self._map_status_text()},
         )
 
@@ -167,14 +220,58 @@ class MapFlowMixin(OptionsFlow):
     # --- floor plan ---------------------------------------------------------
 
     async def async_step_map_background(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """The floor plan image and its real-life width; an empty path removes it."""
+        """The whole-house map's floor plan image and its real-life width; an empty path removes it."""
+        return await self._map_background_form("map_background", user_input, None)
+
+    async def async_step_map_floor(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Pick the floor whose own plan image is to be set."""
         coordinator = self._map_coordinator
+        floors = sorted(
+            coordinator.fr.async_list_floors(),
+            key=lambda floor: (floor.level is None, floor.level or 0, floor.name.casefold()),
+        )
+        if not floors:
+            return self.async_abort(reason="no_floors")
+        if user_input is not None:
+            self._map_floor_id = user_input["floor"]
+            return await self.async_step_map_floor_background()
+        floor_plans = coordinator.map_floor_settings()
+        options = [
+            SelectOptionDict(
+                value=floor.floor_id,
+                label=f"{floor.name} ({floor_plans[floor.floor_id][0]})"
+                if floor.floor_id in floor_plans
+                else floor.name,
+            )
+            for floor in floors
+        ]
+        return self.async_show_form(
+            step_id="map_floor",
+            data_schema=vol.Schema(
+                {vol.Required("floor", default=floors[0].floor_id): self._list_selector(options, multiple=False)}
+            ),
+        )
+
+    async def async_step_map_floor_background(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """One floor's own plan image, shown on that floor's map."""
+        return await self._map_background_form("map_floor_background", user_input, self._map_floor_id)
+
+    async def _map_background_form(
+        self, step_id: str, user_input: dict[str, Any] | None, floor_id: str | None
+    ) -> ConfigFlowResult:
+        """A floor plan image and its real-life width, for the whole house or one floor; an empty path removes it."""
+        coordinator = self._map_coordinator
+        floor_plans = dict(self.options.get(CONF_MAP_FLOOR_BACKGROUNDS) or {})
         errors: dict[str, str] = {}
         problem = ""
         if user_input is not None:
             path = str(user_input.get("path") or "").strip()
             if not path:
-                self.options.pop(CONF_MAP_BACKGROUND, None)
+                if floor_id is None:
+                    self.options.pop(CONF_MAP_BACKGROUND, None)
+                else:
+                    floor_plans.pop(floor_id, None)
+                    self.options[CONF_MAP_FLOOR_BACKGROUNDS] = floor_plans
                 return await self._update_options()
             if user_input.get("width") is None:
                 errors["base"] = "map_background_width"
@@ -193,9 +290,15 @@ class MapFlowMixin(OptionsFlow):
                 except BackgroundError as err:
                     errors["base"], problem = "map_background_bad", str(err)
                 else:
-                    self.options[CONF_MAP_BACKGROUND] = {"path": path, "width": width, "x": x, "y": y}
+                    setting = {"path": path, "width": width, "x": x, "y": y}
+                    if floor_id is None:
+                        self.options[CONF_MAP_BACKGROUND] = setting
+                    else:
+                        self.options[CONF_MAP_FLOOR_BACKGROUNDS] = floor_plans | {floor_id: setting}
                     return await self._update_options()
-        saved = background_setting(self.options.get(CONF_MAP_BACKGROUND))
+        saved = background_setting(
+            self.options.get(CONF_MAP_BACKGROUND) if floor_id is None else floor_plans.get(floor_id)
+        )
         shown = user_input or (dict(zip(("path", "width", "x", "y"), saved, strict=True)) if saved else {})
 
         def metres(lowest: float, highest: float) -> NumberSelector:
@@ -205,8 +308,9 @@ class MapFlowMixin(OptionsFlow):
                 )
             )
 
+        floor = coordinator.fr.async_get_floor(floor_id) if floor_id else None
         return self.async_show_form(
-            step_id="map_background",
+            step_id=step_id,
             data_schema=vol.Schema(
                 {
                     vol.Optional("path", description={"suggested_value": shown.get("path")}): TextSelector(),
@@ -217,8 +321,115 @@ class MapFlowMixin(OptionsFlow):
                     vol.Optional("y", default=shown.get("y") or 0.0): metres(-MAX_WIDTH_METRES, MAX_WIDTH_METRES),
                 }
             ),
+            description_placeholders={"problem": problem, "floor": floor.name if floor else ""},
+            errors=errors or None,
+        )
+
+    # --- scanned floor plan -------------------------------------------------
+
+    async def async_step_map_walls(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """The scanned floor plan (an FML file); an empty path removes it."""
+        coordinator = self._map_coordinator
+        errors: dict[str, str] = {}
+        problem = ""
+        if user_input is not None:
+            path = str(user_input.get("path") or "").strip()
+            if not path:
+                self.options.pop(CONF_MAP_WALLS, None)
+                return await self._update_options()
+            try:
+                scan = await self.hass.async_add_executor_job(
+                    coordinator._map_read_walls,  # noqa: SLF001 (the same check the action makes)
+                    path,
+                )
+            except WallsError as err:
+                errors["base"], problem = "map_walls_bad", str(err)
+            else:
+                self._map_walls_path, self._map_walls_scan = path, tuple(scan)
+                return await self.async_step_map_walls_floors()
+        saved = coordinator.map_walls_setting()
+        shown = (user_input or {}).get("path") or (saved[0] if saved else None)
+        return self.async_show_form(
+            step_id="map_walls",
+            data_schema=vol.Schema({vol.Optional("path", description={"suggested_value": shown}): TextSelector()}),
             description_placeholders={"problem": problem},
             errors=errors or None,
+        )
+
+    async def async_step_map_walls_floors(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Which floor of the home each scanned floor is, and how far to move it."""
+        coordinator = self._map_coordinator
+        path, scan = self._map_walls_path, list(self._map_walls_scan)
+        floors = sorted(
+            coordinator.fr.async_list_floors(),
+            key=lambda floor: (floor.level is None, floor.level or 0, floor.name.casefold()),
+        )
+        if not floors:
+            return self.async_abort(reason="no_floors")
+        # The same file read again (after scanning more rooms, say) starts from what was settled before.
+        saved = coordinator.map_walls_setting()
+        chosen = {name: value for name, value in saved[1].items() if value[0]} if saved and saved[0] == path else {}
+        assigned = coordinator.map_walls_assign(scan, chosen)
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            new: dict[str, dict[str, Any]] = {}
+            for floor in scan:
+                floor_id = user_input.get(floor.name) or LEAVE_OUT
+                place = parse_place(str(user_input.get(f"{floor.name}{MOVE_BY}") or "0, 0"))
+                if place is None:
+                    errors["base"] = "map_pin_format"
+                    break
+                if floor_id != LEAVE_OUT and any(other["floor"] == floor_id for other in new.values()):
+                    errors["base"] = "map_walls_same_floor"
+                    break
+                new[floor.name] = {"floor": None if floor_id == LEAVE_OUT else floor_id, "x": place[0], "y": place[1]}
+            if not errors:
+                self.options[CONF_MAP_WALLS] = {"path": path, "floors": new}
+                return await self._update_options()
+        options = [SelectOptionDict(value=floor.floor_id, label=floor.name) for floor in floors]
+        options.append(SelectOptionDict(value=LEAVE_OUT, label="Leave this floor out"))
+        schema: dict[Any, Any] = {}
+        found = []
+        for floor, report in zip(scan, coordinator.map_walls_report(scan, assigned), strict=True):
+            floor_id, x, y = assigned[floor.name]
+            picked = (user_input or {}).get(floor.name) or floor_id or LEAVE_OUT
+            moved = (user_input or {}).get(f"{floor.name}{MOVE_BY}") or f"{x:g}, {y:g}"
+            schema[vol.Required(floor.name, default=picked)] = self._list_selector(options, multiple=False)
+            schema[vol.Optional(f"{floor.name}{MOVE_BY}", description={"suggested_value": moved})] = TextSelector()
+            rooms = ", ".join(report["rooms"]) or "none"
+            line = f"- **{floor.name}**: rooms that are areas of yours: {rooms}"
+            if report["rooms_not_areas"]:
+                line += f"; other rooms: {', '.join(report['rooms_not_areas'])}"
+            found.append(line)
+        return self.async_show_form(
+            step_id="map_walls_floors",
+            data_schema=vol.Schema(schema),
+            description_placeholders={"found": "\n".join(found)},
+            errors=errors or None,
+        )
+
+    # --- height between floors ----------------------------------------------
+
+    async def async_step_map_floor_height(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """How far one floor is above the next."""
+        if user_input is not None:
+            self.options[CONF_MAP_FLOOR_HEIGHT] = round(float(user_input["height"]), 2)
+            return await self._update_options()
+        return self.async_show_form(
+            step_id="map_floor_height",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("height", default=self._map_coordinator.map_floor_height()): NumberSelector(
+                        NumberSelectorConfig(
+                            min=MIN_FLOOR_HEIGHT,
+                            max=MAX_FLOOR_HEIGHT,
+                            step=0.05,
+                            mode=NumberSelectorMode.BOX,
+                            unit_of_measurement="m",
+                        )
+                    )
+                }
+            ),
         )
 
     # --- measure again ------------------------------------------------------

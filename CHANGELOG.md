@@ -9,6 +9,33 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.5.0] (2026-12-08)
+
+### Added
+
+* **A map for each floor.** A home with proxies on more than one floor gets a **Map: _floor_** image entity per
+  floor beside the whole-house map. Each shows only the devices whose room is on that floor; the proxies on other
+  floors are drawn faintly, with their floor after their name.
+* **A floor plan image for each floor** (Configure → Map → Floor plan image for one floor's map, or the new
+  `floor` field of `bermuda.set_map_background`). All floors share one set of coordinates; a picture's `x` and
+  `y` line it up with the others.
+* **Scanned floor plans.** Bermuda reads the FML export of a room-scanning app (RoomScan LiDAR, magicplan,
+  Floorplanner) and draws the walls, doors, windows and room names on each floor's map, to scale, in light or
+  dark (Configure → Map → Scanned floor plan, or `bermuda.set_map_walls`). One file holds every floor; each
+  scanned floor is paired with a Home Assistant floor by its room names, or by hand, and can be moved to line up
+  with the others. A scanned floor gets its map before any proxy is known on it.
+* **The height between floors is a setting** (Configure → Map → Height between floors, or
+  `bermuda.set_map_floor_height`). It was fixed at 2.8 m, which stays the default.
+* Configure → Map lists each floor with its level and floor plan, and says so when a floor has no level set, since
+  without one the height between floors cannot be taken out of distances.
+* `bermuda.map` also returns `floors` (each with its level, where its plan image sits, and the scanned floor and
+  rooms drawn on it), `floor_height`, and a `floor_id` for every proxy and device.
+
+### Changed
+
+* The floor plan menu entry is now "Floor plan image for the whole-house map". Its setting and the whole-house
+  map are unchanged.
+
 ## [0.4.3] (2026-12-07)
 
 ### Fixed

@@ -4,11 +4,21 @@ from __future__ import annotations
 
 import pytest
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import floor_registry as fr
 
-from custom_components.bermuda.const import CONF_MAP_BACKGROUND, CONF_MAP_MIRROR, CONF_MAP_PINS
+from custom_components.bermuda.const import (
+    CONF_MAP_BACKGROUND,
+    CONF_MAP_FLOOR_BACKGROUNDS,
+    CONF_MAP_FLOOR_HEIGHT,
+    CONF_MAP_MIRROR,
+    CONF_MAP_PINS,
+    CONF_MAP_WALLS,
+)
 from custom_components.bermuda.options_map import parse_place
-from tests.test_coordinator_map import A, B, C, _proxy, _walk_between
+from tests.test_coordinator_map import A, B, C, _floor, _proxy, _put_on, _walk_between
 from tests.test_map_background import png
+from tests.test_map_walls import fml_text
 
 
 @pytest.fixture
@@ -48,11 +58,20 @@ def test_places_are_two_numbers(text, place):
 async def test_the_map_menu_says_what_the_map_has_to_go_on(hass, setup_bermuda_entry, coordinator):
     _flows, result = await _open_map(hass, setup_bermuda_entry)
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["map_pins", "map_background", "map_reset"]
+    assert result["menu_options"] == [
+        "map_pins",
+        "map_walls",
+        "map_background",
+        "map_floor",
+        "map_floor_height",
+        "map_reset",
+    ]
     status = result["description_placeholders"]["status"]
     assert "- none found yet" in status
     assert "- none yet: they fill in" in status
     assert "**Floor plan**: none" in status
+    assert "**Scanned floor plan**: none" in status
+    assert "**Floors**" not in status  # nothing is on a floor yet
 
     a, b = _proxy(coordinator, A, "Kitchen"), _proxy(coordinator, B, "Lounge")
     c = _proxy(coordinator, C, "Kitchen")  # a second proxy by the same name in the same room
@@ -166,3 +185,181 @@ async def test_measure_again_from_the_screen(hass, setup_bermuda_entry, coordina
     result = await flows.async_configure(result["flow_id"], user_input={"next_step_id": "map_reset"})
     result = await flows.async_configure(result["flow_id"], user_input={"proxy": "all"})
     assert coordinator.map_pairs.samples == {}
+
+
+async def test_a_floor_plan_for_one_floor_from_the_screen(hass, setup_bermuda_entry, coordinator, tmp_path):
+    entry = setup_bermuda_entry
+    _flows, result = await _open_map(hass, entry, "map_floor")
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_floors"
+
+    _floor(hass, "Upstairs", 1)
+    _floor(hass, "Downstairs", 0)
+    folder = tmp_path.resolve()
+    (folder / "up.png").write_bytes(png(40, 20))
+    hass.config.allowlist_external_dirs = {str(folder)}
+    path = str(folder / "up.png")
+
+    flows, result = await _open_map(hass, entry, "map_floor")
+    assert result["step_id"] == "map_floor"
+    (floor_field,) = result["data_schema"].schema
+    assert floor_field.default() == "downstairs"  # lowest first
+    result = await flows.async_configure(result["flow_id"], user_input={"floor": "upstairs"})
+    assert result["step_id"] == "map_floor_background"
+    assert result["description_placeholders"]["floor"] == "Upstairs"
+    result = await flows.async_configure(result["flow_id"], user_input={"path": path, "x": 0, "y": 0})
+    assert result["errors"] == {"base": "map_background_width"}
+    assert result["step_id"] == "map_floor_background"
+    result = await flows.async_configure(
+        result["flow_id"], user_input={"path": str(folder / "nope.png"), "width": 8, "x": 0, "y": 0}
+    )
+    assert result["errors"] == {"base": "map_background_bad"}
+    result = await flows.async_configure(result["flow_id"], user_input={"path": path, "width": 8, "x": 2, "y": 0})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_MAP_FLOOR_BACKGROUNDS] == {"upstairs": {"path": path, "width": 8.0, "x": 2.0, "y": 0.0}}
+    assert CONF_MAP_BACKGROUND not in entry.options
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The menu lists the floor with its plan; the floor picker says which floors have one.
+    flows, result = await _open_map(hass, entry)
+    status = result["description_placeholders"]["status"]
+    assert "**Floors** (2.8 m from one to the next)" in status
+    assert f"- Upstairs (level 1): `{path}`, 8 m wide" in status
+    assert "Downstairs" not in status  # no proxy on it and no plan: nothing to say
+    result = await flows.async_configure(result["flow_id"], user_input={"next_step_id": "map_floor"})
+    (selector,) = result["data_schema"].schema.values()
+    assert [option["label"] for option in selector.config["options"]] == ["Downstairs", f"Upstairs ({path})"]
+    result = await flows.async_configure(result["flow_id"], user_input={"floor": "upstairs"})
+    fields = {str(key): key for key in result["data_schema"].schema}
+    assert fields["path"].description == {"suggested_value": path}
+    assert fields["x"].default() == 2.0
+    # Emptying the image removes that floor's plan.
+    result = await flows.async_configure(result["flow_id"], user_input={"x": 0, "y": 0})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_MAP_FLOOR_BACKGROUNDS] == {}
+
+
+async def test_the_menu_says_what_each_floor_has(hass, setup_bermuda_entry, tmp_path):
+    entry = setup_bermuda_entry
+    down, up = _floor(hass, "Downstairs", 0), _floor(hass, "Upstairs", None)
+    hass.config.allowlist_external_dirs = {str(tmp_path.resolve())}
+    path = str(tmp_path.resolve() / "gone.png")
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_MAP_FLOOR_BACKGROUNDS: {"upstairs": {"path": path, "width": 10}}}
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    coordinator = entry.runtime_data.coordinator
+    _put_on(_proxy(coordinator, A, "Kitchen"), down)
+    _put_on(_proxy(coordinator, B, "Bedroom"), up)
+
+    _flows, result = await _open_map(hass, entry)
+    status = result["description_placeholders"]["status"]
+    assert "- Downstairs (level 0): no floor plan of its own" in status
+    assert f"- Upstairs (no level set in Home Assistant): `{path}` is not shown." in status
+    assert "cannot be read" in status
+    assert "Give every floor a level" in status
+
+
+async def test_height_between_floors_from_the_screen(hass, setup_bermuda_entry, coordinator):
+    entry = setup_bermuda_entry
+    flows, result = await _open_map(hass, entry, "map_floor_height")
+    assert result["step_id"] == "map_floor_height"
+    (height,) = result["data_schema"].schema
+    assert height.default() == 2.8
+    result = await flows.async_configure(result["flow_id"], user_input={"height": 3.1})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_MAP_FLOOR_HEIGHT] == 3.1
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.runtime_data.coordinator.map_floor_height() == 3.1
+
+
+async def test_scanned_floor_plan_from_the_screen(hass, setup_bermuda_entry, coordinator, tmp_path):
+    entry = setup_bermuda_entry
+    folder = tmp_path.resolve()
+    (folder / "home.fml").write_text(fml_text())
+    hass.config.allowlist_external_dirs = {str(folder)}
+    path = str(folder / "home.fml")
+
+    flows, result = await _open_map(hass, entry, "map_walls")
+    assert result["step_id"] == "map_walls"
+    result = await flows.async_configure(result["flow_id"], user_input={"path": str(folder / "gone.fml")})
+    assert result["errors"] == {"base": "map_walls_bad"}
+    assert "cannot be read" in result["description_placeholders"]["problem"]
+    (field,) = result["data_schema"].schema
+    assert field.description == {"suggested_value": str(folder / "gone.fml")}  # what was typed is still there
+    result = await flows.async_configure(result["flow_id"], user_input={"path": path})
+    assert result["type"] is FlowResultType.ABORT  # there is no floor to draw it on
+    assert result["reason"] == "no_floors"
+
+    floors, areas = fr.async_get(hass), ar.async_get(hass)
+    main, up = floors.async_create("Main Floor", level=0), floors.async_create("Upstairs", level=1)
+    areas.async_create("Kitchen", floor_id=main.floor_id)
+    areas.async_create("Bedroom", floor_id=up.floor_id)
+
+    flows, result = await _open_map(hass, entry, "map_walls")
+    result = await flows.async_configure(result["flow_id"], user_input={"path": path})
+    assert result["step_id"] == "map_walls_floors"
+    found = result["description_placeholders"]["found"]
+    assert "- **Ground**: rooms that are areas of yours: Kitchen; other rooms: Lounge" in found
+    assert "- **First**: rooms that are areas of yours: Bedroom" in found
+    fields = {str(key): key for key in result["data_schema"].schema}
+    assert fields["Ground"].default() == "main_floor"  # paired by their rooms
+    assert fields["First"].default() == "upstairs"
+    assert fields["First: move by x, y"].description == {"suggested_value": "0, 0"}
+
+    result = await flows.async_configure(result["flow_id"], user_input={"Ground": "upstairs", "First": "upstairs"})
+    assert result["errors"] == {"base": "map_walls_same_floor"}
+    result = await flows.async_configure(
+        result["flow_id"],
+        user_input={"Ground": "leave_out", "First": "upstairs", "First: move by x, y": "sideways"},
+    )
+    assert result["errors"] == {"base": "map_pin_format"}
+    fields = {str(key): key for key in result["data_schema"].schema}
+    assert fields["Ground"].default() == "leave_out"  # what was picked is still there
+    assert fields["First: move by x, y"].description == {"suggested_value": "sideways"}
+    result = await flows.async_configure(
+        result["flow_id"],
+        user_input={"Ground": "leave_out", "First": "upstairs", "First: move by x, y": "1.5, -2"},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_MAP_WALLS] == {
+        "path": path,
+        "floors": {"Ground": {"floor": None, "x": 0.0, "y": 0.0}, "First": {"floor": "upstairs", "x": 1.5, "y": -2.0}},
+    }
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.runtime_data.coordinator.map_walls["upstairs"].bounds() == (1.5, -2.0, 5.5, 1.0)
+
+    # The menu says what is drawn; the screens open on what was saved.
+    flows, result = await _open_map(hass, entry)
+    status = result["description_placeholders"]["status"]
+    assert (
+        f"**Scanned floor plan**: `{path}`, 1 of its 2 floors drawn "
+        "(Ground left out: no floor of your home was matched to it)"
+    ) in status
+    assert "- Upstairs (level 1): scanned as 'First', 1 room" in status
+    result = await flows.async_configure(result["flow_id"], user_input={"next_step_id": "map_walls"})
+    (field,) = result["data_schema"].schema
+    assert field.description == {"suggested_value": path}
+    result = await flows.async_configure(result["flow_id"], user_input={"path": path})
+    fields = {str(key): key for key in result["data_schema"].schema}
+    assert fields["First"].default() == "upstairs"
+    assert fields["First: move by x, y"].description == {"suggested_value": "1.5, -2"}
+    assert fields["Ground"].default() == "main_floor"  # a floor that was left out is paired afresh
+
+    # Emptying the box removes the scanned plan.
+    flows, result = await _open_map(hass, entry, "map_walls")
+    result = await flows.async_configure(result["flow_id"], user_input={})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert CONF_MAP_WALLS not in entry.options
+
+
+async def test_a_scanned_plan_that_cannot_be_shown_is_explained_on_the_menu(hass, setup_bermuda_entry, tmp_path):
+    entry = setup_bermuda_entry
+    hass.config.allowlist_external_dirs = {str(tmp_path.resolve())}
+    path = str(tmp_path.resolve() / "gone.fml")
+    hass.config_entries.async_update_entry(entry, options={**entry.options, CONF_MAP_WALLS: {"path": path}})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    _flows, result = await _open_map(hass, entry)
+    status = result["description_placeholders"]["status"]
+    assert f"**Scanned floor plan**: `{path}` is not shown." in status
+    assert "cannot be read" in status

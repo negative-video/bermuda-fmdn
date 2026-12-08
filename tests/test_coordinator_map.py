@@ -6,11 +6,23 @@ import math
 from unittest.mock import MagicMock
 
 import pytest
+import voluptuous as vol
 from bluetooth_data_tools import monotonic_time_coarse
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import floor_registry as fr
 
 from custom_components.bermuda.bermuda_device import BermudaDevice
-from custom_components.bermuda.const import CONF_MAP_BACKGROUND, CONF_MAP_MIRROR, CONF_MAP_PINS, DOMAIN
+from custom_components.bermuda.const import (
+    CONF_MAP_BACKGROUND,
+    CONF_MAP_FLOOR_BACKGROUNDS,
+    CONF_MAP_FLOOR_HEIGHT,
+    CONF_MAP_MIRROR,
+    CONF_MAP_PINS,
+    CONF_MAP_WALLS,
+    DOMAIN,
+)
 from custom_components.bermuda import coordinator_map
 from custom_components.bermuda.coordinator_map import (
     BESIDE_METRES,
@@ -23,9 +35,12 @@ from custom_components.bermuda.image import REDRAW_EVERY, _moved
 from custom_components.bermuda.map_background import BackgroundError
 from custom_components.bermuda.map_layout import MIN_SAMPLES
 from tests.test_map_background import png
+from tests.test_map_walls import fml_text
 
 A, B, C = "11:11:11:11:11:11", "22:22:22:22:22:22", "33:33:33:33:33:33"
 MAP_ENTITY = "image.bermuda_global_map"
+DOWN_ENTITY = "image.bermuda_global_map_downstairs"
+UP_ENTITY = "image.bermuda_global_map_upstairs"
 
 
 def _ad(rssi: int = -60) -> MagicMock:
@@ -57,6 +72,18 @@ def _device(coordinator, address: str, name: str, *, tracked: bool = True) -> Be
     device.create_sensor = tracked
     coordinator.devices[device.address] = device
     return device
+
+
+def _floor(hass, name: str, level: int | None) -> fr.FloorEntry:
+    return fr.async_get(hass).async_create(name, level=level)
+
+
+def _put_on(device: BermudaDevice, floor: fr.FloorEntry) -> None:
+    """Put a proxy or a device on a floor, as its room would."""
+    device.floor = floor
+    device.floor_id = floor.floor_id
+    device.floor_name = floor.name
+    device.floor_level = floor.level
 
 
 def _hear(device: BermudaDevice, proxy: BermudaDevice, metres: float, stamp: float) -> None:
@@ -173,6 +200,12 @@ async def test_plan_positions_and_snapshot(hass, coordinator):
         "devices_located": 1,
         "background": False,
         "background_problem": None,
+        "floors": 0,
+        "floor_backgrounds": 0,
+        "floor_background_problems": [],
+        "floor_height": 2.8,
+        "walls_floors": 0,
+        "walls_problem": None,
     }
 
     response = await hass.services.async_call(DOMAIN, "map", {}, blocking=True, return_response=True)
@@ -249,6 +282,94 @@ async def test_floors_are_taken_out_of_distances(coordinator):
     coordinator._map_locate(now)
     fix = coordinator.map_fixes[keys.address]
     assert math.hypot(fix.x - coordinator.map_plan[A][0], fix.y - coordinator.map_plan[A][1]) < 1.5
+
+
+async def test_each_floor_has_a_map_of_its_own(hass, coordinator, monkeypatch):
+    monkeypatch.setattr(coordinator_map, "LOCATE_BUDGET", 60.0)  # every device is located, however slow the machine
+    down, up = _floor(hass, "Downstairs", 0), _floor(hass, "Upstairs", 1)
+    a, b, c = _proxy(coordinator, A, "Kitchen"), _proxy(coordinator, B, "Lounge"), _proxy(coordinator, C, "Bedroom")
+    assert coordinator.map_floors() == []
+    _put_on(a, down)
+    assert coordinator.map_floors() == [down]
+    assert coordinator.map_floors_with_own_map() == []  # one floor: the whole-house map is that floor's map
+    _put_on(b, down)
+    _put_on(c, up)
+    assert coordinator.map_floors_with_own_map() == [down, up]  # lowest first
+
+    coordinator.options[CONF_MAP_PINS] = {A: [0.0, 0.0], B: [5.0, 0.0], C: [2.0, 3.0]}
+    coordinator._map_draw_plan()
+    keys = _device(coordinator, "ec:00:00:00:00:01", "Keys")
+    phone = _device(coordinator, "ec:00:00:00:00:02", "Phone")
+    wallet = _device(coordinator, "ec:00:00:00:00:03", "Wallet")  # its room is on no floor
+    _put_on(keys, up)
+    _put_on(phone, down)
+    for device in (keys, phone, wallet):
+        for proxy in (a, b, c):
+            _hear(device, proxy, 3.0, 1000.0)
+    coordinator._map_locate(1000.0)
+
+    whole = coordinator.map_snapshot()
+    assert [device["name"] for device in whole["devices"]] == ["Keys", "Phone", "Wallet"]
+    assert [device["floor_id"] for device in whole["devices"]] == ["upstairs", "downstairs", None]
+    assert all("other_floor" not in proxy for proxy in whole["proxies"])
+    assert whole["floor_height"] == 2.8
+    assert whole["floors"] == [
+        {
+            "floor_id": "downstairs",
+            "name": "Downstairs",
+            "level": 0,
+            "background": None,
+            "scan_floor": None,
+            "rooms": [],
+        },
+        {"floor_id": "upstairs", "name": "Upstairs", "level": 1, "background": None, "scan_floor": None, "rooms": []},
+    ]
+    assert coordinator.map_diagnostics()["floors"] == 2
+
+    upstairs = coordinator.map_snapshot("upstairs")
+    assert upstairs["floor"] == "Upstairs"
+    assert upstairs["floor_id"] == "upstairs"
+    assert upstairs["background"] is None
+    assert [device["name"] for device in upstairs["devices"]] == ["Keys"]
+    # Every proxy is there (the ones downstairs helped to place the keys), marked so they can be drawn faintly.
+    assert {proxy["area"]: proxy["other_floor"] for proxy in upstairs["proxies"]} == {
+        "Kitchen": True,
+        "Lounge": True,
+        "Bedroom": False,
+    }
+    assert [device["name"] for device in coordinator.map_snapshot("downstairs")["devices"]] == ["Phone"]
+    assert coordinator.map_snapshot("attic")["floor"] == "attic"  # a floor that has since been deleted
+
+
+async def test_the_height_between_floors_is_a_setting(hass, setup_bermuda_entry, coordinator):
+    entry = setup_bermuda_entry
+    assert coordinator.map_floor_height() == 2.8
+    for nonsense in ("tall", None, 40, 0.5):
+        coordinator.options[CONF_MAP_FLOOR_HEIGHT] = nonsense
+        assert coordinator.map_floor_height() == 2.8
+
+    async def call(height):
+        return await hass.services.async_call(
+            DOMAIN, "set_map_floor_height", {"height": height}, blocking=True, return_response=True
+        )
+
+    with pytest.raises(vol.Invalid):
+        await call(9)
+    assert await call(3.456) == {"floor_height": 3.46}
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.options[CONF_MAP_FLOOR_HEIGHT] == 3.46
+    live = entry.runtime_data.coordinator
+    assert live.map_floor_height() == 3.46
+
+    a, b = _proxy(live, A, "Kitchen", level=0), _proxy(live, B, "Attic", level=2)
+    now = _walk_between(live, [a, b], {frozenset((A, B)): 9.0})
+    assert live._map_pair_metres(a, b) == pytest.approx(math.sqrt(9.0**2 - (2 * 3.46) ** 2))
+    live._map_draw_plan()
+    keys = _device(live, "ec:00:00:00:00:01", "Keys")
+    keys.floor_level = 0
+    _hear(keys, a, 1.0, now)
+    _hear(keys, b, 8.0, now)
+    assert sorted(reading.dz for reading in live._map_readings(keys, now)) == [0.0, pytest.approx(6.92)]
 
 
 async def test_refresh_runs_the_whole_cycle_and_saves(hass, coordinator):
@@ -384,6 +505,246 @@ async def test_a_saved_floor_plan_that_went_missing_is_reported_not_fatal(hass, 
     assert live.map_diagnostics()["background_problem"] == live.map_background_problem
 
 
+async def test_a_floor_plan_for_one_floor(hass, setup_bermuda_entry, coordinator, plans, caplog):
+    entry = setup_bermuda_entry
+    _floor(hass, "Upstairs", 1)
+    path = str(plans / "plan.png")
+
+    async def call(data):
+        response = await hass.services.async_call(
+            DOMAIN, "set_map_background", data, blocking=True, return_response=True
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)
+        return response
+
+    with pytest.raises(ServiceValidationError, match=r"'Cellar' is not a floor .*floors: Upstairs"):
+        await call({"path": path, "width": 10, "floor": "Cellar"})
+    assert await call({"floor": "upstairs"}) == {"background": None, "removed": False, "floor": "Upstairs"}
+
+    setting = {"path": path, "width": 8.0, "x": 2.0, "y": 0.0}
+    assert await call({"path": path, "width": 8, "x": 2, "floor": "Upstairs"}) == {
+        "background": {**setting, "height": 4.0},
+        "floor": "Upstairs",
+    }
+    assert entry.options[CONF_MAP_FLOOR_BACKGROUNDS] == {"upstairs": setting}
+    assert CONF_MAP_BACKGROUND not in entry.options  # the whole-house map's image is a separate setting
+
+    live = entry.runtime_data.coordinator
+    geometry = {"x": 2.0, "y": 0.0, "width": 8.0, "height": 4.0}
+    assert live.map_background is None
+    assert live.map_floor_backgrounds["upstairs"].geometry() == geometry
+    assert live.map_snapshot("upstairs")["background"] == geometry
+    assert live.map_snapshot()["background"] is None
+    assert live.map_snapshot()["floors"] == [
+        {
+            "floor_id": "upstairs",
+            "name": "Upstairs",
+            "level": 1,
+            "background": geometry,
+            "scan_floor": None,
+            "rooms": [],
+        }
+    ]
+    assert live.map_diagnostics()["floor_backgrounds"] == 1
+    # A floor with a plan of its own has its own map, even in a home with a single floor.
+    # (The image is read in the background: the picture shows it at its next redraw.)
+    upstairs = hass.data["image"].get_entity(UP_ENTITY)
+    upstairs._drawn_stamp -= REDRAW_EVERY + 1
+    upstairs._handle_coordinator_update()
+    svg = (await upstairs.async_image()).decode()
+    assert "data:image/png;base64," in svg
+    assert ">Upstairs<" in svg
+    assert "<image" not in (await hass.data["image"].get_entity(MAP_ENTITY).async_image()).decode()
+
+    # The file goes missing: said, not fatal.
+    (plans / "plan.png").unlink()
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    live = entry.runtime_data.coordinator
+    assert live._map_loaded
+    assert live.map_floor_backgrounds == {}
+    assert "cannot be read" in live.map_floor_background_problems["upstairs"]
+    assert "floor 'upstairs' is not shown on its map" in caplog.text
+    assert len(live.map_diagnostics()["floor_background_problems"]) == 1
+
+    assert await call({"floor": "upstairs"}) == {"background": None, "removed": True, "floor": "Upstairs"}
+    assert entry.options[CONF_MAP_FLOOR_BACKGROUNDS] == {}
+    assert entry.runtime_data.coordinator.map_floor_background_problems == {}
+
+
+async def test_saved_floor_plans_that_make_no_sense_are_ignored(coordinator):
+    coordinator.options[CONF_MAP_FLOOR_BACKGROUNDS] = ["not", "a", "mapping"]
+    assert coordinator.map_floor_settings() == {}
+    coordinator.options[CONF_MAP_FLOOR_BACKGROUNDS] = {
+        "up": {"path": "/local/up.png"},
+        "down": {"path": "p", "width": 9},
+    }
+    assert coordinator.map_floor_settings() == {"down": ("p", 9.0, 0.0, 0.0)}
+
+
+@pytest.fixture
+def home(hass, plans):
+    """Home Assistant floors and areas like the made-up house's, and its scan on disk. Returns the scan's path."""
+    floors, areas = fr.async_get(hass), ar.async_get(hass)
+    main, up = floors.async_create("Main Floor", level=0), floors.async_create("Upstairs", level=1)
+    areas.async_create("Kitchen", floor_id=main.floor_id)
+    areas.async_create("Lounge", floor_id=main.floor_id)
+    areas.async_create("Bedroom", floor_id=up.floor_id)
+    (plans / "home.fml").write_text(fml_text())
+    return str(plans / "home.fml")
+
+
+async def _set_walls(hass, data):
+    response = await hass.services.async_call(DOMAIN, "set_map_walls", data, blocking=True, return_response=True)
+    await hass.async_block_till_done(wait_background_tasks=True)  # the file is read in the background
+    return response
+
+
+async def test_a_scanned_floor_plan_is_drawn_on_each_floors_map(hass, setup_bermuda_entry, coordinator, plans, home):
+    entry = setup_bermuda_entry
+    with pytest.raises(ServiceValidationError, match="cannot be read"):
+        await _set_walls(hass, {"path": str(plans / "gone.fml")})
+    with pytest.raises(ServiceValidationError, match="not allowed to read"):
+        await _set_walls(hass, {"path": "/etc/hosts"})
+    (plans / "notes.fml").write_text("Scan the hall next")
+    with pytest.raises(ServiceValidationError, match="not an FML floor plan"):
+        await _set_walls(hass, {"path": str(plans / "notes.fml")})
+    assert CONF_MAP_WALLS not in entry.options
+    assert await _set_walls(hass, {}) == {"walls": None, "removed": False}
+
+    # Each scanned floor is paired with the floor its rooms are areas of.
+    still = {"x": 0.0, "y": 0.0}
+    assert await _set_walls(hass, {"path": f" {home} "}) == {
+        "walls": {
+            "path": home,
+            "floors": [
+                {
+                    "scan_floor": "Ground",
+                    "floor": "Main Floor",
+                    "floor_id": "main_floor",
+                    **still,
+                    "rooms": ["Kitchen", "Lounge"],
+                    "rooms_not_areas": [],
+                },
+                {
+                    "scan_floor": "First",
+                    "floor": "Upstairs",
+                    "floor_id": "upstairs",
+                    **still,
+                    "rooms": ["Bedroom"],
+                    "rooms_not_areas": [],
+                },
+            ],
+        }
+    }
+    assert entry.options[CONF_MAP_WALLS] == {
+        "path": home,
+        "floors": {"Ground": {"floor": "main_floor", **still}, "First": {"floor": "upstairs", **still}},
+    }
+
+    live = entry.runtime_data.coordinator
+    assert set(live.map_walls) == {"main_floor", "upstairs"}
+    assert live.map_snapshot("main_floor")["walls"]["bounds"] == [0.0, 0.0, 10.0, 6.0]
+    assert [room["name"] for room in live.map_snapshot("upstairs")["walls"]["rooms"]] == ["Bedroom"]
+    assert live.map_snapshot("attic")["walls"] is None
+    whole = live.map_snapshot()
+    assert "walls" not in whole  # floors lie on top of each other there: their walls would only be a tangle
+    assert [(floor["name"], floor["scan_floor"], floor["rooms"]) for floor in whole["floors"]] == [
+        ("Main Floor", "Ground", ["Kitchen", "Lounge"]),
+        ("Upstairs", "First", ["Bedroom"]),
+    ]
+    assert live.map_diagnostics()["walls_floors"] == 2
+    assert live.map_diagnostics()["walls_problem"] is None
+
+    # A scanned floor has a map of its own before any proxy is known on it, so proxies can be pinned on it.
+    # (The file is read after the entities are set up: the floors' maps are added at the next update.)
+    live.async_update_listeners()
+    await hass.async_block_till_done()
+    svg = (await hass.data["image"].get_entity("image.bermuda_global_map_main_floor").async_image()).decode()
+    assert 'class="wall"' in svg
+    assert 'class="pane"' in svg  # the kitchen window
+    assert ">Lounge<" in svg
+    assert "pin them where they are on the floor plan" in svg
+    assert ">Bedroom<" in (await hass.data["image"].get_entity(UP_ENTITY).async_image()).decode()
+    assert 'class="wall"' not in (await hass.data["image"].get_entity(MAP_ENTITY).async_image()).decode()
+
+    assert await _set_walls(hass, {}) == {"walls": None, "removed": True}
+    assert entry.runtime_data.coordinator.map_walls == {}
+    assert entry.runtime_data.coordinator.map_walls_setting() is None
+
+
+async def test_scanned_floors_can_be_paired_and_moved_by_hand(hass, setup_bermuda_entry, coordinator, plans, home):
+    entry = setup_bermuda_entry
+    fr.async_get(hass).async_create("Attic", level=2)
+
+    def placed(response):
+        return [(floor["scan_floor"], floor["floor"], floor["x"], floor["y"]) for floor in response["walls"]["floors"]]
+
+    with pytest.raises(ServiceValidationError, match=r"no floor called 'Cellar' \(its floors: Ground, First\)"):
+        await _set_walls(hass, {"path": home, "floors": {"Cellar": "Upstairs"}})
+    with pytest.raises(ServiceValidationError, match="'Basement' is not a floor"):
+        await _set_walls(hass, {"path": home, "floors": {"ground": "Basement"}})
+    with pytest.raises(ServiceValidationError, match="no floor called 'Second'"):
+        await _set_walls(hass, {"path": home, "offsets": {"Second": [1, 1]}})
+    with pytest.raises(vol.Invalid):
+        await _set_walls(hass, {"path": home, "offsets": {"First": [1]}})
+
+    response = await _set_walls(
+        hass, {"path": home, "floors": {"first": "Attic", "GROUND": None}, "offsets": {"First": [1.234, -2]}}
+    )
+    assert placed(response) == [("Ground", None, 0.0, 0.0), ("First", "Attic", 1.23, -2.0)]
+    live = entry.runtime_data.coordinator
+    assert set(live.map_walls) == {"attic"}
+    assert live.map_walls["attic"].bounds() == (1.23, -2.0, 5.23, 1.0)
+    assert [floor.name for floor in live.map_walls_scan] == ["Ground", "First"]
+
+    # The same file again (more rooms scanned, say): what was settled stays; a floor left out is paired afresh.
+    assert placed(await _set_walls(hass, {"path": home})) == [
+        ("Ground", "Main Floor", 0.0, 0.0),
+        ("First", "Attic", 1.23, -2.0),
+    ]
+    # Another file starts from nothing.
+    (plans / "again.fml").write_text(fml_text())
+    assert placed(await _set_walls(hass, {"path": str(plans / "again.fml")})) == [
+        ("Ground", "Main Floor", 0.0, 0.0),
+        ("First", "Upstairs", 0.0, 0.0),
+    ]
+
+
+async def test_a_saved_scan_copes_with_what_changed_since(hass, setup_bermuda_entry, plans, home, caplog):
+    entry = setup_bermuda_entry
+
+    async def saved(setting):
+        hass.config_entries.async_update_entry(entry, options={**entry.options, CONF_MAP_WALLS: setting})
+        await hass.async_block_till_done(wait_background_tasks=True)
+        return entry.runtime_data.coordinator
+
+    # Two scanned floors said to be one floor: the first keeps it. Settings that make no sense are passed over.
+    live = await saved(
+        {
+            "path": home,
+            "floors": {"Ground": {"floor": "upstairs"}, "First": {"floor": "upstairs", "x": "far"}, "Odd": "nonsense"},
+        }
+    )
+    assert {floor_id: floor.name for floor_id, floor in live.map_walls.items()} == {"upstairs": "Ground"}
+    # A floor that has since been deleted from Home Assistant: that scanned floor is left out, the other paired.
+    live = await saved({"path": home, "floors": {"Ground": {"floor": "cellar", "x": 3}}})
+    assert {floor_id: floor.name for floor_id, floor in live.map_walls.items()} == {"upstairs": "First"}
+    live = await saved({"path": home, "floors": ["Ground"]})
+    assert set(live.map_walls) == {"main_floor", "upstairs"}
+    live = await saved("home.fml")
+    assert live.map_walls_setting() is None
+    assert live.map_walls == {}
+
+    # The file went missing: said, not fatal.
+    live = await saved({"path": str(plans / "gone.fml")})
+    assert live._map_loaded
+    assert live.map_walls == {}
+    assert "cannot be read" in live.map_walls_problem
+    assert "scanned floor plan is not shown" in caplog.text
+    assert live.map_diagnostics()["walls_problem"] == live.map_walls_problem
+
+
 async def test_floor_plan_paths(hass, coordinator, plans, monkeypatch):
     monkeypatch.setattr(hass.config, "config_dir", str(plans))
     (plans / "www").mkdir()
@@ -435,6 +796,68 @@ async def test_the_map_picture_entity(hass, coordinator):
     assert entity.image_last_updated == drawn
 
 
+async def test_floor_maps_appear_with_their_proxies_and_go_with_their_floor(hass, setup_bermuda_entry, coordinator):
+    entry = setup_bermuda_entry
+    down, up = _floor(hass, "Downstairs", 0), _floor(hass, "Upstairs", 1)
+    a, b = _proxy(coordinator, A, "Kitchen"), _proxy(coordinator, B, "Bedroom")
+    _put_on(a, down)
+    coordinator.async_update_listeners()
+    await hass.async_block_till_done()
+    assert hass.states.get(DOWN_ENTITY) is None  # a single floor: the whole-house map is enough
+
+    _put_on(b, up)
+    coordinator.options[CONF_MAP_PINS] = {A: [0.0, 0.0], B: [5.0, 0.0]}
+    keys = _device(coordinator, "ec:00:00:00:00:01", "Keys")
+    _put_on(keys, up)
+    now = monotonic_time_coarse()
+    _hear(keys, a, 4.0, now)
+    _hear(keys, b, 1.0, now)
+    coordinator._map_plan_next = 0.0
+    coordinator._refresh_map()
+    hass.data["image"].get_entity(MAP_ENTITY)._drawn_stamp -= REDRAW_EVERY + 1
+    coordinator.async_update_listeners()
+    await hass.async_block_till_done()
+
+    upstairs, downstairs = hass.data["image"].get_entity(UP_ENTITY), hass.data["image"].get_entity(DOWN_ENTITY)
+    assert upstairs.unique_id == "BERMUDA_GLOBAL_MAP_FLOOR_upstairs"
+    assert hass.states.get(UP_ENTITY).name == "Bermuda Global Map: Upstairs"
+    svg = (await upstairs.async_image()).decode()
+    assert ">Upstairs<" in svg
+    assert "Keys" in svg
+    assert "Kitchen (Downstairs)" in svg  # the proxy below, faintly
+    svg = (await downstairs.async_image()).decode()
+    assert "Keys" not in svg
+    assert "Bedroom (Upstairs)" in svg
+    attributes = hass.states.get(UP_ENTITY).attributes
+    assert attributes["floor"] == "Upstairs"
+    assert [device["name"] for device in attributes["devices"]] == ["Keys"]
+    assert {proxy["name"]: proxy["other_floor"] for proxy in attributes["proxies"]} == {
+        "Kitchen": True,
+        "Bedroom": False,
+    }
+    assert hass.states.get(DOWN_ENTITY).attributes["devices"] == []
+    assert "other_floor" not in hass.states.get(MAP_ENTITY).attributes["proxies"][0]
+
+    # The keys are carried downstairs: they change maps at the next redraw.
+    _put_on(keys, down)
+    for entity in (upstairs, downstairs):
+        entity._drawn_stamp -= REDRAW_EVERY + 1
+    coordinator.async_update_listeners()
+    await hass.async_block_till_done()
+    assert hass.states.get(UP_ENTITY).attributes["devices"] == []
+    assert [device["name"] for device in hass.states.get(DOWN_ENTITY).attributes["devices"]] == ["Keys"]
+    assert len(hass.states.async_entity_ids("image")) == 3  # looked at again every update, added once
+
+    # A floor deleted from Home Assistant takes its map with it.
+    fr.async_get(hass).async_delete(up.floor_id)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    registry = er.async_get(hass)
+    assert registry.async_get(UP_ENTITY) is None
+    assert registry.async_get(DOWN_ENTITY) is not None
+    assert registry.async_get(MAP_ENTITY) is not None
+
+
 def test_what_counts_as_moved():
     device = {"address": "d", "name": "Keys", "area": "Kitchen", "x": 1.0, "y": 1.0, "error": 1.0}
     before = {"proxies": [1], "pairs": [], "devices": [device]}
@@ -445,3 +868,5 @@ def test_what_counts_as_moved():
     assert _moved(before, {"proxies": [1], "pairs": [], "devices": [dict(device, name="Spare keys")]})
     assert _moved(before, {"proxies": [1], "pairs": [], "devices": []})
     assert _moved(before, {"proxies": [2], "pairs": [], "devices": [device]})
+    assert _moved(before | {"floor": "Upstairs"}, {"proxies": [1], "pairs": [], "devices": [device], "floor": "Top"})
+    assert _moved(before, {"proxies": [1], "pairs": [], "devices": [device], "walls": {"rooms": []}})

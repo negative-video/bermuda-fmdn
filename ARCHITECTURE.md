@@ -82,7 +82,8 @@ Suffixes: device_tracker & area sensor = base (no suffix); `_floor`, `_scanner`,
 `_rssi`, `_range`, `_area_switch_reason`, `_area_last_seen`, `_ref_power`,
 `_micro_location`, `_mobility`; per-scanner
 range = `{base}_{scanner.address_wifi_mac or scanner.address}_range` (+ `_range_raw`).
-Four global sensors use fixed literals (`BERMUDA_GLOBAL_*`). Scanner devices are
+Four global sensors use fixed literals (`BERMUDA_GLOBAL_*`), as does the whole-house map image
+(`BERMUDA_GLOBAL_MAP`); each floor's map is `BERMUDA_GLOBAL_MAP_FLOOR_{floor_id}`. Scanner devices are
 pinned to the ESPHome/Shelly **wifi MAC** (not the BLE MAC). iBeacon ids are
 `{uuid}_{major}_{minor}`; IRK ids are the 32-char key. These are frozen by
 `tests/test_unique_id_regression.py` and map 1:1 to the `translation_key`s in

@@ -67,3 +67,6 @@ bump*.txt
 # Claude Code (local files, do not share)
 CLAUDE.md
 AGENTS.md
+
+# Scan exports used while developing the map import: they hold a real home's layout
+samples/
