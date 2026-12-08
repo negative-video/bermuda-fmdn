@@ -9,6 +9,16 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.6.4] (2026-12-08)
+
+### Fixed
+
+- **The map page no longer asks for a calibration again right after one was saved.** Saving starts Bermuda again,
+  it listens to the fixed devices afresh, and the first few readings wander by several dB, enough to look like
+  different settings were wanted. The page now waits until every known place has 30 readings and a setting
+  differs by 4 dB or more before it says anything.
+- Saving settings no longer logs three "Intent ... is being overwritten" warnings each time Bermuda starts again.
+
 ## [0.6.3] (2026-12-08)
 
 ### Fixed

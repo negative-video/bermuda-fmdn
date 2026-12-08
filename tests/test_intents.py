@@ -87,6 +87,16 @@ async def test_get_coordinator_returns_none_when_bermuda_not_set_up(hass: HomeAs
     assert _get_coordinator(hass) is None
 
 
+async def test_starting_again_does_not_register_the_intents_twice(hass: HomeAssistant, caplog):
+    """Bermuda starts again whenever settings are saved; Home Assistant warns about an intent registered twice."""
+    async_register_intents(hass)
+    first = {handler.intent_type: handler for handler in intent.async_get(hass)}
+    async_register_intents(hass)
+    assert {handler.intent_type: handler for handler in intent.async_get(hass)} == first
+    assert INTENT_WHERE_IS in first
+    assert "is being overwritten" not in caplog.text
+
+
 async def test_require_coordinator_raises_via_intent_when_not_set_up(hass: HomeAssistant):
     """An intent call raises IntentHandleError when Bermuda has no live coordinator."""
     async_register_intents(hass)

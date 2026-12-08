@@ -15,6 +15,8 @@
 const TAG = "bermuda-map-panel";
 const REFRESH_MS = 2000; // how often proxies and devices are asked for again
 const CAL_EVERY = 30000; // ms: how often the known places are asked again what they say
+const CAL_SETTLED = 30; // readings of every device at a known place before the page speaks up about them
+const CAL_MOVES = 4; // dB a setting must differ from the one in use to be worth pointing out (readings wander by 2-3)
 const CLICK_PX = 4; // a press that moves less than this is a click, not a drag
 const RULER_TOP = 20; // px: the rulers along the top and the left edge
 const RULER_LEFT = 30;
@@ -536,10 +538,19 @@ class BermudaMapPanel extends HTMLElement {
     return proxies.filter((proxy) => !proxy.pinned && proxy.x !== null && proxy.x !== undefined);
   }
 
+  /**
+   * Has every known place been listened to for long enough to speak up about? Bermuda starts listening afresh
+   * whenever it starts again (saving a calibration does that), and the first few readings wander by several dB.
+   */
+  get _calSettled() {
+    const cal = this._cal;
+    return !!cal && cal.rows.length > 0 && cal.rows.every((row) => row.readings >= CAL_SETTLED);
+  }
+
   /** Is the calibration the known places ask for worth pointing out: distances clearly better with it? */
   get _calHelps() {
     const cal = this._cal;
-    return !!cal && cal.metres_off_before - cal.metres_off_after >= 0.5 && cal.metres_off_before >= 1.5 * cal.metres_off_after;
+    return this._calSettled && cal.metres_off_before - cal.metres_off_after >= 0.5 && cal.metres_off_before >= 1.5 * cal.metres_off_after;
   }
 
   /** By how many dB the settings the known places ask for differ most from the ones in use. */
@@ -1070,7 +1081,7 @@ class BermudaMapPanel extends HTMLElement {
         `<div class="card warn"><p>Bermuda's distances to your known places are off by <b>${this._len(cal.metres_off_before)}</b> (the middle one).` +
           ` With the settings those places ask for it would be <b>${this._len(cal.metres_off_after)}</b>.</p><div class="buttons"><button class="main" data-cal>Show them</button></div></div>`,
       );
-    } else if (this._calMoves >= 2 && !this._calOpen) {
+    } else if (this._calSettled && this._calMoves >= CAL_MOVES && !this._calOpen) {
       out.push(
         `<div class="card warn"><p>The known places ask for settings that differ from the ones in use, by up to <b>${this._calMoves.toFixed(0)} dB</b>.</p>` +
           '<div class="buttons"><button class="main" data-cal>Show them</button></div></div>',

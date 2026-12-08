@@ -142,7 +142,13 @@ class ListLocationsIntentHandler(_BermudaIntentHandler):
 
 @callback
 def async_register_intents(hass: HomeAssistant) -> None:
-    """Register Bermuda's intents with Home Assistant (idempotent)."""
-    intent.async_register(hass, WhereIsIntentHandler())
-    intent.async_register(hass, CalibrateLocationIntentHandler())
-    intent.async_register(hass, ListLocationsIntentHandler())
+    """
+    Register Bermuda's intents with Home Assistant.
+
+    Once: Bermuda starts again whenever its settings are saved, and registering an intent a second
+    time makes Home Assistant log a warning for each ("... is being overwritten").
+    """
+    known = {handler.intent_type for handler in intent.async_get(hass)}
+    for handler in (WhereIsIntentHandler(), CalibrateLocationIntentHandler(), ListLocationsIntentHandler()):
+        if handler.intent_type not in known:
+            intent.async_register(hass, handler)
