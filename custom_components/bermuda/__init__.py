@@ -2,7 +2,7 @@
 Custom integration to integrate Bermuda BLE Trilateration with Home Assistant.
 
 For more details about this integration, please refer to
-https://github.com/foXaCe/bermuda
+https://github.com/negative-video/bermuda-fmdn
 """
 
 from __future__ import annotations

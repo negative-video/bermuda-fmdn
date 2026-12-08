@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Bermuda Wiki
+  - name: Upstream Bermuda Wiki
     url: https://github.com/foXaCe/bermuda/wiki
-    about: Setup guides, FAQ and troubleshooting (primary documentation)
+    about: Setup guides, FAQ and troubleshooting for upstream Bermuda (most of it applies to this fork too)
   - name: Home Assistant Community
     url: https://community.home-assistant.io/
     about: For general Home Assistant questions, please use the community forum

@@ -21,7 +21,7 @@ DOMAIN = "bermuda"
 # either way it works).
 VERSION = "0.0.0"
 
-ISSUE_URL = "https://github.com/foXaCe/bermuda/issues"
+ISSUE_URL = "https://github.com/negative-video/bermuda-fmdn/issues"
 
 # Icons
 ICON_DEFAULT_AREA: Final = "mdi:land-plots-marker"
@@ -353,7 +353,8 @@ DEFAULT_MOBILITY_TYPE: Final = MOBILITY_MOVING
 # Explicit area outcome when coverage/evidence is weak or ambiguous (vs not_home,
 # which means the device timed out / isn't seen at all).
 AREA_NAME_UNKNOWN: Final = "Unknown"
-# State of the area/floor/scanner sensors when the device is not seen at all (the device_tracker keeps HA's own not_home).
+# State of the area/floor/scanner sensors when the device is not seen at all
+# (the device_tracker keeps HA's own not_home).
 STATE_NOT_HOME_LABEL: Final = "Not Home"
 
 # Misc

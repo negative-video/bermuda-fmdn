@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from statistics import median_high
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -186,13 +187,13 @@ class RoomFilter:
         Room -> this device's usual loudest reading there: the median of its hourly medians (the
         current hour counts once it has LEVEL_MIN readings), once there is anything to go on.
         """
-        out = {}
+        out: dict[str, float] = {}
         for area in set(self.levels) | set(self.hours):
             medians = [h[1] for h in self.hours.get(area, [])]
             if len(self.levels.get(area, [])) >= LEVEL_MIN:
-                medians.append(_median(self.levels[area]))
+                medians.append(median_high(self.levels[area]))
             if medians:
-                out[area] = _median(medians)
+                out[area] = median_high(medians)
         return out
 
     def learn_level(self, readings: Mapping[str, float], now: float, wall: float | None = None) -> bool:
@@ -227,7 +228,7 @@ class RoomFilter:
                 vals = self.levels.pop(area)
                 self.level_since.pop(area, None)
                 if len(vals) >= LEVEL_MIN:
-                    self.hours.setdefault(area, []).append([since, _median(vals), float(len(vals))])
+                    self.hours.setdefault(area, []).append([since, median_high(vals), float(len(vals))])
                     changed = True
         cutoff = wall - LEVEL_DAYS * 86400
         for area in list(self.hours):
@@ -284,7 +285,7 @@ class RoomFilter:
                 prior = _predict(prior, doors, closed)
         if now is not None:
             self.last_update = now
-        floor = min(evidence.values()) if evidence else 0.0
+        floor = min(evidence.values())
         weighted = {a: prior[a] * math.exp(EVIDENCE_WEIGHT * evidence.get(a, floor)) for a in areas}
         total = sum(weighted.values()) or 1.0
         self.belief = {a: w / total for a, w in weighted.items()}
@@ -304,11 +305,6 @@ class RoomFilter:
         self.shown = None
         self.recent.clear()
         self.last_update = None
-
-
-def _median(values: list[float]) -> float:
-    ordered = sorted(values)
-    return ordered[len(ordered) // 2]
 
 
 def _predict(

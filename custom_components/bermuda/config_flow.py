@@ -16,7 +16,7 @@ from .const import (
 from .options_flow import BermudaOptionsFlowHandler
 from .subentry_flow import BermudaCalibrationSubentryFlow, BermudaDeviceSubentryFlow
 
-_GITHUB_URL = "https://github.com/foXaCe/bermuda"
+_GITHUB_URL = "https://github.com/negative-video/bermuda-fmdn"
 
 if TYPE_CHECKING:
     from typing import Any

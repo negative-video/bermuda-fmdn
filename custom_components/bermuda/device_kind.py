@@ -149,8 +149,8 @@ def device_kind(device: BermudaDevice) -> str:
 
 def strongest_advert(device: BermudaDevice) -> BermudaAdvert | None:
     """The advert with the best signal: the proxy that hears this device loudest."""
-    heard = [advert for advert in device.adverts.values() if advert.rssi is not None]
-    return max(heard, key=lambda advert: advert.rssi, default=None)  # type: ignore[arg-type,return-value]
+    heard = [(advert.rssi, advert) for advert in device.adverts.values() if advert.rssi is not None]
+    return max(heard, key=lambda pair: pair[0])[1] if heard else None
 
 
 def strongest_rssi(device: BermudaDevice) -> float | None:
@@ -252,8 +252,13 @@ def device_label(device: BermudaDevice) -> str:
 
 def ha_device_name(hass: HomeAssistant, device: BermudaDevice) -> str:
     """The device's name as Home Assistant shows it (a rename wins), else Bermuda's own name for it."""
-    entry = dr.async_get(hass).async_get_device_by_identifier(DOMAIN, str(device.unique_id))
-    return (entry and (entry.name_by_user or entry.name)) or device.name_by_user or device.name_subentry or device.name
+    registry = dr.async_get(hass)
+    identifier = (DOMAIN, str(device.unique_id))
+    for config_entry in hass.config_entries.async_entries(DOMAIN):
+        entry = registry.async_get_device_by_identifier(identifier, config_entry.entry_id)
+        if entry and (name := entry.name_by_user or entry.name):
+            return name
+    return device.name_by_user or device.name_subentry or device.name
 
 
 _ADDRESS_NOTES: Final = {

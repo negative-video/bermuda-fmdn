@@ -126,8 +126,10 @@ class CalibrationFlowMixin(OptionsFlow):
                 f"**Distance:** 1 m reads {cal['ref_power']:.1f} dBm, fade rate {cal['attenuation']:.2f}"
                 " (measured, not saved yet)."
             )
-        if cal.get("ref_power") is not None and not cal.get("skipped_far") and (
-            warning := attenuation_warning(float(cal["attenuation"]))
+        if (
+            cal.get("ref_power") is not None
+            and not cal.get("skipped_far")
+            and (warning := attenuation_warning(float(cal["attenuation"])))
         ):
             distance += f"\n\n**Check this:** {warning}"
         done = [p for p in self._cal_proxies() if p.address in cal["raw_1m"]]
@@ -240,7 +242,7 @@ class CalibrationFlowMixin(OptionsFlow):
                 "instruction": (
                     f"{step} Hold the phone {where} from **{name}**, screen on and still, with nothing "
                     f"between you. Press Submit; measuring takes up to {MEASURE_SECONDS} seconds."
-                ).strip()
+                ).strip(),
             },
         )
 
@@ -275,7 +277,8 @@ class CalibrationFlowMixin(OptionsFlow):
         return await self._measure_chunk("calibrate_measure", "calibrate_listen")
 
     async def async_step_calibrate_listen(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """The other half of the measuring loop.
+        """
+        The other half of the measuring loop.
 
         Home Assistant only tells the frontend to refresh when a finished progress step names a *different*
         next step, so the chunks alternate between this step and ``calibrate_measure``.
@@ -316,9 +319,8 @@ class CalibrationFlowMixin(OptionsFlow):
         measurement = summarise(samples)
         if measurement is None:
             self._cal_error = "no_signal"
-            self._cal_heard = (
-                f"{len(samples)} time{'s' if len(samples) != 1 else ''}"
-                + (f", strongest {max(samples):.0f} dBm" if samples else "")
+            self._cal_heard = f"{len(samples)} time{'s' if len(samples) != 1 else ''}" + (
+                f", strongest {max(samples):.0f} dBm" if samples else ""
             )
             return await self.async_step_calibrate_ready()
         if not is_stable(measurement):

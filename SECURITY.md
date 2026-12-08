@@ -2,13 +2,13 @@
 
 ## Supported versions
 
-Only the latest release on the `main` branch is supported with security fixes.
+Only the latest version on the default branch is supported with security fixes.
 
 ## Reporting a vulnerability
 
 **Do NOT open a public issue.** Instead, report vulnerabilities privately via:
 
-- GitHub private vulnerability report: [Open a security advisory](https://github.com/foXaCe/bermuda/security/advisories/new)
+- GitHub private vulnerability report: [Open a security advisory](https://github.com/negative-video/bermuda-fmdn/security/advisories/new)
 
 Target response time: 7 days.
 
@@ -20,4 +20,4 @@ Please include:
 
 ## Disclosure
 
-Once a fix is released, a security advisory is published on the [security advisories page](https://github.com/foXaCe/bermuda/security/advisories).
+Once a fix is released, a security advisory is published on the [security advisories page](https://github.com/negative-video/bermuda-fmdn/security/advisories).

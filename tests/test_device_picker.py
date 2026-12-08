@@ -26,6 +26,7 @@ from custom_components.bermuda.device_kind import (
     device_kind,
     device_label,
     device_room,
+    ha_device_name,
     identity_hint,
     signal_phrase,
     strongest_rssi,
@@ -517,6 +518,29 @@ def test_hiding_twice_does_not_duplicate_and_drops_tracking():
 async def test_a_name_you_gave_a_device_leads_its_label(hass, setup_bermuda_entry):
     _coordinator, _pc, gadget, _apples = await _neighbourhood(setup_bermuda_entry)
     gadget.name_subentry = "Garage beacon"
-    assert device_label(gadget) == "Garage beacon · Unidentified device · company 0x04F2 · far from everywhere · …DD:EE:22"
+    assert (
+        device_label(gadget) == "Garage beacon · Unidentified device · company 0x04F2 · far from everywhere · …DD:EE:22"
+    )
     gadget.name_by_user = "Shed tag"  # a rename in Home Assistant beats the enrolment name
     assert device_label(gadget).startswith("Shed tag · Unidentified device")
+
+
+async def test_ha_device_name_prefers_the_name_given_in_home_assistant(hass, setup_bermuda_entry):
+    """A device renamed in Home Assistant is shown by that name; one HA does not know keeps Bermuda's name."""
+    from homeassistant.helpers import device_registry as dr
+
+    from custom_components.bermuda.const import DOMAIN
+
+    coordinator = setup_bermuda_entry.runtime_data.coordinator
+    device = coordinator._get_or_create_device("AA:BB:CC:DD:EE:31")
+    assert ha_device_name(hass, device) == device.name  # not in the device registry yet
+
+    registry = dr.async_get(hass)
+    entry = registry.async_get_or_create(
+        config_entry_id=setup_bermuda_entry.entry_id,
+        identifiers={(DOMAIN, str(device.unique_id))},
+        name="Bermuda name",
+    )
+    assert ha_device_name(hass, device) == "Bermuda name"
+    registry.async_update_device(entry.id, name_by_user="Dog collar")
+    assert ha_device_name(hass, device) == "Dog collar"

@@ -2,7 +2,7 @@
 Google Find Hub (FMDN) tag management mixin for the coordinator.
 
 A tag's BLE address rotates with its ephemeral identifier, so each advert is
-passed to the EID resolver (see ``fmdn.resolver``). A resolved tag becomes a
+passed to the EID resolver (see ``fmdn_resolver``). A resolved tag becomes a
 metadevice ``fmdn:<device-registry id>`` whose sources are the current (and
 recent) rotating MACs, exactly like an iBeacon or Private BLE device. Anything
 keyed on the metadevice (micro-location spots, entities) therefore survives
@@ -48,6 +48,7 @@ class BermudaFmdnMixin:
         hass: HomeAssistant
         er: EntityRegistry
         dr: DeviceRegistry
+        options: dict[str, Any]
         metadevices: dict[str, BermudaDevice]
 
         def _get_or_create_device(self, address: str) -> BermudaDevice: ...

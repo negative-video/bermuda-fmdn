@@ -1,6 +1,6 @@
 {
   "domain": "bermuda",
-  "name": "Bermuda BLE (slm020 fork)",
+  "name": "Bermuda BLE (negative-video fork)",
   "bluetooth": [
     {
       "connectable": false,
@@ -8,7 +8,7 @@
     }
   ],
   "codeowners": [
-    "@slm020"
+    "@negative-video"
   ],
   "config_flow": true,
   "after_dependencies": [
@@ -19,10 +19,10 @@
     "device_tracker",
     "private_ble_device"
   ],
-  "documentation": "https://github.com/slm020/bermuda-fmdn",
+  "documentation": "https://github.com/negative-video/bermuda-fmdn",
   "integration_type": "device",
   "iot_class": "calculated",
-  "issue_tracker": "https://github.com/slm020/bermuda-fmdn/issues",
+  "issue_tracker": "https://github.com/negative-video/bermuda-fmdn/issues",
   "loggers": [
     "custom_components.bermuda"
   ],

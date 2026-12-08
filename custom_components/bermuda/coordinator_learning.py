@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from statistics import median_high
 from typing import TYPE_CHECKING, cast
 
 import voluptuous as vol
@@ -101,6 +102,7 @@ class BermudaLearningMixin:
         ar: AreaRegistry
         options: dict[str, Any]
         devices: dict[str, BermudaDevice]
+        _scanners: set[BermudaDevice]
 
         def resolve_area_name(self, area_id: str) -> str | None:
             """Declared for mypy; implemented by BermudaDataUpdateCoordinator."""
@@ -162,11 +164,15 @@ class BermudaLearningMixin:
         self._empty_areas = self._room_presence.empty_areas(
             self.hass, now, ignore=set(self.options.get(CONF_PRESENCE_IGNORE, []))
         )
+        rooms = self.room_profiles.rooms()
+        # The same for every device this cycle: where each proxy is, and which rooms have doors between them.
+        scanner_areas = {s.address: s.area_id for s in self._scanners if s.area_id}
+        doors = doors_by_room(self.options.get(CONF_ROOM_DOORS, []))
         for device in self.devices.values():
             if not device.create_sensor or device.is_scanner:
                 continue
             key = device.address
-            live = self._learning_live_rssi(device)
+            live = device_live_rssi(device)
             self._learning_advance_training(device, live, now)
 
             # Confidence is judged on the plain distance pick: when that keeps flapping, training helps.
@@ -175,13 +181,8 @@ class BermudaLearningMixin:
             result = tracker.result(now)
 
             # Every proxy's reading and the trained rooms together decide the room shown, over time.
-            self._apply_room_filter(device, live, self.room_profiles.rooms())
+            self._apply_room_filter(device, live, rooms, now, scanner_areas, doors)
             self._monitor_confidence(device, result, threshold, now)
-
-    @staticmethod
-    def _learning_live_rssi(device: BermudaDevice) -> dict[str, float]:
-        """Raw, median-smoothed RSSI per scanner (see ``room_learning.device_live_rssi``)."""
-        return device_live_rssi(device)
 
     @staticmethod
     def _learning_margin(device: BermudaDevice) -> float | None:
@@ -262,35 +263,40 @@ class BermudaLearningMixin:
     # --- applying trained rooms ---------------------------------------------
 
     def _apply_room_filter(
-        self, device: BermudaDevice, live: Mapping[str, float], rooms: Mapping[str, Sequence[RoomProfile]]
+        self,
+        device: BermudaDevice,
+        live: Mapping[str, float],
+        rooms: Mapping[str, Sequence[RoomProfile]],
+        now: float,
+        proxy_areas: Mapping[str, str],
+        doors: Mapping[str, set[str]],
     ) -> None:
         """
         Decide the room from every proxy at once, with evidence built up over time (see room_filter).
 
         Replaces the distance-picked room when the filter believes a different one. Quiet tags reach
         every proxy weakly and their distances all come out "about 2 m", so the nearest-proxy pick
-        flips every few seconds; the filter does not.
+        flips every few seconds; the filter does not. ``proxy_areas`` (proxy address -> its room) and
+        ``doors`` are the same for every device, so the caller works them out once per cycle.
         """
         room_filter = self._room_filters.get(device.address)
         if room_filter is None:
             room_filter = self._room_filters[device.address] = RoomFilter()
-            room_filter.hours = {
-                r: [list(h) for h in hs] for r, hs in self.room_levels.saved.get(device.address, {}).items()
-            }
+            room_filter.hours = self._saved_hours(device.address)
         elif not room_filter.hours and not room_filter.levels and device.address in self.room_levels.saved:
             # Created before the saved levels had loaded: pick them up now.
-            room_filter.hours = {r: [list(h) for h in hs] for r, hs in self.room_levels.saved[device.address].items()}
+            room_filter.hours = self._saved_hours(device.address)
         # The belief is kept while the device is unheard: when it is heard again the evidence moves
         # it on within seconds, instead of falling back to the jumpy distance pick while it restarts.
-        readings = room_filter.remember(live, monotonic_time_coarse())
+        readings = room_filter.remember(live, now)
         if not readings:
             return
-        scanner_areas = {s.address: s.area_id for s in self._scanners if s.area_id}
-        scanner_areas.update({a.scanner_address: a.area_id for a in device.adverts.values() if a.area_id})
+        scanner_areas = {
+            **proxy_areas,
+            **{a.scanner_address: a.area_id for a in device.adverts.values() if a.area_id},
+        }
         candidates = set(scanner_areas.values()) | set(rooms)
         pattern = dict(match_rooms(readings, rooms).scores) if rooms else {}
-        doors = doors_by_room(self.options.get(CONF_ROOM_DOORS, []))
-        now = monotonic_time_coarse()
         evidence = room_evidence(
             readings,
             scanner_areas,
@@ -313,6 +319,10 @@ class BermudaLearningMixin:
         _LOGGER.debug("Room filter moved %s %s -> %s", device.name, device.area_name, shown)
         device.apply_area_override(shown, distance)
 
+    def _saved_hours(self, address: str) -> dict[str, list[list[float]]]:
+        """A device's saved hourly medians, copied so the filter can change its own without touching the store's."""
+        return {room: [list(hour) for hour in hours] for room, hours in self.room_levels.saved.get(address, {}).items()}
+
     def _levels_snapshot(self) -> dict[str, Any]:
         """What to save: every device's hourly medians, plus the current hour so far if it counts."""
         devices: dict[str, dict[str, list[list[float]]]] = {}
@@ -320,9 +330,8 @@ class BermudaLearningMixin:
             rooms = {r: [list(h) for h in hs] for r, hs in room_filter.hours.items()}
             for room, vals in room_filter.levels.items():
                 if len(vals) >= LEVEL_MIN and room in room_filter.level_since:
-                    ordered = sorted(vals)
                     rooms.setdefault(room, []).append(
-                        [room_filter.level_since[room], ordered[len(ordered) // 2], float(len(vals))]
+                        [room_filter.level_since[room], median_high(vals), float(len(vals))]
                     )
             if rooms:
                 devices[address] = rooms

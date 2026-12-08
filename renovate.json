@@ -16,8 +16,8 @@
     "schedule:nonOfficeHours"
   ],
   "labels": ["dependencies"],
-  "reviewers": ["foXaCe"],
-  "assignees": ["foXaCe"],
+  "reviewers": ["negative-video"],
+  "assignees": ["negative-video"],
   "prCreation": "immediate",
   "prHourlyLimit": 4,
   "prConcurrentLimit": 10,

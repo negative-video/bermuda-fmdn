@@ -1,5 +1,5 @@
 -r requirements.txt
-pytest-homeassistant-custom-component
-#==0.13.50
+# Each release of this plugin pins one Home Assistant version. The lower bound matters: without it
+# the resolver prefers the newest Home Assistant and falls back to an ancient, unusable plugin.
+pytest-homeassistant-custom-component>=0.13.375
 pre-commit
-# AJG 2024-04-07: github not completing tests due to this.

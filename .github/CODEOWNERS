@@ -1,11 +1,11 @@
 # Default owners for everything
-* @foXaCe
+* @negative-video
 
 # Custom components
-/custom_components/bermuda/ @foXaCe
+/custom_components/bermuda/ @negative-video
 
 # CI/CD
-/.github/ @foXaCe
+/.github/ @negative-video
 
 # Tests
-/tests/ @foXaCe
+/tests/ @negative-video

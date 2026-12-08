@@ -11,8 +11,8 @@ body:
         Before opening a new issue, please search existing issues — many common
         things (e.g. "my device bounces between areas") have been covered already.
 
-        Also check the [Troubleshooting page](https://github.com/foXaCe/bermuda/wiki/Troubleshooting)
-        in the Wiki (it has sub-pages, listed in the right-hand menu).
+        Also check the [Troubleshooting page](https://github.com/foXaCe/bermuda/wiki/Troubleshooting) of the upstream Bermuda
+        Wiki (it has sub-pages, listed in the right-hand menu).
 
   - type: input
     id: ha-version

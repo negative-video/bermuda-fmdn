@@ -1,19 +1,22 @@
 ![Bermuda Logo](img/logo@2x.png)
 
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=foXaCe&repository=bermuda&category=Integration)
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=negative-video&repository=bermuda-fmdn&category=Integration)
 
 # Bermuda BLE Trilateration
 
 > [!WARNING]
-> **This is an unofficial fork, and it is vibe coded.** Everything that differs from upstream was written with an
-> AI assistant for one person's home setup. It is lightly tested, comes **as is** with no support and no
-> guarantees, and may break your Home Assistant setup. Read the code and back up before using it. It is shared in
-> case it is useful to someone, or to the upstream maintainers if they want to take any of it.
+> **This is an unofficial fork, and much of it is vibe coded.** Most of what differs from upstream was written
+> with AI assistants, first for one home setup and now maintained here. It is lightly tested, comes **as is**
+> with no support and no guarantees, and may break your Home Assistant setup. Read the code and back up before
+> using it.
 
 ## What this fork changes
 
-Forked from [foXaCe/bermuda](https://github.com/foXaCe/bermuda), which is itself a fork of
-[agittins/bermuda](https://github.com/agittins/bermuda). Thanks to both. What is added here:
+This repository ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermuda-fmdn)) continues
+[slm020/bermuda-fmdn](https://github.com/slm020/bermuda-fmdn), which was forked from
+[foXaCe/bermuda](https://github.com/foXaCe/bermuda), itself a fork of
+[agittins/bermuda](https://github.com/agittins/bermuda). Thanks to all three. What this line of forks adds to
+foXaCe's Bermuda:
 
 - **Google Find Hub tags** (Pixel Buds, Chipolo, Pebblebee...) that rotate their Bluetooth address every ~15 minutes
   are followed as one device, using the [GoogleFindMy-HA](https://github.com/BSkando/GoogleFindMy-HA) key resolver
@@ -41,18 +44,13 @@ It keeps the `bermuda` domain, so it **replaces** the original rather than runni
 - (eventually) Triangulate device positions! Like, on a map. Maybe.
 
 
-[![GitHub Release][releases-shield]][releases]
 [![GitHub Activity][commits-shield]][commits]
 [![License][license-shield]](LICENSE)
 [![HomeAssistant Minimum Version][haminverbadge]][haminver]
 [![pre-commit][pre-commit-shield]][pre-commit]
-[![Black][black-shield]][black]
 [![hacs][hacsbadge]][hacs]
 [![Project Maintenance][maintenance-shield]][user_profile]
-[![Discord][discord-shield]][discord]
 [![Community Forum][forum-shield]][forum]
-
-[![GitHub Sponsors][sponsorsbadge]][sponsors]
 
 
 ## What it does:
@@ -124,8 +122,8 @@ Google account and the keys that let a tag's rotating identifier be recognised. 
 - Without GoogleFindMy-HA everything else works as before; Find Hub tags just stay unresolved
   random-MAC devices (see `fmdn` in the diagnostics download).
 
-> This fork keeps the `bermuda` domain, so remove the upstream/foXaCe Bermuda from HACS before
-> adding this one (your settings and spots are kept; they are stored by Home Assistant, not HACS).
+> This fork keeps the `bermuda` domain, so remove any other Bermuda (agittins, foXaCe or slm020) from HACS
+> before adding this one (your settings and spots are kept; they are stored by Home Assistant, not HACS).
 
 ## Finding your devices among the neighbours'
 
@@ -224,14 +222,14 @@ depend on the distance calibration.
 
 - Some bluetooth BLE devices you want to track. Phones, smart watches, beacon tiles, thermometers etc.
 
-- Bermuda! I strongly recommend installing Bermuda via HACS:
-  [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=foXaCe&repository=bermuda&category=Integration)
+- Bermuda! Install this fork via HACS as a custom repository (see [Installation](#installation)):
+  [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=negative-video&repository=bermuda-fmdn&category=Integration)
 
 ## Documentation and help
 
-[The Wiki](https://github.com/foXaCe/bermuda/wiki/) is the primary and official source of information for setting up Bermuda.
+[The upstream Wiki](https://github.com/foXaCe/bermuda/wiki/) is the primary source of information for setting up Bermuda. It describes upstream, so the features this fork adds are only documented in this README.
 
-[Discussions](https://github.com/foXaCe/bermuda/discussions/) contain both official and user-contributed guides, how-tos and general Q&A.
+[Upstream Discussions](https://github.com/foXaCe/bermuda/discussions/) contain both official and user-contributed guides, how-tos and general Q&A. For problems with this fork, open an [issue here](https://github.com/negative-video/bermuda-fmdn/issues) rather than upstream.
 
 [HA Community Thread for Bermuda](https://community.home-assistant.io/t/bermuda-bluetooth-ble-room-presence-and-tracking-custom-integration/625780/1) contains a *wealth* of information from and for users of Bermuda, and is where many folk first ask for assistance in setting up.
 
@@ -414,7 +412,7 @@ automation:
 
 ## FAQ
 
-See [The FAQ](https://github.com/foXaCe/bermuda/wiki/FAQ) in the Wiki!
+See [The FAQ](https://github.com/foXaCe/bermuda/wiki/FAQ) in the upstream Wiki!
 
 ## Hacking tips
 
@@ -462,10 +460,12 @@ a fair amount of ESPresense's wheel.
 
 ## Installation
 
-You can install Bermuda by opening HACS on your Home Assistant instance and searching for "Bermuda".
-Alternatively you can click the button below to be automatically redirected.
+This fork is not in the HACS default list (searching HACS for "Bermuda" finds the original, not this fork).
+Add it as a custom repository: in HACS open the three-dot menu, choose **Custom repositories**, enter
+`https://github.com/negative-video/bermuda-fmdn` with type **Integration**, then install it. Or click the button below to
+be taken straight there.
 
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=foXaCe&repository=bermuda&category=Integration)
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=negative-video&repository=bermuda-fmdn&category=Integration)
 
 You should now be able to add the `Bermuda BLE Trilateration` integration. Once you have done that,
 you need to restart Home Assistant, then in `Settings`, `Devices & Services` choose `Add Integration`
@@ -506,6 +506,11 @@ If you want to contribute to this please read the [Contribution guidelines](CONT
 
 ## Credits
 
+Bermuda was created by [@agittins](https://github.com/agittins) and is maintained upstream by
+[@foXaCe](https://github.com/foXaCe) ([sponsor](https://github.com/sponsors/foXaCe)). The Google Find Hub
+support, room learning, Places and guided calibration in this fork were first built by
+[@slm020](https://github.com/slm020).
+
 This project was generated from [@oncleben31](https://github.com/oncleben31)'s [Home Assistant Custom Component Cookiecutter](https://github.com/oncleben31/cookiecutter-homeassistant-custom-component) template.
 
 Code template was mainly taken from [@Ludeeus](https://github.com/ludeeus)'s [integration_blueprint][integration_blueprint] template
@@ -515,36 +520,26 @@ Code template was mainly taken from [@Ludeeus](https://github.com/ludeeus)'s [in
 
 [integration_blueprint]: https://github.com/custom-components/integration_blueprint
 
-[black]: https://github.com/psf/black
-[black-shield]: https://img.shields.io/badge/code%20style-black-000000.svg?style=for-the-badge
 
-
-[commits-shield]: https://img.shields.io/github/commit-activity/y/foXaCe/bermuda.svg?style=for-the-badge
-[commits]: https://github.com/foXaCe/bermuda/commits/main
+[commits-shield]: https://img.shields.io/github/commit-activity/y/negative-video/bermuda-fmdn.svg?style=for-the-badge
+[commits]: https://github.com/negative-video/bermuda-fmdn/commits/HEAD
 
 [hacs]: https://hacs.xyz
-[hacsbadge]: https://img.shields.io/badge/HACS-Default-green.svg?style=for-the-badge
+[hacsbadge]: https://img.shields.io/badge/HACS-Custom-orange.svg?style=for-the-badge
 
-[haminver]: https://github.com/foXaCe/bermuda/commits/main/hacs.json
-[haminverbadge]: https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fgithub.com%2FfoXaCe%2Fbermuda%2Fraw%2Fmain%2Fhacs.json&query=%24.homeassistant&style=for-the-badge&logo=homeassistant&logoColor=%2311BDF2&label=Minimum%20HA%20Version
+[haminver]: https://github.com/negative-video/bermuda-fmdn/blob/HEAD/hacs.json
+[haminverbadge]: https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fgithub.com%2Fnegative-video%2Fbermuda-fmdn%2Fraw%2FHEAD%2Fhacs.json&query=%24.homeassistant&style=for-the-badge&logo=homeassistant&logoColor=%2311BDF2&label=Minimum%20HA%20Version
 
-[discord]: https://discord.gg/Qa5fW2R
-[discord-shield]: https://img.shields.io/discord/330944238910963714.svg?style=for-the-badge
 
-[exampleimg]: example.png
 [forum-shield]: https://img.shields.io/badge/community-forum-brightgreen.svg?style=for-the-badge
 [forum]: https://community.home-assistant.io/
 
-[license-shield]: https://img.shields.io/github/license/foXaCe/bermuda.svg?style=for-the-badge
-[maintenance-shield]: https://img.shields.io/badge/maintainer-%40foXaCe-blue.svg?style=for-the-badge
+[license-shield]: https://img.shields.io/github/license/negative-video/bermuda-fmdn.svg?style=for-the-badge
+[maintenance-shield]: https://img.shields.io/badge/maintainer-%40negative--video-blue.svg?style=for-the-badge
 
 
 [pre-commit]: https://github.com/pre-commit/pre-commit
 [pre-commit-shield]: https://img.shields.io/badge/pre--commit-enabled-brightgreen?style=for-the-badge
 
-[sponsorsbadge]: https://img.shields.io/github/sponsors/foXaCe?style=for-the-badge&label=GitHub%20Sponsors&color=green
-[sponsors]: https://github.com/sponsors/foXaCe
 
-[releases-shield]: https://img.shields.io/github/release/foXaCe/bermuda.svg?style=for-the-badge
-[releases]: https://github.com/foXaCe/bermuda/releases
-[user_profile]: https://github.com/foXaCe
+[user_profile]: https://github.com/negative-video
