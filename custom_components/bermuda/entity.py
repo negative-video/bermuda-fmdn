@@ -155,18 +155,13 @@ class BermudaEntity(CoordinatorEntity[BermudaDataUpdateCoordinator]):
             if devreg is not None and devreg.identifiers:
                 # Home Assistant is replacing "via_device" (the parent's identifier) with
                 # "via_device_id" (its registry id); older versions only know the former.
-                parent: dict[str, Any] = (
-                    {"via_device_id": devreg.id}
-                    if "via_device_id" in dr.DeviceInfo.__annotations__
-                    else {"via_device": min(devreg.identifiers)}
-                )
-                return cast(
-                    "dr.DeviceInfo",
-                    {
-                        "identifiers": {(domain_name, cast("str", self._device.unique_id))},
-                        "name": self._device.name,
-                        **parent,
-                    },
+                # Built by calling DeviceInfo, which is right both where it is a TypedDict
+                # (up to 2026.11) and where it is a dataclass (2026.12 on).
+                identifiers = {(domain_name, cast("str", self._device.unique_id))}
+                if "via_device_id" in dr.DeviceInfo.__annotations__:
+                    return dr.DeviceInfo(identifiers=identifiers, name=self._device.name, via_device_id=devreg.id)
+                return dr.DeviceInfo(  # type: ignore[typeddict-unknown-key]
+                    identifiers=identifiers, name=self._device.name, via_device=min(devreg.identifiers)
                 )
         else:
             connections = {(dr.CONNECTION_BLUETOOTH, self._device.address.upper())}

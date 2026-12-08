@@ -9,6 +9,14 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.4.1] (2026-12-07)
+
+### Fixed
+
+* The link from a Google Find Hub tag to its Google device is built the way Home Assistant 2026.12 expects
+  (device info is no longer a plain dictionary there). 0.4.0 still worked, through a path Home Assistant keeps
+  for older integrations.
+
 ## [0.4.0] (2026-12-07)
 
 ### Added
