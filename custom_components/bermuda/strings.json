@@ -745,6 +745,10 @@
       "name": "Map",
       "description": "Returns the map: where each proxy sits on the plan, where each tracked device is (with its error radius), and the proxy-to-proxy distances the plan was drawn from."
     },
+    "reception": {
+      "name": "Reception",
+      "description": "Returns how often each proxy hears each tracked device over the last quarter of an hour: how often the device advertises, the share of those adverts each proxy heard and how strongly. For each proxy it says whether it seems to listen all the time or only part of the time (a short scan window in its ESPHome settings, or Wi-Fi on the same radio), which makes slowly advertising tags hard to place."
+    },
     "pin_proxy": {
       "name": "Pin a proxy on the map",
       "description": "Gives a proxy real coordinates in metres. With one pin the plan is moved; with two it is also turned and scaled; with three or more it is un-mirrored too. Pin every proxy and the plan is exactly what you measured.",

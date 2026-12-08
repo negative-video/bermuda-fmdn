@@ -26,6 +26,11 @@ walls and rooms read from a room-scanning app's export (see ``map_walls``). One 
 floor; each of its floors is paired with a Home Assistant floor, by its room names unless the user
 says otherwise.
 
+**Proxies that hear nothing.** A placed proxy that is listening and does not hear a device also
+says where it is not (``_map_silent``, see ``position.Silent``). How much that is worth rests on
+how often each proxy hears each tracked device (``reception``), which the ``reception`` action
+also reports: it shows a proxy that listens only part of the time.
+
 Nothing here changes a device's Area: the room logic stays in charge of rooms, and the map is an
 extra. Until the proxies have heard enough to be placed (or been pinned), devices simply have
 no position.
@@ -47,6 +52,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
 from .const import (
+    CONF_ATTENUATION,
     CONF_MAP_BACKGROUND,
     CONF_MAP_FLOOR_BACKGROUNDS,
     CONF_MAP_FLOOR_HEIGHT,
@@ -54,14 +60,19 @@ from .const import (
     CONF_MAP_PINS,
     CONF_MAP_PLACED,
     CONF_MAP_WALLS,
+    CONF_REF_POWER,
+    CONF_RSSI_OFFSETS,
     DEFAULT_MAP_FLOOR_HEIGHT,
     DOMAIN,
+    METADEVICE_FMDN_DEVICE,
 )
 from .coordinator_map_known import BermudaMapKnownMixin
 from .map_background import Background, BackgroundError, background_setting, load_background
 from .map_layout import MIN_SEPARATION, PairDistances, apply_pins, lay_out
 from .map_walls import ScannedFloor, WallsError, check_size, load_walls, match_floor, matched_rooms, parse_fml, plain
-from .position import Fix, PositionTracker, Reading
+from .position import SILENT_SURE, Fix, PositionTracker, Reading, Silent
+from .reception import ReceptionLog
+from .util import rssi_to_metres
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -89,6 +100,15 @@ UPLOADED = "uploaded:"  # how a scan's saved path starts when the file was uploa
 UPLOAD_FILE = "bermuda.scanned_floor_plan.fml"  # that copy, in Home Assistant's .storage folder
 LOCATE_EVERY = 2.0  # seconds between two fixes of the same device
 LOCATE_BUDGET = 0.03  # seconds a cycle may spend on fixes; devices left over go first next cycle
+ALIVE_SECONDS = 30.0  # a proxy that has reported nothing at all for this long may be offline: its silence says nothing
+SILENT_LEAST = 0.2  # a proxy this unsure it would have heard the device is left out of the fix
+FLOOR_EVERY = 60.0  # seconds between working out the weakest signal each proxy still reports
+FLOOR_DBM = -95.0  # that weakest signal, until a proxy has reported enough to show its own
+FLOOR_MIN_ADVERTS = 10  # devices a proxy must be hearing before its own weakest signal is believed
+FLOOR_LOWEST, FLOOR_HIGHEST = -100.0, -85.0  # dBm: what a proxy's weakest signal may come out as
+REACH_MIN, REACH_MAX = 1.0, 40.0  # metres: what a proxy's reach for a device may come out as
+FIND_HUB_EVERY = 2.0  # seconds: a Google Find Hub tag advertises at least this often
+RECEPTION_TRIM_EVERY = 60.0  # seconds between clearing old hearings out of the reception log
 
 
 class BermudaMapMixin(BermudaMapKnownMixin):
@@ -136,6 +156,10 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         self._map_plan_next = 0.0
         self._map_located: dict[str, float] = {}  # device address -> when its position was last worked out
         self._map_slots: dict[str, int] = {}  # device address -> its colour on the picture, kept while running
+        self.reception = ReceptionLog()  # how often each proxy hears each tracked device
+        self._reception_trim_next = 0.0
+        self._map_floors: dict[str, float] = {}  # proxy address -> the weakest signal (dBm) it still reports
+        self._map_floors_next = 0.0
         self._known_init(hass)
         entry.async_create_background_task(hass, self._map_load(), "Load Bermuda map", eager_start=True)
 
@@ -143,6 +167,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         number = vol.Coerce(float)
         services = [
             ("map", self.service_map, vol.Schema({}), SupportsResponse.ONLY),
+            ("reception", self.service_reception, vol.Schema({}), SupportsResponse.ONLY),
             (
                 "pin_proxy",
                 self.service_pin_proxy,
@@ -534,6 +559,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             self._map_plan_next = now + PLAN_EVERY
             self._map_draw_plan()
         self._known_sample(now)
+        self._reception_note(now)
         self._map_locate(now)
 
     def _map_heard(self, device: BermudaDevice, now: float) -> list[BermudaAdvert]:
@@ -626,6 +652,72 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             readings.append(Reading(place[0], place[1], cast("float", advert.rssi_distance), rise, other_floor))
         return readings
 
+    def _reception_note(self, now: float) -> None:
+        """Log which proxies heard which tracked devices this cycle, and now and then each proxy's weakest signal."""
+        proxies = {scanner.address for scanner in self._scanners}
+        tracked = set()
+        for device in self.devices.values():
+            if not device.create_sensor or device.is_scanner:
+                continue
+            tracked.add(device.address)
+            at_most = FIND_HUB_EVERY if METADEVICE_FMDN_DEVICE in device.metadevice_type else None
+            for advert in device.adverts.values():
+                if advert.scanner_address in proxies and advert.stamp:
+                    self.reception.note(device.address, advert.scanner_address, advert.stamp, advert.rssi, at_most)
+        if now >= self._reception_trim_next:
+            self._reception_trim_next = now + RECEPTION_TRIM_EVERY
+            self.reception.trim(now, tracked)
+        if now >= self._map_floors_next:
+            self._map_floors_next = now + FLOOR_EVERY
+            levels: dict[str, list[float]] = {}
+            for device in self.devices.values():
+                for advert in device.adverts.values():
+                    if advert.rssi is not None and now - (advert.stamp or 0.0) <= FLOOR_EVERY:
+                        levels.setdefault(advert.scanner_address, []).append(advert.rssi)
+            # The weakest tenth of what a proxy hears right now is about where it stops hearing.
+            self._map_floors = {
+                proxy: min(max(sorted(heard)[len(heard) // 10], FLOOR_LOWEST), FLOOR_HIGHEST)
+                for proxy, heard in levels.items()
+                if len(heard) >= FLOOR_MIN_ADVERTS
+            }
+
+    def _map_silent(self, device: BermudaDevice, now: float) -> list[Silent]:
+        """
+        The placed proxies that are listening and do not hear a device, as the solver wants them.
+
+        Left out: a proxy that has reported nothing at all lately (it may be offline), one on
+        another floor (how far it hears through a ceiling is anyone's guess), and one that may
+        simply have missed the device's adverts so far (see ``reception``). A proxy's reach for
+        the device is the distance at which the device would be as weak as the weakest signal
+        that proxy still reports, by the same sum that turns a reading into metres.
+        """
+        heard = {advert.scanner_address for advert in self._map_heard(device, now)}
+        if not heard:
+            return []
+        ref_power = device.ref_power or self.options.get(CONF_REF_POWER)
+        attenuation = self.options.get(CONF_ATTENUATION)
+        offsets = self.options.get(CONF_RSSI_OFFSETS) or {}
+        silent = []
+        for scanner in self._scanners:
+            place = self.map_plan.get(scanner.address)
+            if place is None or scanner.address in heard or now - scanner.last_seen > ALIVE_SECONDS:
+                continue
+            if (
+                scanner.floor_level is not None
+                and device.floor_level is not None
+                and scanner.floor_level != device.floor_level
+            ):
+                continue
+            sure = min(self.reception.chance_heard(device.address, scanner.address, now), SILENT_SURE)
+            if sure < SILENT_LEAST:
+                continue
+            weakest = self._map_floors.get(scanner.address, FLOOR_DBM) + offsets.get(scanner.address, 0)
+            reach = rssi_to_metres(weakest, ref_power, attenuation)
+            if reach is None:
+                continue
+            silent.append(Silent(place[0], place[1], min(max(reach, REACH_MIN), REACH_MAX), sure))
+        return silent
+
     def _map_locate(self, now: float) -> None:
         """
         Work out where each tracked device is on the plan.
@@ -645,7 +737,9 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             if now - self._map_located[device.address] < LOCATE_EVERY:
                 break
             self._map_located[device.address] = now
-            self._map_trackers[device.address].update(self._map_readings(device, now), now)
+            self._map_trackers[device.address].update(
+                self._map_readings(device, now), now, self._map_silent(device, now)
+            )
             if perf_counter() - started > LOCATE_BUDGET:
                 break  # at least one each cycle, however slow the machine
         self.map_fixes = {
@@ -698,6 +792,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
                     "error": round(fix.error, 2),
                     "slot": self._map_slots.setdefault(address, len(self._map_slots)),
                     "proxies": fix.proxies,
+                    "silent": fix.silent,  # listening proxies that did not hear it, taken into account
                     "misfit": fix.misfit,
                     "either_side": fix.ambiguous,  # two places fit equally well; this one is between them
                 }
@@ -872,6 +967,9 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             "proxies_pinned": len(self.map_pins()),
             "pairs_measured": len(self.map_pairs.samples),
             "devices_located": len(self.map_fixes),
+            "proxies_listening_part_time": sum(
+                1 for proxy in self.reception.report(0.0)["proxies"].values() if proxy["part_time"]
+            ),
             "background": self.map_background is not None,
             "background_problem": self.map_background_problem,
             "floors": len(self.map_floors()),
@@ -895,6 +993,57 @@ class BermudaMapMixin(BermudaMapKnownMixin):
     async def service_map(self, call: ServiceCall) -> ServiceResponse:
         """Return the plan: each proxy's place, each tracked device's position, and the distances behind it."""
         return cast("ServiceResponse", self.map_snapshot())
+
+    def reception_snapshot(self) -> dict[str, Any]:
+        """
+        How often each proxy hears each tracked device, for the ``reception`` action.
+
+        ``proxies``: for each, the share of adverts it hears from devices that are loud at it and
+        advertise slowly (``share``, with how many such ``devices`` it rests on) and what that
+        says (``listening``). ``devices``: for each, how often it advertises (``every``, seconds)
+        and what each proxy made of it over the last quarter of an hour.
+        """
+        report = self.reception.report(monotonic_time_coarse())
+
+        def named(address: str) -> dict[str, Any]:
+            device = self.devices.get(address)
+            return {"address": address, "name": device.name if device is not None else address}
+
+        proxies = []
+        for scanner in self._scanners:
+            # A proxy that hears no tracked device at all is listed too, with nothing to say about it.
+            entry = report["proxies"].get(scanner.address, {"share": None, "devices": 0, "part_time": False})
+            listening = None
+            if entry["share"] is not None:
+                listening = "part of the time" if entry["part_time"] else "all the time"
+            proxies.append(
+                {
+                    **named(scanner.address),
+                    "area": scanner.area_name,
+                    "share": entry["share"],
+                    "devices": entry["devices"],
+                    "listening": listening,
+                }
+            )
+        devices = [
+            {
+                **named(address),
+                "every": entry["every"],
+                "proxies": sorted(
+                    ({**named(proxy), **heard} for proxy, heard in entry["proxies"].items()),
+                    key=lambda one: one["name"],
+                ),
+            }
+            for address, entry in report["devices"].items()
+        ]
+        return {
+            "proxies": sorted(proxies, key=lambda one: one["name"]),
+            "devices": sorted(devices, key=lambda one: one["name"]),
+        }
+
+    async def service_reception(self, call: ServiceCall) -> ServiceResponse:
+        """Return how often each proxy hears each tracked device."""
+        return cast("ServiceResponse", self.reception_snapshot())
 
     async def service_pin_proxy(self, call: ServiceCall) -> ServiceResponse:
         """Give a proxy real coordinates (metres); the plan is moved, turned and scaled to match the pins."""

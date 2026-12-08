@@ -763,6 +763,10 @@
       },
       "name": "Pin a proxy on the map"
     },
+    "reception": {
+      "description": "Returns how often each proxy hears each tracked device over the last quarter of an hour: how often the device advertises, the share of those adverts each proxy heard and how strongly. For each proxy it says whether it seems to listen all the time or only part of the time (a short scan window in its ESPHome settings, or Wi-Fi on the same radio), which makes slowly advertising tags hard to place.",
+      "name": "Reception"
+    },
     "remove_location": {
       "description": "Delete a saved place by name. Places belong to the house, so the device is not needed.",
       "fields": {

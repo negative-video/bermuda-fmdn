@@ -9,6 +9,26 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.6.8] (2026-12-08)
+
+### Added
+
+- **`bermuda.reception`: see how often each proxy really hears each device.** A proxy does not listen all the
+  time (ESPHome's default is 30 ms in every 320 ms, and Wi-Fi takes its share of the radio). A phone advertises
+  often enough for that not to matter; a Find Hub tag advertises every two seconds, so a proxy listening a tenth
+  of the time hears it once in twenty seconds. The action lists, for each tracked device, how often it advertises
+  and what share of those adverts each proxy heard over the last quarter of an hour, and says of each proxy
+  whether it seems to listen all the time or only part of the time. Nothing is added to the recorder: it is an
+  action with a response, and one number in the diagnostics download.
+- **A proxy that hears nothing now helps place a device.** A listening proxy that does not hear a device is
+  probably not near it. Where two places fitted the readings equally well (either side of a row of proxies), a
+  silent proxy on one side now settles it, instead of the device being drawn between the two. It is weak evidence
+  and is weighed as such: less than any real reading, nothing at all when the readings disagree among themselves,
+  and only as far as that proxy could be expected to have heard the device by now, which is what the reception
+  figures above are for. How loud the device is does not come into it: the silent proxy is compared with the
+  proxies that do hear the device. Proxies on another floor and proxies that have gone quiet altogether are left
+  out. Mostly a help for quiet tags; `silent` in the `bermuda.map` response says how many proxies it rested on.
+
 ## [0.6.7] (2026-12-08)
 
 ### Added

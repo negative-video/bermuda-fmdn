@@ -384,6 +384,25 @@ between them with a circle that reaches both, rather than picking one and being 
 Such positions are marked `either_side` in the `bermuda.map` response. Once a proxy off the row has heard the
 device and settled which side it is on, it is kept there while it moves.
 
+**A proxy that hears nothing says something too.** A proxy that is listening and does not hear a device is
+probably not near it. With two proxies in a row that hear a tag and a third off to one side that does not, the tag
+is on the other side, and Bermuda now places it there. It is weak evidence and treated as such: it counts for less
+than any real reading, for nothing when the readings disagree among themselves, and only as far as the proxy can be
+expected to have heard the device by now (see `bermuda.reception` below). A proxy on another floor, or one that
+has gone quiet altogether, is left out. It mostly helps quiet tags; a phone is loud enough to be heard from
+anywhere in most homes, so a proxy not hearing it says little about where it is. The `silent` number for a device
+in the `bermuda.map` response is how many such proxies were taken into account.
+
+**Is a proxy listening all the time?** A proxy does not: on ESPHome's default scan settings it listens for 30 ms
+in every 320 ms, and one on Wi-Fi shares its radio with that. A phone advertises many times a second, so that hardly
+matters. A Google Find Hub tag advertises every two seconds, and a proxy listening a tenth of the time hears it
+about once in twenty seconds, too rarely to place it well. The `bermuda.reception` action shows, for each tracked
+device, how often it advertises and what share of those adverts each proxy heard over the last quarter of an hour,
+and says of each proxy whether it seems to be listening `all the time` or `part of the time`. For a proxy that
+listens part of the time, a longer scan `window` in its ESPHome `esp32_ble_tracker` settings (up to its
+`interval`) is the thing to try; ESPHome advises against that on boards that run hot or have a weak Wi-Fi signal,
+and Ethernet proxies are the ones that can listen all the time at no cost.
+
 If the picture says *"The proxies measure as one straight line"*, the distances between your proxies do not form a
 triangle (common with three proxies and a floor in the way). Pin them to give the map its shape. More proxies help
 far more than tuning: one in each room you care about, and not all in a row.
@@ -524,6 +543,7 @@ Every setting that matters can be driven without the menus, so automations, Assi
 | Action | What it does |
 |---|---|
 | `bermuda.map` | The map as data: proxies, device positions with error radius, measured distances. |
+| `bermuda.reception` | How often each proxy hears each tracked device, and whether a proxy is listening only part of the time. |
 | `bermuda.pin_proxy` · `unpin_proxy` · `flip_map` · `reset_map` | Fit [the map](#the-map) to your home, or measure it afresh. |
 | `bermuda.set_map_background` | Draw the map on your floor plan image, or remove it. With `floor`, the image is for that floor's own map. |
 | `bermuda.set_map_walls` | Draw each floor's map on a [scanned floor plan](#a-scanned-floor-plan) (an FML export), or remove it. |

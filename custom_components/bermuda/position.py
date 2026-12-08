@@ -28,6 +28,20 @@ from its mirror image on the other side of the row. Rather than pick a side at r
 tries several starting points, and when the best answer's mirror image fits as well as it does,
 the position reported is the point between the two with a radius that covers both.
 
+**Proxies that hear nothing.** A proxy that is listening and does not hear the device says
+something too: the device is probably not close to it. Each such proxy (``Silent``) makes the
+places within its reach less likely, by no more than how sure one can be that it would have
+heard the device there (a quiet tag is missed often, a proxy that listens only part of the time
+misses more). With a row of proxies this is often what tells the two sides of the row apart.
+It only ever counts for a little: one real reading outweighs it.
+
+A proxy's reach depends on how loud the device is, which is not known. So the reach is not used
+as a number of metres: it is used against the proxies that do hear the device. If a proxy hears
+the device 15 dB above the weakest signal the silent proxy still reports, the silent proxy must
+be about three times as far from the device as that one is, however loud the device. And when
+the readings contradict each other, the distances are off for a reason the fit does not know,
+and the reach with them: silence then counts for less, or nothing.
+
 **Steadying.** Each new fix starts from the previous one: the device cannot have moved further
 than a person walks in the time since, so the previous position counts as one more (soft)
 measurement. That removes most of the second-to-second jitter and keeps the answer on the right
@@ -39,7 +53,7 @@ Pure maths, no Home Assistant imports.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from statistics import median
 from typing import TYPE_CHECKING
 
@@ -68,6 +82,16 @@ NEAR_STARTS = 3  # ...and from this many of the nearest proxies themselves
 SAME_PLACE = 0.25  # m: two answers closer than this are the same answer
 AMBIGUOUS_COST = 1.0  # a mirror image fitting this nearly as well cannot be told from the answer itself
 FORGET_SECONDS = 120.0  # an old fix says nothing about where the device is after this long unheard
+# A proxy's reach is only roughly known (walls, how the device is held), so its edge is this many
+# times softer than a reading's scatter: at the reach itself the proxy is taken to hear half the time.
+SILENT_SIGMA = 1.5  # multiplies RATIO_SIGMA
+# However long a proxy has heard nothing, it is never taken to be surer than this that it would
+# have heard a device well inside its reach. That caps what silence can cost a place at about
+# what a reading 1.8 scatters off costs, so silence breaks ties and never overrules readings.
+SILENT_SURE = 0.8
+# Silence counts in full while the readings agree with each other this well (see Fix.misfit),
+# and not at all once they disagree this badly; in between, in proportion.
+SILENT_MISFIT_FINE, SILENT_MISFIT_MOST = 0.4, 0.8
 
 
 @dataclass(frozen=True)
@@ -82,6 +106,18 @@ class Reading:
 
 
 @dataclass(frozen=True)
+class Silent:
+    """A proxy that is listening but does not hear the device."""
+
+    x: float  # the proxy's place on the plan, metres
+    y: float
+    # metres: how far away this proxy stops hearing the device, by the same sum that gave the readings their metres
+    reach: float
+    sure: float = SILENT_SURE  # how likely it would have heard the device by now if it were well within reach
+    dz: float = 0.0  # height difference between the proxy and the device's floor, metres
+
+
+@dataclass(frozen=True)
 class Fix:
     """A position on the plan with how sure it is."""
 
@@ -93,6 +129,7 @@ class Fix:
     # When two places fit equally well, (x, y) is the point between them, the error reaches both,
     # and this is one of the two (the other is the same distance away on the opposite side).
     side: tuple[float, float] | None = None
+    silent: int = 0  # how many listening proxies that did not hear it were taken into account
 
     @property
     def ambiguous(self) -> bool:
@@ -104,7 +141,7 @@ def _sigma(reading: Reading) -> float:
     return RATIO_SIGMA * (OTHER_FLOOR_SIGMA if reading.other_floor else 1.0)
 
 
-def _range(reading: Reading, x: float, y: float) -> float:
+def _range(reading: Reading | Silent, x: float, y: float) -> float:
     """Straight-line distance from a proxy to a point on the device's floor (never quite zero)."""
     return math.sqrt((x - reading.x) ** 2 + (y - reading.y) ** 2 + reading.dz**2 + CORE_METRES**2)
 
@@ -132,11 +169,46 @@ def _loss(residual: float) -> float:
     return WALL_KNEE * (2 * residual - WALL_KNEE)
 
 
+def _silence(
+    silent: Silent, x: float, y: float, readings: Sequence[Reading] = (), distances: Sequence[float] = ()
+) -> tuple[float, float, float, float]:
+    """
+    What one listening proxy's silence says about a point: (cost, pull, slope along x, slope along y).
+
+    The proxy would be hearing a device at this point with a chance that falls from ``sure`` well
+    inside its reach to nothing well outside it (a smooth edge, as the reach is only roughly known).
+    The cost is how unlikely its silence then is, on the same scale as a reading's squared miss.
+    ``pull`` and the slopes are what the fit needs to move away from the proxy.
+
+    The reach is stretched or shrunk by how much nearer or farther this point is from the proxies
+    that hear the device than they measured: a point nearer to them than they say means a quieter
+    device, which the silent proxy loses sooner too. That makes the comparison one of signal
+    strengths between proxies, which does not depend on how loud the device is.
+    """
+    rng = _range(silent, x, y)
+    inside = math.log(silent.reach / rng)  # positive = within reach
+    sx, sy = -(x - silent.x) / rng**2, -(y - silent.y) / rng**2
+    total = sum(1.0 / _sigma(r) ** 2 for r in readings)
+    for r, d in zip(readings, distances, strict=True):
+        share = 1.0 / (_sigma(r) ** 2 * total)
+        near = _range(r, x, y)
+        inside -= share * math.log(d / near)
+        sx += share * (x - r.x) / near**2
+        sy += share * (y - r.y) / near**2
+    sigma = RATIO_SIGMA * SILENT_SIGMA
+    inside /= sigma
+    sure = min(max(silent.sure, 0.0), SILENT_SURE)
+    miss = 1.0 - sure * 0.5 * (1.0 + math.erf(inside / math.sqrt(2.0)))
+    pull = sure * math.exp(-0.5 * inside * inside) / (math.sqrt(2.0 * math.pi) * miss)
+    return -2.0 * math.log(miss), pull, sx / sigma, sy / sigma
+
+
 def _fit(
     readings: Sequence[Reading],
     distances: Sequence[float],
     prior: tuple[float, float, float],
     start: tuple[float, float],
+    silent: Sequence[Silent] = (),
 ) -> tuple[float, float, float, float, float]:
     """Best point from one start: returns (x, y, total cost, cost of the readings alone, error radius)."""
     prior_x, prior_y, prior_sigma = prior
@@ -145,9 +217,14 @@ def _fit(
     def residuals(px: float, py: float) -> list[float]:
         return [math.log(d / _range(r, px, py)) / _sigma(r) for r, d in zip(readings, distances, strict=True)]
 
+    def silence_at(px: float, py: float) -> float:
+        return sum(_silence(s, px, py, readings, distances)[0] for s in silent)
+
     def cost_at(px: float, py: float) -> float:
-        return ((px - prior_x) ** 2 + (py - prior_y) ** 2) / prior_sigma**2 + sum(
-            _loss(res) for res in residuals(px, py)
+        return (
+            ((px - prior_x) ** 2 + (py - prior_y) ** 2) / prior_sigma**2
+            + sum(_loss(res) for res in residuals(px, py))
+            + silence_at(px, py)
         )
 
     def normal_equations(px: float, py: float) -> tuple[float, float, float, float, float]:
@@ -167,6 +244,13 @@ def _fit(
             c += weight * jy * jy
             gx += weight * jx * res
             gy += weight * jy * res
+        for s in silent:
+            _cost, pull, sx, sy = _silence(s, px, py, readings, distances)
+            a += pull * pull * sx * sx
+            b += pull * pull * sx * sy
+            c += pull * pull * sy * sy
+            gx += pull * sx
+            gy += pull * sy
         return a, b, c, gx, gy
 
     cost = cost_at(x, y)
@@ -194,7 +278,7 @@ def _fit(
     a, b, c, _gx, _gy = normal_equations(x, y)
     # How far off the geometry allows: the trace of the inverse matrix.
     spread = math.sqrt((a + c) / (a * c - b * b))
-    data_cost = cost - ((x - prior_x) ** 2 + (y - prior_y) ** 2) / prior_sigma**2
+    data_cost = cost - ((x - prior_x) ** 2 + (y - prior_y) ** 2) / prior_sigma**2 - silence_at(x, y)
     return x, y, cost, data_cost, spread
 
 
@@ -241,6 +325,37 @@ def solve_position(
     prior: tuple[float, float, float] | None = None,
     *,
     other: tuple[float, float] | None = None,
+    silent: Sequence[Silent] = (),
+) -> Fix | None:
+    """
+    The point that best fits the proxies' distances, or None when there are no readings.
+
+    See :func:`_solve` for ``prior`` and ``other``. ``silent`` is the proxies that are listening
+    and do not hear the device: places within their reach become less likely (see :class:`Silent`).
+    They never make a position on their own, and they count for less the worse the readings agree
+    with each other (SILENT_MISFIT_FINE to SILENT_MISFIT_MOST): the position is first worked out
+    from the readings alone to see.
+    """
+    fix = _solve(readings, prior, other)
+    if fix is None or not silent:
+        return fix
+    trust = (SILENT_MISFIT_MOST - fix.misfit) / (SILENT_MISFIT_MOST - SILENT_MISFIT_FINE)
+    trust = min(max(trust, 0.0), 1.0)
+    silent = [
+        replace(s, sure=min(s.sure, SILENT_SURE) * trust)
+        for s in silent
+        if s.sure > 0 and s.reach > 0 and math.isfinite(s.reach)
+    ]
+    if trust <= 0 or not silent:
+        return fix
+    return _solve(readings, prior, other, silent)
+
+
+def _solve(
+    readings: Sequence[Reading],
+    prior: tuple[float, float, float] | None,
+    other: tuple[float, float] | None,
+    silent: Sequence[Silent] = (),
 ) -> Fix | None:
     """
     The point that best fits the proxies' distances, or None when there are no readings.
@@ -252,6 +367,8 @@ def solve_position(
     ``other`` is for an earlier fix that was between two equally good places: pass one of the two
     as the prior and the second here. Each is then followed up on its own, and the device is only
     put on one side when the readings make that side clearly the better fit, never by chance.
+
+    ``silent``: see :func:`solve_position`, which is what to call.
     """
     readings = [r for r in readings if r.distance > 0 and math.isfinite(r.distance)]
     if not readings:
@@ -269,7 +386,7 @@ def solve_position(
         start = (prior[0], prior[1])
 
     x, y, cost, data_cost, spread = min(
-        (_fit(readings, distances, prior, point) for point in _starts(readings, distances, start)),
+        (_fit(readings, distances, prior, point, silent) for point in _starts(readings, distances, start)),
         key=lambda fit: fit[2],
     )
     if len(readings) >= SCALE_MIN_PROXIES:
@@ -281,16 +398,19 @@ def solve_position(
         factor = sum(w * m for w, m in zip(weights, miss, strict=True)) / (sum(weights) + 1.0 / SCALE_SIGMA**2)
         factor = min(max(factor, -SCALE_LIMIT), SCALE_LIMIT)
         distances = [d / math.exp(factor) for d in distances]
-        x, y, cost, data_cost, spread = _fit(readings, distances, prior, (x, y))
+        # A reach is in the same metres as the distances, so it is corrected with them.
+        silent = [replace(s, reach=s.reach / math.exp(factor)) for s in silent]
+        x, y, cost, data_cost, spread = _fit(readings, distances, prior, (x, y), silent)
     # Is there a second place that fits as well? Either the mirror image of the answer in the line
     # of proxies, or what the other of two earlier candidates has become.
     mirror = _mirror(readings, x, y)
     if other is None:
-        rival = _fit(readings, distances, prior, mirror)
+        rival = _fit(readings, distances, prior, mirror, silent)
     else:
         rival_prior = (other[0], other[1], prior[2])
         rival = min(
-            (_fit(readings, distances, rival_prior, point) for point in (other, mirror)), key=lambda fit: fit[2]
+            (_fit(readings, distances, rival_prior, point, silent) for point in (other, mirror)),
+            key=lambda fit: fit[2],
         )
     half_gap = 0.0
     side = None
@@ -309,7 +429,7 @@ def solve_position(
     # says (give or take), so the geometry's share of the error cannot sensibly be larger than that.
     reach = max(REACH_FACTOR * min(distances), FIRST_FIX_MIN_SPREAD)
     error = math.hypot(min(spread, reach) * max(1.0, misfit), half_gap)
-    return Fix(x, y, min(error, MAX_ERROR), len(readings), round(misfit, 2), side)
+    return Fix(x, y, min(error, MAX_ERROR), len(readings), round(misfit, 2), side, len(silent))
 
 
 @dataclass
@@ -319,18 +439,21 @@ class PositionTracker:
     fix: Fix | None = None
     stamp: float = field(default=-math.inf)
 
-    def update(self, readings: Sequence[Reading], now: float) -> Fix | None:
+    def update(self, readings: Sequence[Reading], now: float, silent: Sequence[Silent] = ()) -> Fix | None:
         """
         Fold in this moment's readings (``now`` in monotonic seconds) and return the position.
 
         With no readings the last fix is kept until FORGET_SECONDS have passed, then dropped.
+        ``silent``: the proxies that are listening and do not hear the device (see :class:`Silent`).
         """
         elapsed = now - self.stamp
         if self.fix is not None and elapsed > FORGET_SECONDS:
             self.fix = None
         if not readings:
             return self.fix
-        fix = solve_position(readings)  # where these readings alone put it
+        # Where these readings alone put it. With an earlier fix this only shows whether the device
+        # has moved, which the silent proxies add nothing to; the fix proper, below, has them.
+        fix = solve_position(readings, silent=() if self.fix is not None else silent)
         if fix is not None and self.fix is not None:
             # Most of the time a device is lying still or in a pocket on a chair, and then the
             # earlier position should count for a lot. Only when the new readings put it clearly
@@ -346,7 +469,7 @@ class PositionTracker:
                 apart = math.hypot(last[0] - self.fix.x, last[1] - self.fix.y)
                 sure = math.sqrt(max(sure**2 - apart**2, CORE_METRES**2))
             reach = math.hypot(sure, speed * max(elapsed, 0.0))
-            fix = solve_position(readings, (*last, reach), other=other)
+            fix = solve_position(readings, (*last, reach), other=other, silent=silent)
         if fix is not None:
             self.fix, self.stamp = fix, now
         return self.fix

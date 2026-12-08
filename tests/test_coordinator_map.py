@@ -24,12 +24,17 @@ from custom_components.bermuda.const import (
     CONF_MAP_PINS,
     CONF_MAP_WALLS,
     DOMAIN,
+    METADEVICE_FMDN_DEVICE,
 )
 from custom_components.bermuda import coordinator_map
 from custom_components.bermuda.coordinator_map import (
+    ALIVE_SECONDS,
     BESIDE_METRES,
+    FLOOR_DBM,
+    FLOOR_HIGHEST,
     FRESH_SECONDS,
     LOCATE_EVERY,
+    REACH_MAX,
     SAMPLE_EVERY,
     SAMPLE_SLOWEST,
     UPLOAD_FILE,
@@ -38,6 +43,7 @@ from custom_components.bermuda.image import REDRAW_EVERY, _moved
 from custom_components.bermuda.map_background import BackgroundError
 from custom_components.bermuda.map_layout import MIN_SAMPLES
 from custom_components.bermuda.map_walls import MAX_BYTES
+from custom_components.bermuda.position import SILENT_SURE
 from tests.test_map_background import png
 from custom_components.bermuda.map_walls import parse_fml
 from tests.test_map_walls import _corners, fml_house, fml_text
@@ -203,6 +209,7 @@ async def test_plan_positions_and_snapshot(hass, coordinator):
         "proxies_pinned": 0,
         "pairs_measured": 3,
         "devices_located": 1,
+        "proxies_listening_part_time": 0,
         "background": False,
         "background_problem": None,
         "floors": 0,
@@ -252,6 +259,138 @@ async def test_locating_is_spread_over_cycles(coordinator, monkeypatch):
     coordinator._map_locate(now + 10.0)
     assert tags[0].address not in coordinator.map_fixes
     assert tags[0].address not in coordinator._map_located
+
+
+def _row_with_one_aside(coordinator):
+    """Kitchen and Lounge in a row, the Study off to one side of it; a tag the first two hear every 2 s."""
+    a, b, c = _proxy(coordinator, A, "Kitchen"), _proxy(coordinator, B, "Lounge"), _proxy(coordinator, C, "Study")
+    coordinator.map_plan = {A: (0.0, 0.0), B: (4.0, 0.0), C: (2.0, -3.0)}
+    tag = _device(coordinator, "ec:00:00:00:00:01", "Tag")
+    tag.ref_power = -72.0  # a quiet tag: a proxy stops hearing it within the house
+    now = 1000.0
+    for _ in range(40):
+        now += 2.0
+        _hear(tag, a, math.hypot(2.0, 2.0), now)
+        _hear(tag, b, math.hypot(2.0, 2.0), now)
+        coordinator._reception_note(now)
+    for proxy in (a, b, c):
+        proxy.last_seen = now
+    return (a, b, c), tag, now
+
+
+async def test_a_listening_proxy_that_hears_nothing_says_where_the_device_is_not(coordinator):
+    (_a, _b, c), tag, now = _row_with_one_aside(coordinator)
+
+    # The Study hears nothing of a tag the others hear every 2 s: it is as sure as it gets, and
+    # its reach is where the tag fades to the weakest signal a proxy reports.
+    (silent,) = coordinator._map_silent(tag, now)
+    assert (silent.x, silent.y) == (2.0, -3.0)
+    assert silent.sure == SILENT_SURE
+    assert silent.reach == pytest.approx(10 ** ((-72.0 - FLOOR_DBM) / 30.0))
+
+    # Two proxies in a row cannot tell the sides apart; the silent one on one side settles it.
+    coordinator._map_locate(now)
+    fix = coordinator.map_fixes[tag.address]
+    assert not fix.ambiguous
+    assert fix.silent == 1
+    assert fix.y > 1.0
+    assert coordinator.map_snapshot()["devices"][0]["silent"] == 1
+
+    # A proxy's own correction and the device's own strength move the reach; it is kept within bounds.
+    coordinator.options[coordinator_map.CONF_RSSI_OFFSETS] = {C: 10.0}
+    tag.ref_power = -65.0
+    assert coordinator._map_silent(tag, now)[0].reach == pytest.approx(10 ** ((-65.0 - (FLOOR_DBM + 10.0)) / 30.0))
+    tag.ref_power = -20.0
+    assert coordinator._map_silent(tag, now)[0].reach == REACH_MAX
+    tag.ref_power = 0  # no strength of its own: the usual one
+    coordinator.options[coordinator_map.CONF_RSSI_OFFSETS] = {}
+    assert coordinator._map_silent(tag, now)[0].reach == pytest.approx(10 ** ((-55.0 - FLOOR_DBM) / 30.0))
+    coordinator.options[coordinator_map.CONF_REF_POWER] = None  # nothing to work a reach out from
+    assert coordinator._map_silent(tag, now) == []
+    coordinator.options[coordinator_map.CONF_REF_POWER] = -55.0
+
+    # Silence that says nothing: a proxy that may be offline, one on another floor, one that is not on
+    # the plan, and any proxy at all when the device is not heard anywhere.
+    c.last_seen = now - ALIVE_SECONDS - 1
+    assert coordinator._map_silent(tag, now) == []
+    c.last_seen = now
+    c.floor_level, tag.floor_level = 1, 0
+    assert coordinator._map_silent(tag, now) == []
+    c.floor_level = 0
+    assert len(coordinator._map_silent(tag, now)) == 1
+    del coordinator.map_plan[C]
+    assert coordinator._map_silent(tag, now) == []
+    coordinator.map_plan[C] = (2.0, -3.0)
+    assert coordinator._map_silent(tag, now + FRESH_SECONDS + 1) == []
+
+    # A device heard too little to know how often it advertises: no proxy's silence counts yet.
+    new = _device(coordinator, "ec:00:00:00:00:02", "New")
+    _hear(new, _a, 2.0, now)
+    coordinator._reception_note(now)
+    assert coordinator._map_silent(new, now) == []
+
+
+async def test_reception_is_logged_and_reported(hass, coordinator):
+    (a, b, c), tag, now = _row_with_one_aside(coordinator)
+    # A Find Hub tag the Lounge hears only every 20 s (the Kitchen every 4 s): known to advertise every 2 s.
+    hub = _device(coordinator, "ec:00:00:00:00:03", "Collar")
+    hub.metadevice_type.add(METADEVICE_FMDN_DEVICE)
+    start = now
+    for step in range(1, 61):
+        now = start + 4.0 * step
+        _hear(hub, a, 2.0, now)
+        if step % 5 == 0:
+            _hear(hub, b, 2.0, now)
+        coordinator._reception_note(now)
+    assert coordinator.reception.every(hub.address) == 2.0
+    assert coordinator.reception.share(hub.address, A) == pytest.approx(0.5)
+    assert coordinator.reception.share(hub.address, B) == pytest.approx(0.1)
+
+    response = await hass.services.async_call(DOMAIN, "reception", {}, blocking=True, return_response=True)
+    assert response == coordinator.reception_snapshot()
+    kitchen, lounge, study = response["proxies"]
+    assert (kitchen["name"], kitchen["listening"], kitchen["devices"]) == ("Kitchen", "all the time", 2)
+    assert (lounge["name"], lounge["share"], lounge["listening"]) == ("Lounge", 0.55, "all the time")
+    assert (study["name"], study["share"], study["devices"], study["listening"]) == ("Study", None, 0, None)
+    collar, _tag = response["devices"]
+    assert (collar["name"], collar["every"]) == ("Collar", 2.0)
+    assert [(one["name"], one["share"]) for one in collar["proxies"]] == [("Kitchen", 0.5), ("Lounge", 0.1)]
+    assert coordinator.map_diagnostics()["proxies_listening_part_time"] == 0
+
+    # With only the collar to go by, the Lounge is listening part of the time.
+    tag.create_sensor = False
+    coordinator._reception_trim_next = 0.0
+    coordinator._reception_note(now)
+    response = coordinator.reception_snapshot()
+    assert [one["name"] for one in response["devices"]] == ["Collar"]
+    assert response["proxies"][1]["listening"] == "part of the time"
+    assert coordinator.map_diagnostics()["proxies_listening_part_time"] == 1
+
+    # A device pruned since it was last heard is still listed, by its address.
+    del coordinator.devices[hub.address]
+    assert coordinator.reception_snapshot()["devices"][0]["name"] == hub.address
+
+
+async def test_each_proxys_weakest_signal_is_worked_out_from_what_it_hears(coordinator):
+    a, b = _proxy(coordinator, A, "Kitchen"), _proxy(coordinator, B, "Lounge")
+    now = 1000.0
+    for n in range(20):  # the Kitchen hears twenty devices from -70 down to -89 dBm; the Lounge only three
+        other = _device(coordinator, f"aa:00:00:00:01:{n:02x}", f"Other {n}", tracked=False)
+        other.process_advertisement(a, _ad(-70 - n))
+        other.get_scanner(A).stamp = now
+        if n < 3:
+            other.process_advertisement(b, _ad(-99))
+            other.get_scanner(B).stamp = now
+    coordinator._map_floors_next = 0.0
+    coordinator._reception_note(now)
+    assert coordinator._map_floors == {A: -87.0}  # the weakest tenth; too few at the Lounge to say
+    for n in range(20):
+        coordinator.devices[f"aa:00:00:00:01:{n:02x}"].get_scanner(A).rssi = -40 - n
+    coordinator._reception_note(now + 1.0)  # not yet time to look again
+    assert coordinator._map_floors == {A: -87.0}
+    coordinator._map_floors_next = 0.0
+    coordinator._reception_note(now + 2.0)
+    assert coordinator._map_floors == {A: FLOOR_HIGHEST}  # never taken to be deaf to anything weaker than this
 
 
 async def test_pins_move_the_plan_and_bad_pins_are_ignored(coordinator):

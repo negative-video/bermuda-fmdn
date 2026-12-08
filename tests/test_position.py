@@ -10,10 +10,15 @@ import pytest
 from custom_components.bermuda.position import (
     FORGET_SECONDS,
     MAX_ERROR,
+    SILENT_MISFIT_FINE,
+    SILENT_MISFIT_MOST,
+    SILENT_SURE,
     Fix,
     PositionTracker,
     Reading,
+    Silent,
     _mirror,
+    _silence,
     solve_position,
 )
 
@@ -270,3 +275,102 @@ def test_tracker_keeps_then_forgets_an_unheard_device():
     tracker.reset()
     assert tracker.fix is None
     assert tracker.update([], 201.0) is None
+
+
+# --- proxies that hear nothing -----------------------------------------------
+
+ROW = [(0.0, 0.0), (4.0, 0.0)]  # two proxies in a row; the device is really at (2, 2)
+
+
+def test_a_silent_proxy_on_one_side_of_a_row_settles_the_side():
+    readings = _readings((2.0, 2.0), ROW)
+    assert solve_position(readings).ambiguous
+    fix = solve_position(readings, silent=[Silent(2.0, -3.0, reach=4.0)])
+    assert not fix.ambiguous
+    assert fix.silent == 1
+    assert math.hypot(fix.x - 2.0, fix.y - 2.0) < 0.6
+
+
+def test_a_silent_proxy_out_of_reach_changes_nothing():
+    readings = _readings((2.0, 2.0), ROW)
+    plain = solve_position(readings)
+    far = solve_position(readings, silent=[Silent(30.0, 0.0, reach=4.0)])
+    assert far.ambiguous
+    assert (far.x, far.y, far.error) == pytest.approx((plain.x, plain.y, plain.error), abs=0.01)
+
+
+def test_silence_never_overrules_readings():
+    # Four proxies agree the device is at (1, 1), right beside a fifth that (wrongly) hears nothing.
+    readings = _readings((1.0, 1.0))
+    fix = solve_position(readings, silent=[Silent(1.2, 1.0, reach=20.0)])
+    assert math.hypot(fix.x - 1.0, fix.y - 1.0) < 0.6
+    assert fix.misfit < 0.5  # how well the readings agree is judged on the readings alone
+
+
+def test_silence_that_says_nothing_is_left_out():
+    readings = _readings((2.0, 2.0), ROW)
+    plain = solve_position(readings)
+    for nothing in (Silent(2.0, -3.0, reach=4.0, sure=0.0), Silent(2.0, -3.0, reach=0.0), Silent(2.0, -3.0, math.inf)):
+        fix = solve_position(readings, silent=[nothing])
+        assert fix.silent == 0
+        assert (fix.x, fix.y) == (plain.x, plain.y)
+    assert solve_position([], silent=[Silent(0.0, 0.0, reach=5.0)]) is None  # silence alone places nothing
+
+
+def test_what_silence_costs_is_bounded_and_falls_off_with_distance():
+    proxy = Silent(0.0, 0.0, reach=5.0, sure=1.0)  # no proxy is ever taken to be surer than SILENT_SURE
+    beside, at_reach, beyond = (_silence(proxy, x, 0.0)[0] for x in (0.0, 5.0, 100.0))
+    assert beside == pytest.approx(-2.0 * math.log(1.0 - SILENT_SURE), rel=0.01)
+    assert beside > at_reach > beyond
+    assert beyond == pytest.approx(0.0, abs=1e-3)
+
+
+def test_a_silent_proxys_reach_goes_by_the_proxies_that_do_hear_the_device():
+    proxy = Silent(6.0, 0.0, reach=6.0)
+    hears = [Reading(0.0, 0.0, 3.0), Reading(0.0, 4.0, 5.0, dz=1.0, other_floor=True)]
+    measured = [3.0, 5.0]
+    # 1.5 m from the first proxy, which measured 3 m: the device is quieter than taken, and the
+    # silent proxy loses it sooner, so its silence costs this place less than the bare reach would say.
+    bare = _silence(proxy, 1.5, 0.0)[0]
+    quiet = _silence(proxy, 1.5, 0.0, hears, measured)[0]
+    assert quiet < 0.8 * bare
+    # How loud the device is taken to be makes no difference: louder by any factor, the same cost.
+    louder = _silence(Silent(6.0, 0.0, reach=12.0), 1.5, 0.0, hears, [6.0, 10.0])[0]
+    assert louder == pytest.approx(quiet)
+    # The slopes the fit follows are the real ones.
+    unsure = Silent(1.0, 2.0, reach=5.0, sure=0.6)
+    _cost, pull, sx, sy = _silence(unsure, 3.0, 1.0, hears, measured)
+    step = 1e-6
+    along_x = (
+        _silence(unsure, 3.0 + step, 1.0, hears, measured)[0] - _silence(unsure, 3.0 - step, 1.0, hears, measured)[0]
+    ) / (4 * step)
+    along_y = (
+        _silence(unsure, 3.0, 1.0 + step, hears, measured)[0] - _silence(unsure, 3.0, 1.0 - step, hears, measured)[0]
+    ) / (4 * step)
+    assert (pull * sx, pull * sy) == pytest.approx((along_x, along_y), rel=1e-4)
+
+
+def test_silence_counts_for_less_when_the_readings_disagree():
+    # Every proxy reads a quiet device 1.6 times too far. The readings then fit two places outside the
+    # floor about as well as each other, and nothing well: no time to let a silent proxy pick one of them.
+    point = (4.0, 3.0)
+    readings = [Reading(r.x, r.y, r.distance * 1.6) for r in _readings(point)]
+    plain = solve_position(readings)
+    fix = solve_position(readings, silent=[Silent(4.0, 8.0, reach=6.0)])
+    assert SILENT_MISFIT_FINE < plain.misfit < SILENT_MISFIT_MOST
+    assert fix.ambiguous
+    assert math.hypot(fix.x - point[0], fix.y - point[1]) < fix.error
+    # Readings that flatly contradict each other: silence is not consulted at all.
+    clash = [Reading(0.0, 0.0, 0.5), Reading(8.0, 0.0, 0.5), Reading(8.0, 6.0, 0.5), Reading(0.0, 6.0, 0.5)]
+    assert solve_position(clash).misfit > SILENT_MISFIT_MOST
+    assert solve_position(clash, silent=[Silent(4.0, 8.0, reach=6.0)]) == solve_position(clash)
+
+
+def test_tracker_takes_silent_proxies_into_account():
+    tracker = PositionTracker()
+    silent = [Silent(2.0, -3.0, reach=4.0)]
+    for step in range(5):
+        fix = tracker.update(_readings((2.0, 2.0), ROW), float(step * 2), silent)
+    assert not fix.ambiguous
+    assert fix.y > 1.0
+    assert fix.silent == 1
