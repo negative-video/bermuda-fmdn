@@ -18,6 +18,9 @@ This repository ([negative-video/bermuda-fmdn](https://github.com/negative-video
 [agittins/bermuda](https://github.com/agittins/bermuda). Thanks to all three. What this line of forks adds to
 foXaCe's Bermuda:
 
+- **The map**: Bermuda works out where your proxies are relative to each other, puts every tracked device on that
+  plan with an honest error radius, and draws it as a picture (`image.bermuda_global_map`). No floor plan or tape
+  measure needed to start; see [The map](#the-map).
 - **Google Find Hub tags** (Pixel Buds, Chipolo, Pebblebee...) that rotate their Bluetooth address every ~15 minutes
   are followed as one device, using the [GoogleFindMy-HA](https://github.com/BSkando/GoogleFindMy-HA) key resolver
   (needed for this feature; Bermuda holds no Google login itself).
@@ -212,6 +215,76 @@ Learned rooms are stored as raw signal readings, so recalibrating distances afte
 removed, so mark a place once with any device (a phone is fine) and a tag or a watch is found there too. They do not
 depend on the distance calibration.
 
+## The map
+
+The promise in Bermuda's name (trilateration) is a map: signal strengths turned into positions in your home. This
+fork ships a first version of it. It is an addition: rooms are still decided by the room logic above, and the map
+never changes a device's Area.
+
+**What you get**
+
+- `image.bermuda_global_map`: a picture of the plan. Proxies are squares (filled = pinned by you, hollow = placed
+  by Bermuda), the dashed lines are the proxy-to-proxy distances it measured, and each tracked device is a dot
+  inside a circle. The circle is the error radius: the device is most likely somewhere inside it. Put it on a
+  dashboard with a Picture entity card. The entity's `proxies` and `devices` attributes carry the same positions
+  as numbers (metres) for cards and templates that want to draw their own.
+- `bermuda.map`: the same data as an action response, plus how many samples each proxy pair has.
+
+**How the plan is made (no measuring)**
+
+Whenever any Bluetooth device is within about 1.5 m of proxy A, the distance proxy B measures to that device is,
+near enough, the distance from B to A. A phone left on the counter under a proxy, a thermometer on the shelf
+beside one, a proxy that itself transmits: each adds samples. Once a pair has 8 samples Bermuda trusts the middle
+value, and from the pairs it has it draws the only arrangement that fits (multidimensional scaling, then a spring
+relaxation). The samples are saved across restarts. Carrying a phone slowly past each proxy, pausing beside it for
+a minute, is the quick way to fill it in.
+
+The plan's distances are *radio* distances: a wall between two proxies makes them look further apart than a tape
+measure says. Devices are measured through the same walls, so positions are consistent with the plan, but it is a
+sketch of the house as radio sees it, not a survey. Proxies on different floors are drawn on the same plan, with
+the height between floors (2.8 m per level) taken out of their distances.
+
+**Pins: making it match your floor plan**
+
+Left to itself the plan has no idea which way is north or whether it is mirrored. Pins fix that. Pick a corner of
+your floor plan as (0, 0), with x to the right and y *down* the page, and tell Bermuda where a proxy really is:
+
+```yaml
+action: bermuda.pin_proxy
+data:
+  proxy: Kitchen proxy   # name or Bluetooth address
+  x: 3.5                 # metres
+  y: 1.2
+```
+
+One pin moves the plan, two also turn and scale it, three or more un-mirror it too. Pin every proxy and nothing is
+estimated: the plan is exactly what you measured, which is also the way to get a map straight away without waiting
+for distances to collect. `bermuda.unpin_proxy` removes a pin (or all of them), `bermuda.flip_map` mirrors the
+plan when you have fewer than three pins and left and right are swapped, and `bermuda.reset_map` forgets the
+collected distances (for one proxy after you moved it, or for all).
+
+**How a device is placed**
+
+Each proxy's distance to the device is a ring around that proxy; the device is where the rings agree best. Because
+a few dB of signal error is a *factor* in distance (a reading of 4 m usually means somewhere from 2.5 to 6.5 m), the
+fit compares ratios rather than metres, so near proxies pin the position down and far ones only nudge it. A wall or
+a body only ever makes a proxy read too far, so readings that are too far are forgiven more than ones that are too
+near; a device that transmits weakly or loudly shifts every proxy by the same factor, which is estimated and
+removed when three or more proxies hear it. Each fix leans on the previous one (a device cannot move faster than a
+person walks), which removes most of the jitter.
+
+**What to expect**
+
+- **Three or more proxies around a spot** on the same floor: typically within 1 to 3 m. That is the physics of
+  Bluetooth signal strength, and no better than other projects report from ranging alone.
+- **Two proxies**: the device is placed along the line between them and the circle is wide; Bermuda cannot tell
+  one side of the line from the other. **One proxy**: the device is drawn at the proxy with a circle as wide as
+  the reading.
+- A fix says how sure it is. `error` is the radius in metres; `misfit` above 1 means the proxies contradict each
+  other (reflections, a wall), and the circle is widened to match.
+- More proxies help far more than tuning. A proxy in each room you care about, and not all in one line, is what
+  turns the sketch into something you can read a position from.
+
 ## What you need:
 
 - Home Assistant. The current release of Bermuda requires at least ![haminverbadge]
@@ -287,7 +360,8 @@ with any zone and reports `in_zones`), an **Area** sensor, **Floor**, **Nearest 
 **Area switch reason** sensor (disabled by default), a **Reference power** number and a
 **Mobility mode** select (moving/stationary, tunes the smoothing). IN100 beacons also get
 voltage/temperature/ADC sensors. A **Bermuda Global** service device carries fleet-wide
-counters (proxies, active proxies, devices, visible devices, nearby-devices list).
+counters (proxies, active proxies, devices, visible devices, nearby-devices list) and the
+**Map** image (see [The map](#the-map)).
 
 ## How data updates work
 
@@ -330,6 +404,8 @@ away-timeout) are managed as config **subentries** on the integration page.
 | `bermuda.calibrate_location` / `where_is` / `list_locations` / `remove_location` / `rename_location` | Manage micro-locations (also exposed as Assist intents). |
 | `bermuda.track_device` / `untrack_device` | Add/remove a tracked device without opening the UI. |
 | `bermuda.set_global_calibration` / `set_scanner_offset` / `get_config` | MCP-friendly configuration API. |
+| `bermuda.map` | The map as data: each proxy's place, each tracked device's position and error radius, the measured proxy-to-proxy distances. |
+| `bermuda.pin_proxy` / `unpin_proxy` / `flip_map` / `reset_map` | Fit the map to your floor plan, or start its measurements afresh (see [The map](#the-map)). |
 
 ## Use cases
 
@@ -381,8 +457,9 @@ automation:
 ## Known limitations
 
 - **BLE distance is an estimate.** RSSI varies with walls, bodies and antenna orientation;
-  expect metre-scale accuracy at best. Bermuda optimises *which room*, not coordinates —
-  there is no x/y map positioning (yet).
+  expect metre-scale accuracy at best. Bermuda optimises *which room*; [the map](#the-map)
+  adds coordinates with an error radius, and needs three or more proxies around a spot
+  before that radius gets small.
 - **Area changes are damped on purpose.** The mobility-aware hysteresis trades a few
   seconds of latency for stability; a device sitting between two rooms may legitimately
   read as either.
