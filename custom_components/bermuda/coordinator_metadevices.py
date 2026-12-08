@@ -75,6 +75,9 @@ class BermudaMetadeviceMixin:
             pb_entries = self.hass.config_entries.async_entries(DOMAIN_PRIVATE_BLE_DEVICE, include_disabled=False)
             for pb_entry in pb_entries:
                 pb_entities = self.er.entities.get_entries_for_config_entry_id(pb_entry.entry_id)
+                if not any(pb_entity.domain == Platform.DEVICE_TRACKER for pb_entity in pb_entities):
+                    # Enrolled this very moment: its tracker is not registered yet. Look again next time.
+                    self._do_private_device_init = True
                 # This will be a list of entities for a given private ble device,
                 # let's pull out the device_tracker one, since it has the state
                 # info we need.

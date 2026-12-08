@@ -84,6 +84,7 @@ from .const import (
     DEFAULT_UPDATE_INTERVAL,
     DEVICE_ACTIVE_AGE,
     DOMAIN,
+    DOMAIN_PRIVATE_BLE_DEVICE,
     PRUNE_TIME_REDACTIONS,
     RSSI_BLUEZ_BOGUS,
     SAVEOUT_COOLDOWN,
@@ -398,6 +399,11 @@ class BermudaDataUpdateCoordinator(
             # Pull up the device registry entry for the device_id
             if device_entry := self.dr.async_get(ev.data["device_id"]):
                 # Work out if it's a device that interests us and respond appropriately.
+                # Home Assistant's Private BLE Device names its device by an identifier and gives it
+                # no connection, so a phone that was just enrolled is only recognised by that.
+                if any(ident_type == DOMAIN_PRIVATE_BLE_DEVICE for ident_type, _ident_id in device_entry.identifiers):
+                    _LOGGER.debug("Trigger updating of Private BLE Devices")
+                    self._do_private_device_init = True
                 for conn_type, _conn_id in device_entry.connections:
                     if conn_type == "private_ble_device":
                         _LOGGER.debug("Trigger updating of Private BLE Devices")

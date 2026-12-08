@@ -530,6 +530,20 @@ def test_discover_private_ble_creates_metadevice_with_source() -> None:
     assert "aa:bb:cc:dd:ee:ff" in metadevice.metadevice_sources
 
 
+def test_a_private_device_whose_tracker_is_not_registered_yet_is_looked_for_again() -> None:
+    coord = _bare_coordinator()
+    coord._do_private_device_init = True
+    coord.hass.config_entries.async_entries = MagicMock(return_value=[SimpleNamespace(entry_id="pbentry1")])
+    sensor = SimpleNamespace(domain="sensor", entity_id="sensor.phone_distance", device_id="dev1", unique_id="x")
+    coord.er = MagicMock()
+    coord.er.entities.get_entries_for_config_entry_id = MagicMock(return_value=[sensor])
+
+    coord.discover_private_ble_metadevices()
+
+    assert coord._do_private_device_init is True  # asked for again: the next update finds the tracker
+    assert coord.metadevices == {}
+
+
 def test_discover_private_ble_no_source_when_state_missing() -> None:
     """If the device_tracker has no state, no source device is registered."""
     coord = _bare_coordinator()

@@ -9,6 +9,15 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.6.6] (2026-12-08)
+
+### Fixed
+
+- **A phone enrolled by its key shows up at once.** Bermuda only looked for phones set up with Private BLE Device
+  when it started, so a phone enrolled while it was running (from **Enrol a phone by key**, the action, or Home
+  Assistant's own screen) did not appear until Bermuda was reloaded. Renaming such a phone's device is noticed the
+  same way.
+
 ## [0.6.5] (2026-12-08)
 
 ### Added

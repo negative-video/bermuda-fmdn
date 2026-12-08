@@ -74,6 +74,21 @@ def test_handle_devreg_changes_private_ble_device_connection_sets_flag() -> None
     assert coordinator._do_private_device_init is True
 
 
+def test_a_phone_that_was_just_enrolled_is_noticed_without_a_reload() -> None:
+    """Home Assistant's Private BLE Device gives its device an identifier and no connection."""
+    coordinator = object.__new__(BermudaDataUpdateCoordinator)
+    coordinator.devices = {}
+    coordinator._do_private_device_init = False
+    coordinator._scanner_init_pending = False
+    device_entry = SimpleNamespace(connections=set(), identifiers={("private_ble_device", "3c88" * 8)})
+    coordinator.dr = SimpleNamespace(async_get=lambda device_id: device_entry)
+
+    coordinator.handle_devreg_changes(SimpleNamespace(data={"action": "create", "device_id": "dev-id"}))
+
+    assert coordinator._do_private_device_init is True
+    assert coordinator._scanner_init_pending is False  # nothing to do with the proxies
+
+
 def test_handle_devreg_changes_ibeacon_noop_and_identifiers_keyerror_caught() -> None:
     """An ibeacon connection is a no-op; an identifiers match for an unknown device is swallowed."""
     coordinator = object.__new__(BermudaDataUpdateCoordinator)
