@@ -1,254 +1,157 @@
-![Bermuda Logo](img/logo@2x.png)
+<p align="center"><img src="img/logo@2x.png" alt="Bermuda" width="320"></p>
 
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=negative-video&repository=bermuda-fmdn&category=Integration)
+# Bermuda BLE
 
-# Bermuda BLE Trilateration
+**Room presence, named places and a live map for Bluetooth devices in [Home Assistant](https://www.home-assistant.io/),
+using the Bluetooth proxies you already have.**
+
+[![Open this repository in the Home Assistant Marketplace (HACS)](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=negative-video&repository=bermuda-fmdn&category=Integration)
+
+[![Minimum Home Assistant version][ha-badge]][ha-min] [![License][license-badge]](LICENSE) [![Custom repository][hacs-badge]](#install)
+
+Bermuda listens to the Bluetooth adverts your [ESPHome proxies](https://esphome.io/components/bluetooth_proxy.html),
+Shelly devices and USB adaptors already pass to Home Assistant, and works out where each phone, watch, tag or
+beacon is. Everything is calculated locally: no cloud, no extra hardware, no network requests.
 
 > [!WARNING]
-> **This is an unofficial fork, and much of it is vibe coded.** Most of what differs from upstream was written
-> with AI assistants, first for one home setup and now maintained here. It is lightly tested, comes **as is**
-> with no support and no guarantees, and may break your Home Assistant setup. Read the code and back up before
-> using it.
+> This is an unofficial fork of [Bermuda](https://github.com/agittins/bermuda), and most of what it adds was written
+> with AI assistants. It has a large test suite but few users. It comes as is, with no support and no guarantees.
+> Take a backup before you install it. It uses the same `bermuda` domain as the original, so it **replaces** any
+> other Bermuda rather than running beside it.
 
-## What this fork changes
+## What you get
 
-This repository ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermuda-fmdn)) continues
-[slm020/bermuda-fmdn](https://github.com/slm020/bermuda-fmdn), which was forked from
-[foXaCe/bermuda](https://github.com/foXaCe/bermuda), itself a fork of
-[agittins/bermuda](https://github.com/agittins/bermuda). Thanks to all three. What this line of forks adds to
-foXaCe's Bermuda:
+| | |
+|---|---|
+| **Rooms** | Each tracked device gets an Area sensor that says which room it is in, plus distance, floor and a home/away `device_tracker` you can attach to a Person. |
+| **[The map](#the-map)** | Bermuda works out where your proxies are relative to each other and draws every tracked device on that plan, with a circle showing how far off it may be. |
+| **[Places](#places)** | Name a spot ("Key hook", "Sofa") once with any device; every tracked device is then recognised there. Ask Assist "where are my keys?". |
+| **[Room learning](#room-learning)** | Teach a room that keeps getting confused with its neighbour, once, with any phone. Works for rooms that have no proxy at all. |
+| **[Find Hub tags](#google-find-hub-tags)** | Google Find Hub tags and phones, which change their address every few minutes, are followed as one device. |
+| **[Guided calibration](#calibrating-distances)** | Hold a phone at 1 m and 3 m and Bermuda measures the distance settings itself. |
+| **[A device picker that scales](#choosing-what-to-track)** | Tick boxes, devices labelled with what they are and how far away, and whole kinds hidden at once. |
 
-- **The map**: Bermuda works out where your proxies are relative to each other, puts every tracked device on that
-  plan with an honest error radius, and draws it as a picture (`image.bermuda_global_map`). No floor plan or tape
-  measure needed to start; see [The map](#the-map).
-- **Google Find Hub tags** (Pixel Buds, Chipolo, Pebblebee...) that rotate their Bluetooth address every ~15 minutes
-  are followed as one device, using the [GoogleFindMy-HA](https://github.com/BSkando/GoogleFindMy-HA) key resolver
-  (needed for this feature; Bermuda holds no Google login itself).
-- **House-wide room learning**: teach a room once (with any phone) and every tracked device is matched against it,
-  whether its transmitter is loud or quiet. A room can have several named spots (sofa, by the door...). A Repairs
-  prompt offers to teach rooms that get confused. Guided **Configure → Calibrate → Learn a room** screen and
-  `learn_room` / `reset_learning` services.
-- **Places**: **Configure → Calibrate → Places** marks named spots for the whole house (kitchen table, sofa...)
-  with any device, and every tracked device is matched against them; that device's micro-location sensor then says which place it is at, or just the room when it is not at
-  a marked place (the `at_marked_place` attribute tells them apart).
-- **Reworked device picker**: tick-box lists, devices labelled with what they are and roughly how far away, and
-  hide-by-kind (for example all Apple devices at once).
-- **Guided auto-calibration**: no more guessing reference power, attenuation or per-proxy offsets. Hold a phone
-  where the screen tells you, press Submit, and Bermuda measures and works out the numbers itself (see
-  [Calibrating distances](#calibrating-distances)).
-- **Bug fix**: `bermuda.set_scanner_offset` wrote to legacy options that the v2 coordinator overwrote at load.
+<p align="center"><img src="img/map-example.svg" alt="Example of the Bermuda map: four proxies and four tracked devices, each with an error circle" width="640"></p>
 
-It keeps the `bermuda` domain, so it **replaces** the original rather than running beside it. Install by copying
-`custom_components/bermuda` into your config, or add this repository to HACS as a custom repository.
+## Contents
 
+- [What you need](#what-you-need) · [Install](#install) · [First steps](#first-steps)
+- Features: [Rooms](#rooms) · [The map](#the-map) · [Places](#places) · [Room learning](#room-learning) ·
+  [Google Find Hub tags](#google-find-hub-tags) · [Choosing what to track](#choosing-what-to-track) ·
+  [Calibrating distances](#calibrating-distances)
+- Reference: [Entities](#entities) · [Actions](#actions) · [Settings](#settings) · [Example automations](#example-automations)
+- [Limits](#limits) · [Troubleshooting](#troubleshooting) · [Where this fork comes from](#where-this-fork-comes-from) ·
+  [Contributing](#contributing)
 
-- Track bluetooth devices by Area (Room) in [Home Assistant](https://home-assistant.io/), using [ESPHome](https://esphome.io/) [Bluetooth Proxies](https://esphome.io/components/bluetooth_proxy.html) and Shelly Gen2 or later devices.
+## What you need
 
-- (eventually) Triangulate device positions! Like, on a map. Maybe.
+- **Home Assistant** ![Minimum Home Assistant version][ha-badge] or newer.
+- **Bluetooth receivers** that feed Home Assistant's Bluetooth integration. Any mix of:
+  - ESPHome devices with `bluetooth_proxy` enabled (the best option);
+  - Shelly Plus / Gen2 or later devices with Bluetooth proxying switched on;
+  - a USB Bluetooth adaptor on the Home Assistant machine (works, but it does not timestamp adverts, so distances
+    are coarser).
+- **Each proxy assigned to an Area** in Home Assistant. Assigning Areas to floors helps too.
+- **Something to track**: phones, watches, tags, beacons, thermometers. See [what can be tracked](#what-can-be-tracked).
 
+One proxy per room you care about gives good room presence. The map needs three or more proxies around a spot
+before it means much.
 
-[![GitHub Activity][commits-shield]][commits]
-[![License][license-shield]](LICENSE)
-[![HomeAssistant Minimum Version][haminverbadge]][haminver]
-[![pre-commit][pre-commit-shield]][pre-commit]
-[![hacs][hacsbadge]][hacs]
-[![Project Maintenance][maintenance-shield]][user_profile]
-[![Community Forum][forum-shield]][forum]
+## Install
 
+This fork is not in the Marketplace's default list (searching for "Bermuda" finds the original). Add it as a
+custom repository:
 
-## What it does:
+1. Remove any other Bermuda (agittins, foXaCe or slm020) from the Marketplace first. Your settings, places and
+   learned rooms are kept: Home Assistant stores them, not the Marketplace.
+2. Click the button at the top of this page, or open the Marketplace (HACS), choose **Custom repositories** from
+   the three-dot menu, and add `https://github.com/negative-video/bermuda-fmdn` as an **Integration**.
+3. Download **Bermuda BLE** and restart Home Assistant.
+4. Go to **Settings → Devices & services → Add integration**, search for **Bermuda** and confirm. There is
+   nothing to fill in.
 
-Bermuda aims to let you track any bluetooth device, and have Home Assistant tell you where in your house that device is. The only extra hardware you need are esp32 devices running esphome that act as bluetooth proxies. Alternatively, Shelly Plus devices can also perform this function.
+<details>
+<summary>Manual install</summary>
 
-- Area-based device location (ie, device-level room prescence) is working reasonably well.
-- Creates sensors for Area and Distance for devices you choose
-- Supports iBeacon devices, including those with randomised MAC addresses (like Android phones running HA Companion App)
-- Supports IRK (resolvable keys) via the [Private BLE Device](https://www.home-assistant.io/integrations/private_ble_device/) core component. Once your iOS device (or Android!) is set up in Private BLE Device, it will automatically receive Bermuda sensors as well!
-- Creates `device_tracker` entities for chosen devices, which can be linked to "Person"s for Home/Not Home tracking
-- Configurable settings for rssi reference level, environmental attenuation, max tracking radius
-- Provides a comprehensive json/yaml dump of devices and their distances from each bluetooth
-  receiver, via the `bermuda.dump_devices` service.
+Copy the `custom_components/bermuda` folder from this repository into the `custom_components` folder of your Home
+Assistant configuration (create it if it does not exist), restart, then add the integration as in step 4.
 
-## Micro-locations (sub-area spots)
+</details>
 
-Areas in Home Assistant are as fine-grained as one-per-scanner: a device is placed in the
-Area of whichever proxy is closest. **Micro-locations** let you go finer, by naming specific
-spots and calibrating them by example. Tell Bermuda *"my keys are on the key hook"* and it
-snapshots the RF fingerprint (the pattern of distances across all your proxies) and remembers
-that spot, tied to that item. Later it reports `Key hook` vs `Sidetable drawer` as a
-**Micro-location** sensor and as an attribute on the Area sensor.
+**To remove it:** delete the integration under Settings → Devices & services, then remove it from the
+Marketplace and restart.
 
-It's designed to be driven without the configuration menu, so MCP clients, the voice
-assistant, and automations can all use it:
+## First steps
 
-- **Services:** `bermuda.calibrate_location`, `bermuda.where_is`, `bermuda.list_locations`,
-  `bermuda.remove_location`, `bermuda.rename_location`. The existing configuration knobs are
-  exposed as services too (`bermuda.track_device`, `bermuda.untrack_device`,
-  `bermuda.set_global_calibration`, `bermuda.set_scanner_offset`, `bermuda.get_config`), so a
-  bluetooth device can be set up and calibrated entirely from an MCP client or automation.
-- **Voice/Assist intents:** `BermudaCalibrateLocation`, `BermudaWhereIs`, `BermudaListLocations`
-  (e.g. "where are my keys?", "remember the keys are on the key hook").
+Everything is under **Settings → Devices & services → Bermuda → Configure**.
 
-How well it can tell two nearby spots apart depends on your setup: it works best for
-**stationary items** (keys, remotes, tags) with **several proxies** in range from different
-vantage points. "Key hook vs kitchen counter" is very doable; "drawer vs the nightstand right
-above it" is at the edge of what BLE can resolve. Moving furniture or proxies will need a quick
-recalibration. None of this changes the existing Area logic — it's purely additive.
+1. **Add devices.** Nearby devices are listed strongest first, so yours are near the top. Tick the ones to track.
+   Each gets its own device page with sensors.
+2. **Track a phone.** iPhones, Apple Watches and most Android phones change their Bluetooth address every few
+   minutes. To follow one, either enter its key (**Settings → Enrol a phone by key**, which sets up Home
+   Assistant's [Private BLE Device](https://www.home-assistant.io/integrations/private_ble_device/)), or on
+   Android turn on the Companion app's **BLE Transmitter** and add the iBeacon it sends.
+3. **Calibrate distances** (two minutes with a phone, see [below](#calibrating-distances)). Rooms work without it,
+   but distances and the map are only as good as the calibration.
+4. **Put the map on a dashboard**: add a *Picture entity* card for `image.bermuda_global_map`.
 
-_(Micro-locations and the MCP service/intent API were ported from
-[belikh/bermuda2](https://github.com/belikh/bermuda2).)_
+## Rooms
 
-## Google Find Hub tags (rotating MAC addresses)
+A device is placed in the Area of the proxy that hears it best, with smoothing so it does not flicker:
 
-Google Find Hub trackers (Pixel/Android phones, Chipolo, Pebblebee, Moto Tag and other
-"Works with Find Hub" tags) change their Bluetooth address about every 17 minutes, which
-normally makes them untrackable. This fork recognises them anyway.
+- Signal strength is smoothed, turned into a distance, and the nearest proxy's Area wins. A change of room has
+  to hold for a moment before it is shown, and each device has a **Mobility type** (moving or stationary) that
+  sets how patient that is.
+- On top of that, a **room estimate** looks at every proxy at once and builds up evidence over a few seconds, so
+  one noisy reading cannot move a device. It is what keeps quiet tags (which reach every proxy weakly) from
+  flipping between rooms, and it uses whatever you have taught it in [Room learning](#room-learning).
 
-Bermuda does **not** log into Google itself. It uses
-[GoogleFindMy-HA](https://github.com/BSkando/GoogleFindMy-HA) (v1.7.0-3 or later), which holds your
-Google account and the keys that let a tag's rotating identifier be recognised. **No rooting is needed**
-(the rooted-Android note on the "Enrol a phone by key" screen is for a different feature). To connect:
+Things you can tell it, all optional, under **Configure → Settings**:
 
-1. Install **Google Find My Device** from HACS (BSkando/GoogleFindMy-HA).
-2. On a computer with Chrome, **on your home network** (Google ties the keys to your internet address),
-   run its login helper and sign in with the Google account that owns your tags: the Docker helper or
-   `python main.py`, see "Authentication Part 1" in its README. This creates a `secrets.json` file.
-3. Add the integration in Home Assistant, paste the contents of `secrets.json`, and restart Home Assistant.
-4. In Bermuda's options, **Google tags** shows whether it's connected and lists your tags once heard.
-
-- Each tag becomes **one stable Bermuda device** (`fmdn:<id>`), however often its MAC changes.
-  Its Bermuda sensors appear on the same device card as GoogleFindMy-HA's entities.
-- **Micro-location spots** are saved against that stable device, so a spot you calibrate keeps
-  working after the tag rotates. `calibrate_location` / `where_is` accept the tag's current MAC
-  or the Google device.
-- A tag shared between two Google accounts gets one Bermuda device per account.
-- Without GoogleFindMy-HA everything else works as before; Find Hub tags just stay unresolved
-  random-MAC devices (see `fmdn` in the diagnostics download).
-
-> This fork keeps the `bermuda` domain, so remove any other Bermuda (agittins, foXaCe or slm020) from HACS
-> before adding this one (your settings and spots are kept; they are stored by Home Assistant, not HACS).
-
-## Finding your devices among the neighbours'
-
-In a flat or a street, a Bluetooth scan shows dozens of devices that aren't yours. The options menu is
-now a short list, and each job has its own screen with tick boxes:
-
-- **Add devices**: tick from the nearby devices, strongest signal first, so yours are at the top.
-- **Hide devices**: tick whole *kinds* ("Apple device (30)") to hide every device of that kind at
-  once, or choose to pick individual devices too. Hidden devices vanish from every list and are never
-  auto-tracked. Devices you track by hand are never hidden by kind.
-- **Identify a device**: pick one and see everything Bermuda knows: company id, service ids, the raw
-  data, and which proxies hear it at what strength. Useful when a label says "Unidentified device".
-- **Google tags**: whether your Google sign-in is connected, which tags Bermuda knows, and the steps to connect.
-- **Calibrate distances**: a guided wizard, see below.
-- **Manage**: tick boxes for tracked devices, hidden devices and tracked categories; untick to undo.
-- **Settings**: advanced numbers (distance model, learning), presence sensors, enrol a phone by key.
-
-Each device is labelled with what it is ("Windows PC / Microsoft device", "AirPods / Beats earbuds",
-"Heart-rate monitor"), its name if it has one, and an **estimated distance** to the nearest proxy:
-*"~70 cm from Study"* is probably your phone; *"~3.2 m from Living room"* might be a neighbour a floor
-up; *"far from everywhere"* is more than 10 m. Distances are only as good as the calibration (below).
-Unidentified
-devices show raw clues you can search for, like `company 0x04F2` or `service 0xFE9F`. Bluetooth adverts
-rarely carry an exact model, so the label says only what the device really tells us.
-
-## Calibrating distances
-
-Bermuda turns signal strength into metres using two numbers (the signal at 1 m and how quickly it fades) plus a
-small correction for each proxy. Normally you would have to find those by trial and error. Here you don't: open
-**Calibrate distances** and Bermuda **measures them for you**, then fills them in.
-
-- **Nothing to type.** You move a phone; it does the maths.
-- **You can see it working.** While it listens, the screen counts down and shows the readings as they arrive.
-- **It adapts to the phone.** Phones are heard only every few seconds, so it listens for up to a minute but stops
-  as soon as it has enough readings.
-- **It copes with weak proxies.** If a proxy can't hear the phone at 3 m, pick 2 m instead, or Skip that step and
-  keep your current fade rate.
-- **It tells you when a measurement is bad**, and why (too few readings, too jumpy, or the far reading wasn't
-  weaker than the near one), instead of quietly saving rubbish.
-- **Nothing changes until you press Save.** Discard throws it all away.
-
-The steps:
-
-1. Pick the phone you'll hold (screen on and awake).
-2. **Distance**: pick a proxy and hold the phone 1 m from it, press Submit, then hold it 3 m away in a straight
-   line and press Submit. That sets how Bermuda turns signal strength into metres.
-3. **Even out a proxy** (optional, once per proxy): hold the phone 1 m from it. That corrects for proxies that
-   hear slightly louder or quieter than others.
-4. **Save and finish.**
-
-Tip: a phone that advertises slowly or faintly is the usual reason a proxy "barely heard" it. If you track the
-phone with the Home Assistant app's BLE Transmitter, setting its power to high and its advertise mode to low
-latency makes calibration much quicker and the readings steadier.
-
-## Room learning (only when a device is poorly recognised)
-
-Bermuda places devices by distance. That works for most things, but some stubborn ones keep
-flip-flopping between two rooms on either side of a wall. Instead of making you train everything,
-this fork watches for those and offers help:
-
-- Bermuda scores how well each tracked device's room is being recognised (flip-flopping back and
-  forth, near-equal readings from two rooms, bouncing between floors). Devices recognised well are
-  never touched.
-- Bermuda watches the last five minutes of each device. If it stays poorly recognised for about five
-  more minutes, a **Repairs** notice asks *"Train a room for Keys?"* (only for rooms it flaps between that are
-  not trained yet). Pick the room it's in, leave the device there for about five minutes, and Bermuda
-  learns what its signal looks like from each proxy at that spot. Dismissing the notice means it won't nag again.
-- What is learned belongs to the **house**, not to the device that taught it. Matching removes the device's overall
-  loudness (a louder or quieter transmitter shifts every proxy by the same number of dB) and compares only the
-  differences between proxies, so one training works for phones, watches and tags alike. A proxy that cannot hear a
-  quiet device is not held against a room. At least two proxies must hear the device for a match.
-- From then on Bermuda keeps checking the trained rooms and overrides the distance answer
-  whenever the live readings clearly fit one of them (and fit it better than any other trained room).
-  Train every room that gets confused with a neighbour, not just one.
-- Give each spot a name (sofa, door, north wall) and teach as many spots per room as you need (up to 12).
-  Teaching the same name again retrains just that spot; *Start this room over* forgets the room's other spots first.
-- You can train on demand: **Configure → Calibrate → Learn a room** shows a live countdown while it listens.
-  Tick *Forget* to remove a named spot (or the whole room if no name is given), or *Forget everything* to start
-  again. There are also `bermuda.learn_room` and `bermuda.reset_learning` actions (`area`, optional `label`).
-- The threshold, the five minutes, and the whole feature can be changed under *Global options →
-  Room learning*. Turning it off stops the monitoring and the notices.
-
-Learned rooms are stored as raw signal readings, so recalibrating distances afterwards does not affect them.
-
-**Places** (micro-locations) are also house-wide and matched on raw signal strength with the device's loudness
-removed, so mark a place once with any device (a phone is fine) and a tag or a watch is found there too. They do not
-depend on the distance calibration.
+- **Doors between rooms.** Tick the pairs of rooms you can walk straight between. Devices then move through doors
+  rather than jumping through walls, and a room without a proxy (a hallway, a garden) can be recognised once
+  trained. On the next screen you can give such a room a door sensor: a device is then only moved into that room
+  while the door is open or was open in the last two minutes.
+- **Presence sensors.** Pick motion, occupancy or contact entities whose Area should win while they are on,
+  each at a "virtual distance" that competes with the Bluetooth readings.
+- **Empty rooms.** Without any setup, a room whose occupancy or presence sensors all report nobody there counts
+  against that room. Sensors that mislead (a motion sensor that clears when the dog lies still) can be ignored on
+  the door sensors screen.
 
 ## The map
 
-The promise in Bermuda's name (trilateration) is a map: signal strengths turned into positions in your home. This
-fork ships a first version of it. It is an addition: rooms are still decided by the room logic above, and the map
-never changes a device's Area.
+The promise in Bermuda's name is a map: signal strengths turned into positions in your home. Upstream never got
+there. This fork ships it. It is an addition: rooms are still decided as described above, and the map never
+changes a device's Area.
 
 **What you get**
 
-- `image.bermuda_global_map`: a picture of the plan. Proxies are squares (filled = pinned by you, hollow = placed
-  by Bermuda), the dashed lines are the proxy-to-proxy distances it measured, and each tracked device is a dot
-  inside a circle. The circle is the error radius: the device is most likely somewhere inside it. Put it on a
-  dashboard with a Picture entity card. The entity's `proxies` and `devices` attributes carry the same positions
-  as numbers (metres) for cards and templates that want to draw their own.
-- `bermuda.map`: the same data as an action response, plus how many samples each proxy pair has.
+- **`image.bermuda_global_map`**, a picture like the one at the top of this page. Proxies are squares (filled =
+  pinned by you, hollow = placed by Bermuda), dashed lines join the proxies whose distance has been measured, and
+  each tracked device is a dot inside a circle. The circle is the error radius: the device is most likely
+  somewhere inside it. The entity's `proxies` and `devices` attributes carry the same positions in metres, for
+  cards and templates that want to draw their own.
+- **`bermuda.map`**, the same data as an action response, plus the measured distance and sample count for every
+  pair of proxies.
 
-**How the plan is made (no measuring)**
+**How the plan is made, without a tape measure**
 
 Whenever any Bluetooth device is within about 1.5 m of proxy A, the distance proxy B measures to that device is,
-near enough, the distance from B to A. A phone left on the counter under a proxy, a thermometer on the shelf
-beside one, a proxy that itself transmits: each adds samples. Once a pair has 8 samples Bermuda trusts the middle
-value, and from the pairs it has it draws the only arrangement that fits (multidimensional scaling, then a spring
-relaxation). The samples are saved across restarts, and a device that never moves is sampled less and less often
-so it cannot drown out the others. Carrying a phone to each proxy and leaving it beside it for a couple of minutes
-is the quick way to fill the plan in.
+near enough, the distance from B to A. A phone left on the counter under a proxy, a thermometer on the shelf beside
+one, a proxy that itself transmits: each adds samples. Once a pair has 8 samples Bermuda trusts the middle value,
+and from the pairs it has it draws the only arrangement that fits. The samples are saved across restarts, and a
+device that never moves is sampled less and less often so it cannot drown out the others. Leaving a phone beside
+each proxy in turn for a couple of minutes fills the plan in quickly.
 
-The plan's distances are *radio* distances: a wall between two proxies makes them look further apart than a tape
+These are *radio* distances: a wall or a floor between two proxies makes them look further apart than a tape
 measure says. Devices are measured through the same walls, so positions are consistent with the plan, but it is a
 sketch of the house as radio sees it, not a survey. Proxies on different floors are drawn on the same plan, with
-the height between floors (2.8 m per level) taken out of their distances.
+the height between floors taken out of their distances.
 
 **Pins: making it match your floor plan**
 
-Left to itself the plan has no idea which way is north or whether it is mirrored. Pins fix that. Pick a corner of
-your floor plan as (0, 0), with x to the right and y *down* the page, and tell Bermuda where a proxy really is:
+Left to itself the plan does not know which way is north or whether it is mirrored. Pick a corner of your floor
+plan as (0, 0), with x to the right and y *down* the page, and tell Bermuda where a proxy really is:
 
 ```yaml
 action: bermuda.pin_proxy
@@ -258,177 +161,210 @@ data:
   y: 1.2
 ```
 
-One pin moves the plan, two also turn and scale it, three or more un-mirror it too. Pin every proxy and nothing is
-estimated: the plan is exactly what you measured, which is also the way to get a map straight away without waiting
-for distances to collect. `bermuda.unpin_proxy` removes a pin (or all of them), `bermuda.flip_map` mirrors the
-plan when you have fewer than three pins and left and right are swapped, and `bermuda.reset_map` forgets the
-collected distances (for one proxy after you moved it, or for all).
+| Pins | What they do |
+|---|---|
+| 1 | Moves the plan so that proxy is where you said. |
+| 2 | Also turns and scales it. |
+| 3 or more | Also un-mirrors it. |
+| every proxy | Nothing is estimated: the plan is exactly what you measured, and the map works straight away. |
+
+`bermuda.unpin_proxy` removes a pin (or all of them). `bermuda.flip_map` mirrors the plan when you have fewer than
+three pins and left and right are swapped. `bermuda.reset_map` forgets the collected distances, for one proxy
+after you moved it or for all of them.
 
 **How a device is placed**
 
-Each proxy's distance to the device is a ring around that proxy; the device is where the rings agree best. Because
-a few dB of signal error is a *factor* in distance (a reading of 4 m usually means somewhere from 2.5 to 6.5 m), the
-fit compares ratios rather than metres, so near proxies pin the position down and far ones only nudge it. A wall or
-a body only ever makes a proxy read too far, so readings that are too far are forgiven more than ones that are too
-near; a device that transmits weakly or loudly shifts every proxy by the same factor, which is estimated and
-removed when three or more proxies hear it. Each fix leans on the previous one (a device cannot move faster than a
-person walks), which removes most of the jitter.
+Each proxy's distance to the device is a ring around that proxy, and the device is where the rings agree best.
+A few dB of signal error is a *factor* in distance (a reading of 4 m usually means somewhere from 2.5 to 6.5 m), so
+the fit compares ratios rather than metres: near proxies pin the position down and far ones only nudge it. A wall
+or a body only ever makes a proxy read too far, so readings that are too far are forgiven more than ones that are
+too near. A device that transmits weakly or loudly shifts every proxy by the same factor, which is estimated and
+removed when three or more proxies hear it. Each fix leans on the previous one, which removes most of the jitter.
 
 **What to expect**
 
-- **Three or more proxies around a spot** on the same floor: typically within 1 to 3 m. That is the physics of
-  Bluetooth signal strength, and no better than other projects report from ranging alone.
-- **Two proxies**: the device is placed along the line between them and the circle is wide; Bermuda cannot tell
-  one side of the line from the other. **One proxy**: the device is drawn at the proxy with a circle as wide as
-  the reading.
-- A fix says how sure it is. `error` is the radius in metres; `misfit` above 1 means the proxies contradict each
-  other (reflections, a wall), and the circle is widened to match.
-- More proxies help far more than tuning. A proxy in each room you care about, and not all in one line, is what
-  turns the sketch into something you can read a position from.
-
-## What you need:
-
-- Home Assistant. The current release of Bermuda requires at least ![haminverbadge]
-- One or more devices providing bluetooth proxy information to HA using HA's bluetooth backend. These can be:
-  - ESPHome devices with the `bluetooth_proxy` component enabled. I like the D1-Mini32 boards because they're cheap and easy to deploy.
-  - Shelly Plus or later devices with Bluetooth proxying enabled in the Shelly integration.
-  - USB Bluetooth on your HA host. This is not ideal, since they do not timestamp the advertisement packets and finding a well-supported usb bluetooth adaptor is non-trivial. However they can be used for simple "Home/Not Home" tracking, and basic Area distance support is enabled currently.
-
-- Some bluetooth BLE devices you want to track. Phones, smart watches, beacon tiles, thermometers etc.
-
-- Bermuda! Install this fork via HACS as a custom repository (see [Installation](#installation)):
-  [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=negative-video&repository=bermuda-fmdn&category=Integration)
-
-## Documentation and help
-
-[The upstream Wiki](https://github.com/foXaCe/bermuda/wiki/) is the primary source of information for setting up Bermuda. It describes upstream, so the features this fork adds are only documented in this README.
-
-[Upstream Discussions](https://github.com/foXaCe/bermuda/discussions/) contain both official and user-contributed guides, how-tos and general Q&A. For problems with this fork, open an [issue here](https://github.com/negative-video/bermuda-fmdn/issues) rather than upstream.
-
-[HA Community Thread for Bermuda](https://community.home-assistant.io/t/bermuda-bluetooth-ble-room-presence-and-tracking-custom-integration/625780/1) contains a *wealth* of information from and for users of Bermuda, and is where many folk first ask for assistance in setting up.
-
-## Screenshots
-
-After installing, the integration should be visible in Settings, Devices & Services
-
-![The integration, in Settings, Devices & Services](img/screenshots/integration.png)
-
-Press the `CONFIGURE` button to see the configuration dialog. At the bottom is a field
-where you can enter/list any bluetooth devices the system can see. Choosing devices
-will add them to the configured devices list and creating sensor entities for them. See [How Do The Settings Work?](#how-do-the-settings-work) for more info.
-
-![Bermuda integration configuration option flow](img/screenshots/configuration.png)
-
-Choosing the device screen shows the current sensors and other info. Note that there are extra sensors in the "not shown" section that are disabled by default (the screenshot shows several of these enabled already). You can edit the properties of these to enable them for more detailed data on your device locations. This is primarily intended for troubleshooting or development, though.
-
-![Screenshot of device information view](img/screenshots/deviceinfo.png)
-
-The sensor information also includes attributes area name and id, relevant MAC addresses
-etc.
-
-![Bermuda sensor information](img/screenshots/sensor-info.png)
-
-In Settings, People, you can define any Bermuda device to track home/away status
-for any person/user.
-
-![Assign a Bermuda sensor for Person tracking](img/screenshots/person-tracker.png)
-
-## Supported devices
-
-**Anything that advertises Bluetooth Low Energy can be tracked**, including:
-
-- **Plain BLE devices** (fixed MAC): beacon tiles, thermometers, watches, headphones…
-- **iBeacons**, including senders with randomised MACs (e.g. Android phones running the
-  HA Companion App). Bermuda tracks the iBeacon identity (`uuid_major_minor`), not the MAC.
-- **Private BLE devices** (iPhone/iPad/Watch, IRK-based): via the core
-  [Private BLE Device](https://www.home-assistant.io/integrations/private_ble_device/)
-  integration; enrol directly from Bermuda's options menu or the `bermuda.enrol_private_device` action.
-- **Item trackers recognised by advert signature**: AirTag, AirPods, Samsung SmartTag,
-  Tile, TrackR, Nut, Google Find My Device network tags — labelled in the discovery pickers.
-- **InPlay IN100 / DFRobot Fermion beacons**: their `0x0505` telemetry (supply voltage,
-  temperature, ADC voltage) is decoded into dedicated sensors automatically.
-- **Whole categories** (ESPresense-style): track every `apple`, `ibeacon`, `irk`, `named`… device at once.
-
-**As receivers (scanners)**: ESPHome `bluetooth_proxy` nodes, Shelly Plus (Gen2+) proxies,
-or a local USB Bluetooth adaptor (best-effort: USB adaptors don't timestamp adverts).
-
-## Entities provided
-
-Per tracked device: a `device_tracker` (home/not_home; on HA ≥ 2026.6 it can be associated
-with any zone and reports `in_zones`), an **Area** sensor, **Floor**, **Nearest scanner**,
-**Micro-location**, **Distance** and **RSSI** sensors, per-scanner **Distance to <scanner>**
-(+ unfiltered variant) sensors, an **Area last seen** sensor, a diagnostic
-**Area switch reason** sensor (disabled by default), a **Reference power** number and a
-**Mobility mode** select (moving/stationary, tunes the smoothing). IN100 beacons also get
-voltage/temperature/ADC sensors. A **Bermuda Global** service device carries fleet-wide
-counters (proxies, active proxies, devices, visible devices, nearby-devices list) and the
-**Map** image (see [The map](#the-map)).
-
-## How data updates work
-
-Bermuda is a **calculated, 100 % local** integration: it makes no network requests and has
-no external dependencies. Home Assistant's Bluetooth stack pushes advertisements from all
-your proxies as they arrive; Bermuda also runs a light processing cycle (about once per
-second) that smooths RSSI, converts it to distance estimates, arbitrates the winning Area
-per device, and prunes stale devices. Sensor updates are rate-limited (`update_interval`
-option) to reduce recorder churn without sacrificing latency — a closing distance always
-updates immediately.
-
-## Configuration options
-
-The initial setup has **no parameters** (single instance, just confirm). Everything is
-tuned afterwards via **Configure**:
-
-| Option | Default | What it does |
-|---|---|---|
-| `configured_devices` | — | Individual devices to track (the *Scan* step lists nearby, not-yet-tracked devices, strongest first). |
-| `track_categories` | — | Track whole categories (ESPresense-style fingerprints) instead of/alongside individual devices. |
-| `exclude_devices` | — | Denylist that always wins over category tracking. |
-| `ref_power` | −55 dBm | Expected RSSI at 1 m; the global distance calibration. |
-| `attenuation` | 3 | Environmental path-loss factor. |
-| `max_area_radius` | 20 m | Beyond this distance a scanner can't claim the device for its Area. |
-| `devtracker_nothome_timeout` | 30 s | How long unseen before the device_tracker flips to not_home. |
-| `update_interval` | 10 s | Sensor rate-limit interval (internal processing stays ~1 s). |
-| `smoothing_samples` | 20 | Window of the distance-smoothing average. |
-| `max_velocity` | 3 m/s | Readings implying faster retreat are rejected as noise. |
-| Area presence entities | — | Motion/contact/etc. entities whose Area, while *on*, competes with BLE at a per-entity "virtual distance". |
-
-Per-scanner **RSSI offset calibration** and per-device **enrolment** (name, ref_power,
-away-timeout) are managed as config **subentries** on the integration page.
-
-## Actions (services)
-
-| Action | Purpose |
+| Proxies that hear the device | Result |
 |---|---|
-| `bermuda.dump_devices` | Full JSON dump of internal state (optionally filtered by `addresses`, optionally `redact`ed). |
-| `bermuda.enrol_private_device` | Hand an IRK to the Private BLE Device integration so Bermuda tracks an iPhone/Watch. |
-| `bermuda.calibrate_location` / `where_is` / `list_locations` / `remove_location` / `rename_location` | Manage micro-locations (also exposed as Assist intents). |
-| `bermuda.track_device` / `untrack_device` | Add/remove a tracked device without opening the UI. |
-| `bermuda.set_global_calibration` / `set_scanner_offset` / `get_config` | MCP-friendly configuration API. |
-| `bermuda.map` | The map as data: each proxy's place, each tracked device's position and error radius, the measured proxy-to-proxy distances. |
-| `bermuda.pin_proxy` / `unpin_proxy` / `flip_map` / `reset_map` | Fit the map to your floor plan, or start its measurements afresh (see [The map](#the-map)). |
+| Three or more, around it, same floor | Typically within 1 to 3 m. That is the limit of Bluetooth signal strength; comparable projects report the same from ranging alone. |
+| Two | Somewhere along the line between them, with a wide circle. Bermuda cannot tell one side of the line from the other. |
+| One | Drawn at the proxy, with a circle as wide as the reading. |
 
-## Use cases
+If the picture says *"The proxies measure as one straight line"*, the distances between your proxies do not form a
+triangle (common with three proxies and a floor in the way). Pin them to give the map its shape. More proxies help
+far more than tuning: one in each room you care about, and not all in a row.
 
-- **Room-level presence**: drive lights/climate per room from *which Area a person's watch
-  or phone is in*, not just home/away.
-- **Find my keys**: put a tag on the keys, calibrate micro-locations ("key hook",
-  "jacket pocket"), then ask Assist *"where are my keys?"*.
-- **Leaving-home guard**: notify if the backpack's tag is still in the Bedroom when the
-  front door opens.
-- **Presence-hardened automations**: combine BLE with motion sensors via the area-entity
-  override so a triggered motion sensor can win the Area for stationary devices.
+## Places
+
+A place is a named spot, finer than a room: *Key hook*, *Kitchen table*, *Sofa*. Mark it once and every tracked
+device is matched against it, loud or quiet. Each device's **Micro-location** sensor then says which place it is
+at, or just its room when it is not at a marked place (the `at_marked_place` attribute tells the two apart).
+
+- **Mark a place**: Configure → Calibrate → Places, or the `bermuda.calibrate_location` action. Put any device
+  on the spot (a phone is fine) and give it a name.
+- **Ask where something is**: the `bermuda.where_is` action, or Assist: *"where are my keys?"*, *"remember the
+  keys are on the key hook"*. The Assist replies are in English.
+- **Manage**: `bermuda.list_locations`, `rename_location`, `remove_location`.
+
+Places are matched on the pattern of signal strength across all your proxies, with the device's own loudness taken
+out, so they do not depend on the distance calibration. They work best with several proxies in range from
+different sides. *Key hook* versus *kitchen counter* is very doable; *drawer* versus *the shelf right above it* is
+beyond what Bluetooth can resolve. Moving furniture or a proxy means marking the place again.
+
+## Room learning
+
+Most devices are placed well by distance alone. Some keep flipping between two rooms either side of a wall.
+Instead of making you train everything, Bermuda watches for those and offers help:
+
+- It scores how well each device's room is being recognised. If a device stays poorly recognised for about five
+  minutes, a **Repairs** notice asks *"Train a room for Keys?"*. Pick the room it is in, leave it there for five
+  minutes, and Bermuda learns what that room looks like from every proxy.
+- What it learns belongs to the **house**, not to the device that taught it. Matching ignores how loud a device
+  is and compares only the differences between proxies, so one training works for phones, watches and tags alike.
+- You can train on demand: **Configure → Calibrate → Learn a room** (with a live countdown), or the
+  `bermuda.learn_room` action. Give each spot a name and teach as many spots per room as you need, up to 12.
+  Train every room that gets confused with a neighbour, not just one of the pair.
+- A room without a proxy can only be recognised this way. Train it, and tick its doors under
+  [Rooms](#rooms).
+- To forget: tick *Forget* on the same screen, or use `bermuda.reset_learning`.
+
+Learned rooms are stored as raw signal readings, so recalibrating distances later does not affect them. The
+sensitivity, the five minutes and the whole feature are under Configure → Settings → Advanced numbers.
+
+## Google Find Hub tags
+
+Google Find Hub trackers (Pixel and Android phones, Pixel Buds, Chipolo, Pebblebee, Moto Tag and other "Works with
+Find Hub" tags) change their Bluetooth address every 15 minutes or so, which normally makes them untrackable.
+Bermuda follows them as one device.
+
+It does **not** log in to Google itself. It relies on
+[GoogleFindMy-HA](https://github.com/BSkando/GoogleFindMy-HA) (v1.7.0-3 or later), which holds your Google account
+and the keys that identify a tag. No rooting is needed.
+
+1. Install **Google Find My Device** (BSkando/GoogleFindMy-HA) from the Marketplace.
+2. On a computer with Chrome **on your home network**, run its login helper and sign in with the Google account
+   that owns the tags (see "Authentication Part 1" in its README). This creates a `secrets.json` file.
+3. Add that integration in Home Assistant, paste the contents of `secrets.json`, and restart.
+4. In Bermuda, **Configure → Google tags** shows whether it is connected and lists your tags once heard.
+
+Each tag becomes one stable Bermuda device, on the same device page as GoogleFindMy-HA's entities, and places
+marked with it keep working after its address changes. A tag shared between two Google accounts gets one device
+per account. Without GoogleFindMy-HA everything else works as normal.
+
+## Choosing what to track
+
+In a flat or a busy street a Bluetooth scan shows dozens of devices that are not yours. The Configure menu has a
+screen for each job:
+
+| Screen | What it is for |
+|---|---|
+| **Add devices** | Tick from the nearby devices, strongest signal first. |
+| **Hide devices** | Hide whole kinds at once ("Apple device (30)"), or individual devices. Hidden devices vanish from every list. |
+| **Identify a device** | Everything Bermuda knows about one device: maker, service ids, raw data, and which proxies hear it how loudly. |
+| **Calibrate** | Distances, Learn a room, Places. |
+| **Google tags** | Connection status and the tags Bermuda knows. |
+| **Manage** | Untick tracked or hidden devices; track whole categories (every iBeacon, every Apple device...). |
+| **Settings** | Advanced numbers, presence sensors, doors between rooms, enrol a phone by key. |
+
+Each device is labelled with what it is, its name if it sends one, and roughly how far it is from the nearest
+proxy: *"~70 cm from Study"* is probably your phone, *"far from everywhere"* is more than 10 m and probably a
+neighbour's. Bluetooth adverts rarely carry a model name, so the label says only what the device really tells
+us; unidentified devices show raw clues you can search for, like `company 0x04F2`.
+
+### What can be tracked
+
+- **Plain Bluetooth LE devices** with a fixed address: tags, thermometers, headphones, toothbrushes.
+- **iBeacons**, including Android phones running the Companion app's BLE Transmitter.
+- **iPhones, iPads, Apple Watches and Android phones** by their key, through Private BLE Device.
+- **Google Find Hub tags**, as above.
+- **Item trackers** recognised by their advert: AirTag, AirPods, Samsung SmartTag, Tile. Without a key they can
+  only be followed until their address changes.
+- **InPlay IN100 beacons**: their voltage and temperature readings become sensors.
+
+## Calibrating distances
+
+Bermuda turns signal strength into metres using two numbers (the signal at 1 m, and how quickly it fades) plus a
+small correction for each proxy. **Configure → Calibrate → Distances** measures them for you:
+
+1. Pick the phone you will hold, screen on and awake.
+2. **Distance**: pick a proxy, hold the phone 1 m from it and press Submit; then 3 m away in a straight line and
+   Submit again.
+3. **Even out a proxy** (optional, once per proxy): hold the phone 1 m from it. This corrects proxies that hear a
+   little louder or quieter than the rest.
+4. **Save and finish.** Nothing changes until you do; Discard throws it all away.
+
+The screen counts down and shows readings as they arrive, stops as soon as it has enough, and tells you when a
+measurement is bad and why (too few readings, too jumpy, or the far reading was not weaker than the near one). If
+a proxy cannot hear the phone at 3 m, pick 2 m or skip that step.
+
+Tip: if you track the phone with the Companion app's BLE Transmitter, set its power to high and its advertise
+mode to low latency. Calibration is much quicker and the readings steadier.
+
+## Entities
+
+**For each tracked device**
+
+| Entity | What it shows |
+|---|---|
+| Area | The room. Attributes include the place, if any. |
+| Floor | The room's floor (when your Areas have floors). |
+| Micro-location | The marked [place](#places) the device is at, or its room. |
+| Distance | Metres to the closest proxy. |
+| `device_tracker` | Home / not home, for attaching to a Person. |
+| Reference power (number), Mobility type (select) | Per-device tuning. |
+| Nearest scanner, Nearest RSSI, Area last seen, Area switch diagnostic | Detail for troubleshooting. Disabled until you enable them. |
+| Distance to *proxy*, Unfiltered distance to *proxy* | One of each per proxy. Disabled until you enable them. |
+
+**For the whole house** (the *Bermuda Global* device): the **Map** image, and counts of proxies, active proxies,
+devices and visible devices.
+
+Sensor updates are rate-limited (10 s by default) to keep the recorder quiet, but a device getting closer always
+updates at once.
+
+## Actions
+
+Every setting that matters can be driven without the menus, so automations, Assist and MCP clients can use them.
+
+| Action | What it does |
+|---|---|
+| `bermuda.map` | The map as data: proxies, device positions with error radius, measured distances. |
+| `bermuda.pin_proxy` · `unpin_proxy` · `flip_map` · `reset_map` | Fit [the map](#the-map) to your floor plan, or measure it afresh. |
+| `bermuda.calibrate_location` · `where_is` · `list_locations` · `rename_location` · `remove_location` | Mark and query [places](#places). |
+| `bermuda.learn_room` · `reset_learning` | Teach or forget a room ([room learning](#room-learning)). |
+| `bermuda.track_device` · `untrack_device` | Start or stop tracking a device. |
+| `bermuda.enrol_private_device` | Hand a phone's key to Private BLE Device so Bermuda can track it. |
+| `bermuda.set_global_calibration` · `set_scanner_offset` · `get_config` | Read and set the distance calibration. |
+| `bermuda.dump_devices` | Everything Bermuda knows, as JSON. Use `redact: true` before sharing it. The format is internal and may change between releases. |
+
+Assist intents: `BermudaWhereIs`, `BermudaCalibrateLocation`, `BermudaListLocations`.
+
+## Settings
+
+Under **Configure → Settings → Advanced numbers**. The defaults suit most homes; calibrate before changing them.
+
+| Setting | Default | What it does |
+|---|---|---|
+| Reference power | −55 dBm | Expected signal at 1 m. Set by calibration. |
+| Attenuation | 3 | How quickly the signal fades with distance. Set by calibration. |
+| Maximum radius | 20 m | Beyond this a proxy cannot claim a device for its Area. |
+| Maximum velocity | 3 m/s | Readings that imply the device moved away faster are treated as noise. |
+| Smoothing samples | 20 | How many readings the distance is averaged over. |
+| Update interval | 10 s | How often sensors are written (the calculation itself runs about once a second). |
+| Away timeout | 30 s | How long unseen before the `device_tracker` says not home. |
+| Room learning | on, 0.5, 300 s | Whether to watch for poorly recognised devices, how poor, and for how long before asking. |
+
+Per-proxy corrections and per-device settings (name, reference power, away timeout) are listed on the
+integration's page as sub-entries.
 
 ## Example automations
 
-Turn on the office lights when your watch enters the Office:
+Lights follow a watch into the office:
 
 ```yaml
 automation:
   - alias: "Office lights follow my watch"
     triggers:
       - trigger: state
-        entity_id: sensor.my_watch_area   # Bermuda Area sensor
+        entity_id: sensor.my_watch_area
         to: "Office"
     actions:
       - action: light.turn_on
@@ -436,7 +372,7 @@ automation:
           area_id: office
 ```
 
-Warn when leaving without the keys:
+Warn when the front door opens and the keys are still inside:
 
 ```yaml
 automation:
@@ -452,172 +388,69 @@ automation:
     actions:
       - action: notify.mobile_app_phone
         data:
-          message: "Door opened but the keys are still {{ states('sensor.keys_tag_area') }}!"
+          message: "The keys are still at {{ states('sensor.keys_tag_micro_location') }}."
 ```
 
-## Known limitations
+Read a position off the map in a template (metres, with the error radius):
 
-- **BLE distance is an estimate.** RSSI varies with walls, bodies and antenna orientation;
-  expect metre-scale accuracy at best. Bermuda optimises *which room*; [the map](#the-map)
-  adds coordinates with an error radius, and needs three or more proxies around a spot
-  before that radius gets small.
-- **Area changes are damped on purpose.** The mobility-aware hysteresis trades a few
-  seconds of latency for stability; a device sitting between two rooms may legitimately
-  read as either.
-- **Proxies need an Area.** Devices seen only by area-less proxies can't be placed
-  (a repair issue guides you through fixing this).
-- **USB adaptors are second-class**: no advert timestamps, so distances are coarser.
-- **Randomised MACs without IRK/iBeacon identity can't be tracked long-term** (they rotate);
-  use Private BLE Device (IRK) or an iBeacon-capable app instead.
-- **Assist intent replies are English-only** (custom intents have no HA translation
-  mechanism; voice assistants and MCP clients typically rephrase in your language).
+```jinja
+{% set keys = state_attr('image.bermuda_global_map', 'devices') | selectattr('name', 'eq', 'Keys') | first %}
+{{ keys.x }}, {{ keys.y }} (within {{ keys.error }} m)
+```
+
+## Limits
+
+- **Bluetooth distance is an estimate.** Walls, bodies and the way a device is facing all change the signal.
+  Expect the right room most of the time and metre-scale positions at best.
+- **Room changes are damped on purpose.** A few seconds of delay buys stability; a device sitting between two
+  rooms may fairly read as either.
+- **Proxies need an Area.** A Repairs notice walks you through fixing any that do not have one.
+- **Devices that change address cannot be followed without a key or an iBeacon identity.** That includes iPhones,
+  most Android phones, AirTags and SmartTags.
+- **The map is a sketch.** See [what to expect](#the-map). It mixes floors on one plan.
+- **USB adaptors are second-class**: no advert timestamps, so everything is coarser.
 
 ## Troubleshooting
 
-- **"No scanners" in the options menu status**: no Bluetooth proxies are feeding HA. Check
-  your ESPHome `bluetooth_proxy`/Shelly configuration; the scanner table in that same menu
-  shows each proxy's last-advert age (✔ fresh / ⚠ slow / ☠ silent).
-- **Repair: "Some Bluetooth Proxies don't have an AREA"**: assign an Area on each proxy's
-  device page, then press *Submit* on the repair — Bermuda re-checks immediately.
-- **Distances look wrong**: calibrate `ref_power` globally (device at exactly 1 m from a
-  proxy), then per-scanner RSSI offsets via the calibration subentries.
-- **Device flip-flops between rooms**: set its **Mobility mode** select to *stationary*
-  (steadier smoothing), add/move a proxy, or lower `max_area_radius`.
-- **Everything is "unavailable" after HA 2026.6**: the Bluetooth *Auto* scanning mode cut
-  radio duty-cycles; if a proxy went quiet, check it still appears in the scanner table.
-- **Deep diagnosis**: call `bermuda.dump_devices` (with `redact: true` when sharing) and
-  attach it to your issue, plus the integration's Diagnostics download.
+| Symptom | What to check |
+|---|---|
+| The Configure menu says there are no proxies | No Bluetooth proxy is feeding Home Assistant. The menu's table shows when each proxy was last heard. |
+| Repairs: "Some Bluetooth proxies don't have an Area" | Give each proxy's device an Area, then press Submit on the notice. |
+| Distances look wrong | Run [Calibrate distances](#calibrating-distances). |
+| A device flips between rooms | Set its Mobility type to *Stationary*, [teach the rooms](#room-learning), tick the [doors](#rooms), or move a proxy. |
+| A device is not in the Add devices list | It may be hidden (Manage → Hidden devices), out of range, or changing its address (see [First steps](#first-steps)). |
+| The map says "No plan yet" | It is still measuring. Leave a phone beside each proxy for a couple of minutes, or [pin](#the-map) the proxies. |
+| The map is a straight line or mirrored | Pin three proxies, or use `bermuda.flip_map`. |
 
-## FAQ
+When asking for help, attach the integration's **Download diagnostics** file and the output of
+`bermuda.dump_devices` with `redact: true`.
 
-See [The FAQ](https://github.com/foXaCe/bermuda/wiki/FAQ) in the upstream Wiki!
+## Where this fork comes from
 
-## Hacking tips
+| Project | What it contributed |
+|---|---|
+| [agittins/bermuda](https://github.com/agittins/bermuda) | The original Bermuda by [@agittins](https://github.com/agittins): room presence from Bluetooth proxies, and the idea of the map. |
+| [foXaCe/bermuda](https://github.com/foXaCe/bermuda) | The maintained upstream by [@foXaCe](https://github.com/foXaCe) ([sponsor](https://github.com/sponsors/foXaCe)): modern Home Assistant support, presence sensors, tests. |
+| [belikh/bermuda2](https://github.com/belikh/bermuda2) | Micro-locations and the action/Assist API. |
+| [slm020/bermuda-fmdn](https://github.com/slm020/bermuda-fmdn) | By [@slm020](https://github.com/slm020): Find Hub tags, room learning and the room estimate, places for the whole house, guided calibration, the device picker. |
+| **This repository** | The map: automatic proxy layout, device positions with an error radius, the map picture and its actions. |
 
-Wanna improve this? Awesome! Bear in mind this is my first ever HA
-integration, and I'm much more greybeard sysadmin than programmer, so ~~if~~where
-I'm doing stupid things I really would welcome some improvements!
+The [upstream wiki](https://github.com/foXaCe/bermuda/wiki/) and the
+[Home Assistant community thread](https://community.home-assistant.io/t/bermuda-bluetooth-ble-room-presence-and-tracking-custom-integration/625780)
+are good background, but they describe upstream: everything in the table above from belikh onwards is documented
+only here. Please report problems with this fork [here](https://github.com/negative-video/bermuda-fmdn/issues), not
+upstream.
 
-You can start by using the service `bermuda.dump_devices` to examine the
-internal state.
+## Contributing
 
-### Using `bermuda.dump_devices` service
+Pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). [ARCHITECTURE.md](ARCHITECTURE.md) explains how
+the pieces fit together, and [CHANGELOG.md](CHANGELOG.md) lists what changed in each release.
 
-Just calling the service `bermuda.dump_devices` will give you a full dump of the internal
-data structures that bermuda uses to track and calculate its state. This can be helpful
-for working out what's going on and troubleshooting, or to use if you have a very custom
-need that you can solve with template sensors etc.
+Licensed under the [MIT License](LICENSE). Bermuda grew from
+[@oncleben31](https://github.com/oncleben31)'s cookiecutter template and
+[@ludeeus](https://github.com/ludeeus)'s integration blueprint.
 
-If called with no parameters, the service will return all data. parameters are available
-which let you limit or reformat the resulting data to make it easier to work with. In particular
-the `addresses` parameter is helpful to only return data relevant for one or more MAC addresses
-(or iBeacon UUIDs).
-See the information on parameters in the `Services` page in Home Assistant, under `Developer Tools`.
-
-Important: If you decide to use the results of this call for your own templates etc, bear in mind that
-the format might change in any release, and won't necessarily be considered a "breaking change".
-This is because the structure is used internally, rather than being a published API. That said, efforts will be made
-to indicate in the release notes if fields in the structure are renamed or moved, but not for adding new
-items.
-
-## Prior Art
-
-The `bluetooth_tracker` and `ble_tracker` integrations are only built to give a "home/not home"
-determination, and don't do "Area" based location. (nb: "Zones" are places outside the
-home, while "Areas" are rooms/areas inside the home). I wanted to be free to experiment with
-this in ways that might not suit core, but hopefully at least some of this could find
-a home in the core codebase one day.
-
-The "monitor" script uses standalone Pi's to gather bluetooth data and then pumps it into
-MQTT. It doesn't use the `bluetooth_proxy` capabilities which I feel are the future of
-home bluetooth networking (well, it is for my home, anyway!).
-
-ESPresense looks cool, but I don't want to dedicate my nodes to non-esphome use, and again
-it doesn't leverage the bluetooth proxy features now in HA. I am probably reinventing
-a fair amount of ESPresense's wheel.
-
-## Installation
-
-This fork is not in the HACS default list (searching HACS for "Bermuda" finds the original, not this fork).
-Add it as a custom repository: in HACS open the three-dot menu, choose **Custom repositories**, enter
-`https://github.com/negative-video/bermuda-fmdn` with type **Integration**, then install it. Or click the button below to
-be taken straight there.
-
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=negative-video&repository=bermuda-fmdn&category=Integration)
-
-You should now be able to add the `Bermuda BLE Trilateration` integration. Once you have done that,
-you need to restart Home Assistant, then in `Settings`, `Devices & Services` choose `Add Integration`
-and search for `Bermuda BLE Trilateration`. It's possible that it will autodetect for you just by
-noticing nearby bluetooth devices.
-
-Once the integration is added, you need to set up your devices by clicking `Configure` in `Devices and Services`,
-`Bermuda BLE Trilateration`.
-
-In the `Configuration` dialog, you can choose which bluetooth devices you would like the integration to track.
-
-You can manually install Bermuda by doing the following:
-
-1. Using the tool of choice open the directory (folder) for your HA configuration (where you find `configuration.yaml`).
-2. If you do not have a `custom_components` directory (folder) there, you need to create it.
-3. In the `custom_components` directory (folder) create a new folder called `bermuda`.
-4. Download _all_ the files from the `custom_components/bermuda/` directory (folder) in this repository.
-5. Place the files you downloaded in the new directory (folder) you created.
-6. Restart Home Assistant
-7. In the HA UI go to "Configuration" -> "Integrations" click "+" and search for "Bermuda BLE Trilateration"
-
-## Removal
-
-To remove the Bermuda integration:
-
-1. In Home Assistant, go to **Settings** → **Devices & Services**
-2. Find **Bermuda BLE Trilateration** and click on it
-3. Click the three-dot menu (⋮) and select **Delete**
-4. Restart Home Assistant
-
-If you installed via HACS, you can also uninstall it from the HACS interface after removing the integration.
-
-<!---->
-
-## Contributions are welcome!
-
-If you want to contribute to this please read the [Contribution guidelines](CONTRIBUTING.md)
-
-## Credits
-
-Bermuda was created by [@agittins](https://github.com/agittins) and is maintained upstream by
-[@foXaCe](https://github.com/foXaCe) ([sponsor](https://github.com/sponsors/foXaCe)). The Google Find Hub
-support, room learning, Places and guided calibration in this fork were first built by
-[@slm020](https://github.com/slm020).
-
-This project was generated from [@oncleben31](https://github.com/oncleben31)'s [Home Assistant Custom Component Cookiecutter](https://github.com/oncleben31/cookiecutter-homeassistant-custom-component) template.
-
-Code template was mainly taken from [@Ludeeus](https://github.com/ludeeus)'s [integration_blueprint][integration_blueprint] template
-[Cookiecutter User Guide](https://cookiecutter-homeassistant-custom-component.readthedocs.io/en/stable/quickstart.html)\*\*
-
----
-
-[integration_blueprint]: https://github.com/custom-components/integration_blueprint
-
-
-[commits-shield]: https://img.shields.io/github/commit-activity/y/negative-video/bermuda-fmdn.svg?style=for-the-badge
-[commits]: https://github.com/negative-video/bermuda-fmdn/commits/HEAD
-
-[hacs]: https://hacs.xyz
-[hacsbadge]: https://img.shields.io/badge/HACS-Custom-orange.svg?style=for-the-badge
-
-[haminver]: https://github.com/negative-video/bermuda-fmdn/blob/HEAD/hacs.json
-[haminverbadge]: https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fgithub.com%2Fnegative-video%2Fbermuda-fmdn%2Fraw%2FHEAD%2Fhacs.json&query=%24.homeassistant&style=for-the-badge&logo=homeassistant&logoColor=%2311BDF2&label=Minimum%20HA%20Version
-
-
-[forum-shield]: https://img.shields.io/badge/community-forum-brightgreen.svg?style=for-the-badge
-[forum]: https://community.home-assistant.io/
-
-[license-shield]: https://img.shields.io/github/license/negative-video/bermuda-fmdn.svg?style=for-the-badge
-[maintenance-shield]: https://img.shields.io/badge/maintainer-%40negative--video-blue.svg?style=for-the-badge
-
-
-[pre-commit]: https://github.com/pre-commit/pre-commit
-[pre-commit-shield]: https://img.shields.io/badge/pre--commit-enabled-brightgreen?style=for-the-badge
-
-
-[user_profile]: https://github.com/negative-video
+[ha-badge]: https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fgithub.com%2Fnegative-video%2Fbermuda-fmdn%2Fraw%2FHEAD%2Fhacs.json&query=%24.homeassistant&logo=homeassistant&logoColor=%2311BDF2&label=Home%20Assistant%20%E2%89%A5
+[ha-min]: https://github.com/negative-video/bermuda-fmdn/blob/HEAD/hacs.json
+[license-badge]: https://img.shields.io/github/license/negative-video/bermuda-fmdn.svg
+[hacs-badge]: https://img.shields.io/badge/Marketplace%20%2F%20HACS-custom%20repository-orange.svg
