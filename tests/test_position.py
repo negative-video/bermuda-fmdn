@@ -10,11 +10,13 @@ import pytest
 from custom_components.bermuda.position import (
     DRIFT_SPEED,
     FORGET_SECONDS,
+    LOUDNESS_SECONDS,
     MAX_ERROR,
     SILENT_MISFIT_FINE,
     SILENT_MISFIT_MOST,
     SILENT_SURE,
     RATIO_SIGMA,
+    SCALE_SIGMA,
     Fix,
     PositionTracker,
     Reading,
@@ -410,3 +412,53 @@ def test_a_surer_reading_counts_for_more():
     sure = solve_position([Reading(x, y, 4.0, sigma=0.2) for x, y in CORNERS])
     unsure = solve_position([Reading(x, y, 4.0, sigma=0.8) for x, y in CORNERS])
     assert unsure.error > sure.error
+
+
+def _quiet(point, anchors=CORNERS, factor=1.3):
+    """What the proxies measure of a device that is quieter than its settings say: everything too far."""
+    return [Reading(r.x, r.y, r.distance * factor) for r in _readings(point, anchors=anchors)]
+
+
+def test_a_fix_says_how_loud_the_device_seems():
+    assert solve_position(_readings((4.0, 3.0))).loudness == pytest.approx(0.0, abs=0.02)
+    quiet = solve_position(_quiet((4.0, 3.0)))
+    assert 0.1 < quiet.loudness < math.log(1.3)  # quieter than its settings say, held back towards "as they say"
+    loud = solve_position(_quiet((4.0, 3.0), factor=0.7))
+    assert loud.loudness < -0.1
+    # What is known already is taken out first, and fewer than three proxies leave it as it was.
+    known = solve_position(_quiet((4.0, 3.0)), loudness=(math.log(1.3), 0.05))
+    assert known.loudness == pytest.approx(math.log(1.3), abs=0.03)
+    assert math.hypot(known.x - 4.0, known.y - 3.0) < 0.2
+    two = _quiet((3.0, 2.0), anchors=[(0.0, 0.0), (6.0, 0.0)])
+    assert solve_position(two).loudness == 0.0
+    told = solve_position(two, prior=(3.0, 2.0, 3.0), loudness=(math.log(1.3), 0.1))
+    untold = solve_position(two, prior=(3.0, 2.0, 3.0))
+    assert told.loudness == pytest.approx(math.log(1.3), abs=1e-3)
+    assert told.y == pytest.approx(2.0, abs=0.1)  # with the factor out, the two circles meet where it is
+    assert untold.y > 2.5  # as measured they meet further out
+
+
+def test_tracker_learns_a_devices_loudness_and_keeps_it_when_few_proxies_hear():
+    truth = (5.0, 2.0)
+    tracker = PositionTracker()
+    for second in range(0, 60, 2):
+        fix = tracker.update(_quiet(truth), float(second))
+    assert tracker.loudness == pytest.approx(math.log(1.3), abs=0.03)  # one fix gets part of the way; many get there
+    assert tracker.loudness > 1.3 * solve_position(_quiet(truth)).loudness
+    assert tracker.loudness_sigma < SCALE_SIGMA / 3
+    assert math.hypot(fix.x - truth[0], fix.y - truth[1]) < 0.2
+    # Now only two proxies hear it. What was learnt of its loudness is still taken out, and two
+    # proxies cannot say more about it.
+    learnt = tracker.loudness * math.exp(-4.0 / LOUDNESS_SECONDS)  # four seconds on, it has faded a touch
+    fix = tracker.update(_quiet(truth, anchors=CORNERS[:2]), 62.0)
+    assert fix.loudness == pytest.approx(learnt, abs=1e-3)
+    assert tracker.loudness == pytest.approx(learnt, abs=1e-3)
+    assert math.hypot(fix.x - truth[0], fix.y - truth[1]) < 0.3
+
+    # Unheard for a long while, what was learnt fades: the phone may be out of the pocket by now.
+    tracker.update(_readings(truth, anchors=CORNERS[:2]), 62.0 + 4 * LOUDNESS_SECONDS)
+    assert abs(tracker.loudness) < 0.05
+    assert tracker.loudness_sigma == pytest.approx(SCALE_SIGMA, rel=0.01)
+    tracker.loudness = 0.3
+    tracker.reset()
+    assert (tracker.loudness, tracker.loudness_sigma) == (0.0, SCALE_SIGMA)

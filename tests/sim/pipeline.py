@@ -39,7 +39,7 @@ from custom_components.bermuda.const import (
 )
 from custom_components.bermuda.coordinator_map import FRESH_SECONDS, LOCATE_EVERY, proxy_reading
 from custom_components.bermuda.map_calibrate import MIN_READINGS, Observation, propose
-from custom_components.bermuda.position import RATIO_SIGMA, Fix, PositionTracker, Reading
+from custom_components.bermuda.position import RATIO_SIGMA, SCALE_SIGMA, Fix, PositionTracker, Reading
 
 from .world import FLOOR_HEIGHT, TYPICAL_POWER, House, Proxy
 
@@ -59,12 +59,14 @@ class Arm:
     name: str
     level: bool = False  # distances from each advert's level over the last seconds, not its smoothed distance
     sigma: bool = False  # each reading says how far off it may be
+    loudness: bool = False  # a device's loudness is carried from fix to fix
 
 
 BASELINE = Arm("baseline")
 LEVEL = Arm("1 level", level=True)
 SIGMA = Arm("2 sigma", level=True, sigma=True)
-ARMS = [BASELINE, LEVEL, SIGMA]  # each adds one change to the one before
+LOUDNESS = Arm("3 loudness", level=True, sigma=True, loudness=True)
+ARMS = [BASELINE, LEVEL, SIGMA, LOUDNESS]  # each adds one change to the one before
 
 
 @dataclass
@@ -223,6 +225,8 @@ class Bermuda:
         tracker = self.trackers[address]
         if now - self.located.get(address, -math.inf) >= LOCATE_EVERY:
             self.located[address] = now
+            if not self.arm.loudness:  # as it was: each fix works the loudness out afresh
+                tracker.loudness, tracker.loudness_sigma = 0.0, SCALE_SIGMA
             tracker.update(self.readings(address, level), now)
         return tracker.fix
 

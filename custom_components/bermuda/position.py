@@ -16,7 +16,10 @@ indoor radio (log-normal shadowing) this is the most likely position given the r
 **Walls and weak transmitters.** A wall or a body in the way only ever makes a proxy read *too
 far*, so a reading that is farther than fits is forgiven more than one that is nearer than fits.
 And a device that transmits weakly (or loudly) makes *every* proxy read too far (or too near) by
-the same factor; with three or more proxies that common factor is estimated and taken out.
+the same factor; with three or more proxies that common factor is estimated and taken out. One
+fix says little about it, and it changes slowly (a phone goes into a pocket and stays there for
+minutes), so ``PositionTracker`` carries it from fix to fix: each fix that can tell nudges it, and
+a fix from one or two proxies, which cannot, still has it taken out.
 
 **How sure it is.** The answer comes with an error radius worked out from the geometry: three
 proxies around the device give a small radius; two proxies, or proxies all in a line, cannot
@@ -78,6 +81,7 @@ WALL_KNEE = 1.0  # a proxy reading farther than fits, by more than this many sca
 SCALE_MIN_PROXIES = 3  # with fewer, "everything reads far" cannot be told from "it is far"
 SCALE_SIGMA = 0.35  # how much a device's own loudness typically shifts every distance (ratio, log units)
 SCALE_LIMIT = math.log(2.0)  # never correct by more than a factor of two either way
+LOUDNESS_SECONDS = 300.0  # what was learnt of a device's loudness fades over about this long
 RING_STARTS = 4  # the fit is also started from this many points on the nearest proxy's ring
 NEAR_STARTS = 3  # ...and from this many of the nearest proxies themselves
 SAME_PLACE = 0.25  # m: two answers closer than this are the same answer
@@ -133,6 +137,9 @@ class Fix:
     # and this is one of the two (the other is the same distance away on the opposite side).
     side: tuple[float, float] | None = None
     silent: int = 0  # how many listening proxies that did not hear it were taken into account
+    # The factor taken out of every distance for the device's own loudness, as its logarithm:
+    # above 0 it is quieter than its settings say (everything read too far), below 0 louder.
+    loudness: float = 0.0
 
     @property
     def ambiguous(self) -> bool:
@@ -336,23 +343,29 @@ def _mirror(readings: Sequence[Reading], x: float, y: float) -> tuple[float, flo
     return 2 * foot_x - x, 2 * foot_y - y
 
 
+def _usable(readings: Sequence[Reading]) -> list[Reading]:
+    """The readings that say something: a real distance."""
+    return [r for r in readings if r.distance > 0 and math.isfinite(r.distance)]
+
+
 def solve_position(
     readings: Sequence[Reading],
     prior: tuple[float, float, float] | None = None,
     *,
     other: tuple[float, float] | None = None,
     silent: Sequence[Silent] = (),
+    loudness: tuple[float, float] | None = None,
 ) -> Fix | None:
     """
     The point that best fits the proxies' distances, or None when there are no readings.
 
-    See :func:`_solve` for ``prior`` and ``other``. ``silent`` is the proxies that are listening
-    and do not hear the device: places within their reach become less likely (see :class:`Silent`).
-    They never make a position on their own, and they count for less the worse the readings agree
-    with each other (SILENT_MISFIT_FINE to SILENT_MISFIT_MOST): the position is first worked out
-    from the readings alone to see.
+    See :func:`_solve` for ``prior``, ``other`` and ``loudness``. ``silent`` is the proxies that are
+    listening and do not hear the device: places within their reach become less likely (see
+    :class:`Silent`). They never make a position on their own, and they count for less the worse
+    the readings agree with each other (SILENT_MISFIT_FINE to SILENT_MISFIT_MOST): the position is
+    first worked out from the readings alone to see.
     """
-    fix = _solve(readings, prior, other)
+    fix = _solve(readings, prior, other, loudness=loudness)
     if fix is None or not silent:
         return fix
     trust = (SILENT_MISFIT_MOST - fix.misfit) / (SILENT_MISFIT_MOST - SILENT_MISFIT_FINE)
@@ -364,7 +377,7 @@ def solve_position(
     ]
     if trust <= 0 or not silent:
         return fix
-    return _solve(readings, prior, other, silent)
+    return _solve(readings, prior, other, silent, loudness)
 
 
 def _solve(
@@ -372,6 +385,7 @@ def _solve(
     prior: tuple[float, float, float] | None,
     other: tuple[float, float] | None,
     silent: Sequence[Silent] = (),
+    loudness: tuple[float, float] | None = None,
 ) -> Fix | None:
     """
     The point that best fits the proxies' distances, or None when there are no readings.
@@ -384,12 +398,21 @@ def _solve(
     as the prior and the second here. Each is then followed up on its own, and the device is only
     put on one side when the readings make that side clearly the better fit, never by chance.
 
+    ``loudness`` is what is known already of the factor the device's own loudness puts on every
+    distance: its logarithm and how unsure that is (see ``Fix.loudness``). It is taken out before
+    the fit, and three or more proxies then correct it. Without it nothing is known: no factor,
+    give or take SCALE_SIGMA.
+
     ``silent``: see :func:`solve_position`, which is what to call.
     """
-    readings = [r for r in readings if r.distance > 0 and math.isfinite(r.distance)]
+    readings = _usable(readings)
     if not readings:
         return None
-    distances = [max(r.distance, CORE_METRES) for r in readings]
+    known, unsure = loudness if loudness is not None else (0.0, SCALE_SIGMA)
+    measured = [max(r.distance, CORE_METRES) for r in readings]
+    distances = [d / math.exp(known) for d in measured]
+    # A reach is in the same metres as the distances, so it is corrected with them (here and below).
+    silent = [replace(s, reach=s.reach / math.exp(known)) for s in silent]
     centre = _start_point(readings)
     if prior is None:
         spread = min(max(median(distances), FIRST_FIX_MIN_SPREAD), FIRST_FIX_MAX_SPREAD)
@@ -405,18 +428,18 @@ def _solve(
         (_fit(readings, distances, prior, point, silent) for point in _starts(readings, distances, start)),
         key=lambda fit: fit[2],
     )
+    factor = known
     if len(readings) >= SCALE_MIN_PROXIES:
         # A weak or strong transmitter (a phone in a pocket, a loud beacon) makes every proxy read
         # too far or too near by the same factor. Estimate that factor from how the readings miss
-        # on average (the surer readings counting for more), held back towards "no correction",
-        # and fit again without it.
+        # on average (the surer readings counting for more), held back towards what was known of
+        # it, and fit again without it.
         weights = [1.0 / _sigma(r) ** 2 for r in readings]
         miss = [math.log(d / _range(r, x, y)) for r, d in zip(readings, distances, strict=True)]
-        factor = sum(w * m for w, m in zip(weights, miss, strict=True)) / (sum(weights) + 1.0 / SCALE_SIGMA**2)
-        factor = min(max(factor, -SCALE_LIMIT), SCALE_LIMIT)
-        distances = [d / math.exp(factor) for d in distances]
-        # A reach is in the same metres as the distances, so it is corrected with them.
-        silent = [replace(s, reach=s.reach / math.exp(factor)) for s in silent]
+        more = sum(w * m for w, m in zip(weights, miss, strict=True)) / (sum(weights) + 1.0 / unsure**2)
+        factor = min(max(known + more, -SCALE_LIMIT), SCALE_LIMIT)
+        distances = [d / math.exp(factor) for d in measured]
+        silent = [replace(s, reach=s.reach * math.exp(known - factor)) for s in silent]
         x, y, cost, data_cost, spread = _fit(readings, distances, prior, (x, y), silent)
     # Is there a second place that fits as well? Either the mirror image of the answer in the line
     # of proxies, or what the other of two earlier candidates has become.
@@ -446,7 +469,7 @@ def _solve(
     # says (give or take), so the geometry's share of the error cannot sensibly be larger than that.
     reach = max(REACH_FACTOR * min(distances), FIRST_FIX_MIN_SPREAD)
     error = math.hypot(min(spread, reach) * max(1.0, misfit), half_gap)
-    return Fix(x, y, min(error, MAX_ERROR), len(readings), round(misfit, 2), side, len(silent))
+    return Fix(x, y, min(error, MAX_ERROR), len(readings), round(misfit, 2), side, len(silent), round(factor, 3))
 
 
 @dataclass
@@ -455,6 +478,10 @@ class PositionTracker:
 
     fix: Fix | None = None
     stamp: float = field(default=-math.inf)
+    # What the fixes so far say of the device's own loudness (see ``Fix.loudness``), and how unsure that is.
+    loudness: float = 0.0
+    loudness_sigma: float = SCALE_SIGMA
+    loudness_stamp: float = field(default=-math.inf)
 
     def update(self, readings: Sequence[Reading], now: float, silent: Sequence[Silent] = ()) -> Fix | None:
         """
@@ -468,9 +495,15 @@ class PositionTracker:
             self.fix = None
         if not readings:
             return self.fix
+        # What was learnt of the device's loudness fades slowly: back towards "as loud as its settings say".
+        keep = math.exp(-max(now - self.loudness_stamp, 0.0) / LOUDNESS_SECONDS)
+        self.loudness *= keep
+        self.loudness_sigma = math.sqrt(self.loudness_sigma**2 * keep**2 + SCALE_SIGMA**2 * (1.0 - keep**2))
+        self.loudness_stamp = now
+        loudness = (self.loudness, self.loudness_sigma)
         # Where these readings alone put it. With an earlier fix this only shows whether the device
         # has moved, which the silent proxies add nothing to; the fix proper, below, has them.
-        fix = solve_position(readings, silent=() if self.fix is not None else silent)
+        fix = solve_position(readings, silent=() if self.fix is not None else silent, loudness=loudness)
         if fix is not None and self.fix is not None:
             # Most of the time a device is lying still or in a pocket on a chair, and then the
             # earlier position should count for a lot. Only when the new readings put it clearly
@@ -486,12 +519,19 @@ class PositionTracker:
                 apart = math.hypot(last[0] - self.fix.x, last[1] - self.fix.y)
                 sure = math.sqrt(max(sure**2 - apart**2, CORE_METRES**2))
             reach = math.hypot(sure, speed * max(elapsed, 0.0))
-            fix = solve_position(readings, (*last, reach), other=other, silent=silent)
+            fix = solve_position(readings, (*last, reach), other=other, silent=silent, loudness=loudness)
         if fix is not None:
             self.fix, self.stamp = fix, now
+            if fix.proxies >= SCALE_MIN_PROXIES:
+                # Enough proxies to tell "it is quiet" from "it is far": keep what they said, and
+                # be that much surer of it next time.
+                told = sum(1.0 / _sigma(r) ** 2 for r in _usable(readings))
+                self.loudness = fix.loudness
+                self.loudness_sigma = 1.0 / math.sqrt(told + 1.0 / self.loudness_sigma**2)
         return self.fix
 
     def reset(self) -> None:
-        """Forget the position (eg the proxies were moved on the plan)."""
+        """Forget the position (eg the proxies were moved on the plan), and what it said of the device's loudness."""
         self.fix = None
         self.stamp = -math.inf
+        self.loudness, self.loudness_sigma, self.loudness_stamp = 0.0, SCALE_SIGMA, -math.inf
