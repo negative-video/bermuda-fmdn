@@ -62,6 +62,8 @@ class BermudaMapImage(BermudaGlobalEntity, ImageEntity):
     _attr_has_entity_name = True
     _attr_translation_key = "map"
     _attr_content_type = "image/svg+xml"
+    # Positions change all day long; keeping every one would only bloat the recorder database.
+    _unrecorded_attributes = frozenset({"proxies", "devices"})
 
     def __init__(
         self,
