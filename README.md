@@ -293,10 +293,18 @@ really is, and say which it is:
 **Distances from known places** at the bottom of the list then shows what all of that says: the fade rate of your
 home, a correction for each proxy that hears louder or quieter than the others, and each placed device's own
 strength at 1 m, beside what they are now, with how far off Bermuda's distances to those places are before and
-after. As soon as those settings would make the distances clearly better, the top of the list says so. A proxy whose
+after. Only the difference between proxies can be measured, so the proxy in the middle is taken as hearing
+normally (between two, the one that leaves your devices at an ordinary strength): a proxy shut in a cupboard gets
+the whole correction, not half of it. As soon as those settings would make the distances clearly better, the top of
+the list says so. A proxy whose
 correction changes by 10 dB or more is pointed out: it hears much better or worse than the others, or something is
 not where the map has it. **Use these settings** saves them, exactly as [the guided calibration](#calibrating-distances) would;
 Bermuda reloads to take them up, which takes a few seconds. Nothing changes until you press it.
+
+Rooms gain from it too. The [room estimate](#room-learning) compares how loudly each room's proxy hears a device,
+in raw signal, because corrections measured by hand proved too rough for that. Corrections worked out from known
+places are measured against real distances, so for those proxies the corrected signal is used: without that, a
+room whose proxy sits in a cupboard could never win.
 
 What it can and cannot tell: one device heard by one proxy settles that device's strength and nothing else. The
 fade rate only moves once the known distances differ enough to show it, which is what a phone set down in several

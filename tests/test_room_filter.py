@@ -329,3 +329,28 @@ def test_usual_loudness_rolls_into_hours_and_forgets_after_a_week():
     g.hours["kitchen"] = [[wall, -80.0, 30.0]]
     g.forget_levels()
     assert not g.hours
+
+
+def test_a_proxy_calibrated_from_known_places_is_heard_as_it_should_be():
+    # The kitchen proxy is shut in a cupboard and hears everything about 20 dB too quietly.
+    by_the_cooker = {"lr": -70.0, "kit": -84.0}
+    raw = room_evidence(by_the_cooker, AREAS, {}, CANDIDATES)
+    assert raw["living_room"] > raw["kitchen"]  # in raw dBm the kitchen can never win
+    hearing = {"lr": -4.0, "kit": 17.0}
+    told = room_evidence(by_the_cooker, AREAS, {}, CANDIDATES, hearing=hearing)
+    assert told["kitchen"] == -2.0  # the loudest room, only untrained
+    assert told["living_room"] < told["kitchen"]
+    f = RoomFilter()
+    for _ in range(20):
+        shown = f.update(told)
+    assert shown == "kitchen"
+    # A proxy without a correction is taken as it is, and one in no room is still ignored.
+    assert room_evidence({"lr": -70.0, "zz": -40.0}, AREAS, {}, CANDIDATES, hearing={"zz": 30.0})["living_room"] == -2.0
+
+
+def test_usual_loudness_is_still_judged_in_raw_dbm():
+    # The device is usually at -60 in the kitchen and is at -62 now: nothing unusual, whatever the corrections.
+    live = {"kit": -62.0}
+    plain = room_evidence(live, AREAS, {}, CANDIDATES, usual={"kitchen": -60.0})
+    told = room_evidence(live, AREAS, {}, CANDIDATES, usual={"kitchen": -60.0}, hearing={"kit": 17.0})
+    assert told["kitchen"] == plain["kitchen"] == -2.0

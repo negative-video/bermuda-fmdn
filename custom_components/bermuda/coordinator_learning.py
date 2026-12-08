@@ -33,9 +33,11 @@ from .const import (
     CONF_LEARNING_ENABLED,
     CONF_LEARNING_SUSTAINED,
     CONF_LEARNING_THRESHOLD,
+    CONF_MAP_HEARING,
     CONF_PRESENCE_IGNORE,
     CONF_ROOM_DOORS,
     CONF_ROOM_GATES,
+    CONF_RSSI_OFFSETS,
     DEFAULT_LEARNING_ENABLED,
     DEFAULT_LEARNING_SUSTAINED,
     DEFAULT_LEARNING_THRESHOLD,
@@ -168,6 +170,9 @@ class BermudaLearningMixin:
         # The same for every device this cycle: where each proxy is, and which rooms have doors between them.
         scanner_areas = {s.address: s.area_id for s in self._scanners if s.area_id}
         doors = doors_by_room(self.options.get(CONF_ROOM_DOORS, []))
+        # Proxies calibrated from known places on the map: their corrections count for the rooms too.
+        offsets = self.options.get(CONF_RSSI_OFFSETS) or {}
+        hearing = {a: float(offsets[a]) for a in self.options.get(CONF_MAP_HEARING) or () if a in offsets}
         for device in self.devices.values():
             if not device.create_sensor or device.is_scanner:
                 continue
@@ -181,7 +186,7 @@ class BermudaLearningMixin:
             result = tracker.result(now)
 
             # Every proxy's reading and the trained rooms together decide the room shown, over time.
-            self._apply_room_filter(device, live, rooms, now, scanner_areas, doors)
+            self._apply_room_filter(device, live, rooms, now, scanner_areas, doors, hearing)
             self._monitor_confidence(device, result, threshold, now)
 
     @staticmethod
@@ -270,6 +275,7 @@ class BermudaLearningMixin:
         now: float,
         proxy_areas: Mapping[str, str],
         doors: Mapping[str, set[str]],
+        hearing: Mapping[str, float] | None = None,
     ) -> None:
         """
         Decide the room from every proxy at once, with evidence built up over time (see room_filter).
@@ -305,6 +311,7 @@ class BermudaLearningMixin:
             self._empty_areas,
             doors=doors,
             usual=room_filter.usual_levels(),
+            hearing=hearing,
         )
         closed = self._closed_gates(now - room_filter.last_update if room_filter.last_update is not None else 0.0)
         shown = room_filter.update(evidence, doors, now, closed)

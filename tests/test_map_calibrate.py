@@ -10,6 +10,7 @@ import pytest
 from custom_components.bermuda.map_calibrate import (
     MAX_OFFSET,
     MAX_REF_POWER,
+    MIN_OFFSET,
     MIN_READINGS,
     Observation,
     metres_from,
@@ -46,15 +47,13 @@ def _now(seen, power: float = -55.0) -> dict[str, float]:
 
 def test_known_places_give_back_the_homes_real_settings():
     seen = _house()
-    found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen))
+    found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
     assert found.attenuation_fitted
     assert found.attenuation == pytest.approx(2.7, abs=0.05)
-    # Corrections are only known against each other: together they stay where they were (0 on average).
-    shift = sum(HEARS.values()) / 3
-    assert found.offsets == pytest.approx({proxy: hears - shift for proxy, hears in HEARS.items()}, abs=0.3)
-    assert found.ref_powers == pytest.approx(
-        {"tv": -48 - shift, "relay": -60 - shift, "base": -52 - shift, "phone": -58 - shift}, abs=1
-    )
+    # Corrections are only known against each other: the proxy in the middle is the one that hears normally
+    # (to within the whole dB the shared level is kept in).
+    assert found.offsets == pytest.approx(HEARS, abs=0.5)
+    assert found.ref_powers == pytest.approx({"tv": -48, "relay": -60, "base": -52, "phone": -58}, abs=1)
     assert found.rms < 0.5
     assert found.metres_off_after < 0.3 < found.metres_off_before
     assert len(found.rows) == len(seen)
@@ -64,7 +63,7 @@ def test_known_places_give_back_the_homes_real_settings():
 
 def test_noisy_readings_still_improve_the_distances():
     seen = _house(noise=2.0)
-    found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen))
+    found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
     assert found.attenuation == pytest.approx(2.7, abs=0.4)
     assert found.metres_off_after < found.metres_off_before
     assert 0.5 < found.rms < 4
@@ -75,7 +74,7 @@ def test_a_reading_through_a_thick_wall_does_not_spoil_the_rest():
     walled = [
         Observation(o.device, o.proxy, o.metres, o.rssi - (25 if i == 4 else 0), o.count) for i, o in enumerate(seen)
     ]
-    found = propose(walled, attenuation=3.0, offsets={}, ref_powers=_now(seen))
+    found = propose(walled, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
     assert found.attenuation == pytest.approx(2.7, abs=0.3)
     assert abs(found.rows[4]["after"] - found.rows[4]["metres"]) > 3  # that one stays wrong: nothing can fix a wall
     assert found.metres_off_after < 0.8
@@ -83,7 +82,7 @@ def test_a_reading_through_a_thick_wall_does_not_spoil_the_rest():
 
 def test_one_device_heard_by_one_proxy_only_settles_its_own_strength():
     seen = _house()[:1]
-    found = propose(seen, attenuation=3.0, offsets={"kitchen": 2.0}, ref_powers={"tv": -55.0})
+    found = propose(seen, attenuation=3.0, offsets={"kitchen": 2.0}, ref_powers={"tv": -55.0}, typical=-55.0)
     assert not found.attenuation_fitted
     assert found.attenuation == 3.0
     assert found.offsets == {"kitchen": 2.0}
@@ -91,12 +90,70 @@ def test_one_device_heard_by_one_proxy_only_settles_its_own_strength():
     assert found.metres_off_after < 0.5 < found.metres_off_before
 
 
+def _cupboard() -> list[Observation]:
+    """Two proxies, one of them in a cupboard and 20 dB hard of hearing, and three devices of ordinary strength."""
+    proxies = {"media": ((5.9, 8.0), 0.0), "kitchen": ((7.1, 5.3), 20.0)}
+    devices = {"speaker": (-47.0, (9.3, 0.9)), "relay": (-55.0, (6.4, 4.6)), "tv": (-58.0, (3.8, 3.3))}
+    seen = []
+    for device, (power, (x, y)) in devices.items():
+        for proxy, ((px, py), deaf) in proxies.items():
+            metres = math.hypot(x - px, y - py)
+            seen.append(Observation(device, proxy, metres, power - deaf - 30 * math.log10(metres), 30))
+    return seen
+
+
+def test_a_proxy_in_a_cupboard_takes_the_whole_correction_not_half_of_it():
+    seen = _cupboard()
+    found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
+    # Splitting 20 dB evenly would call the good proxy 10 dB too keen and every device 10 dB quiet.
+    # The devices are of ordinary strength, so the good proxy is the normal one.
+    # (The first time round the gap comes out a little short, as every correction is held weakly to what it was.)
+    assert found.offsets["kitchen"] - found.offsets["media"] == pytest.approx(20.0, abs=1.5)
+    assert abs(found.offsets["media"]) <= 3.0
+    assert found.ref_powers == pytest.approx({"speaker": -47, "relay": -55, "tv": -58}, abs=3)
+
+
+def test_settings_already_in_use_are_not_moved_again():
+    seen = _cupboard()
+    right = {"speaker": -47.0, "relay": -55.0, "tv": -58.0}
+    found = propose(seen, attenuation=3.0, offsets={"media": 0.0, "kitchen": 20.0}, ref_powers=right, typical=-55.0)
+    assert found.offsets == pytest.approx({"media": 0.0, "kitchen": 20.0}, abs=0.1)
+    assert found.ref_powers == right
+    assert found.metres_off_after == found.metres_off_before < 0.05
+
+
+def test_an_even_split_made_earlier_is_put_right():
+    seen = _cupboard()
+    found = propose(
+        seen,
+        attenuation=3.0,
+        offsets={"media": -10.0, "kitchen": 10.0},
+        ref_powers={"speaker": -57.0, "relay": -65.0, "tv": -68.0},
+        typical=-55.0,
+    )
+    assert found.offsets == pytest.approx({"media": 0.0, "kitchen": 20.0}, abs=0.5)
+    assert found.ref_powers == pytest.approx({"speaker": -47, "relay": -55, "tv": -58}, abs=1)
+    assert found.metres_off_after == pytest.approx(found.metres_off_before, abs=0.05)  # the same distances
+
+
+def test_quiet_devices_do_not_make_two_good_proxies_look_deaf():
+    # Three weak beacons heard alike by two proxies: the proxies agree, so neither is corrected.
+    seen = [
+        Observation(device, proxy, metres, -75.0 - 30 * math.log10(metres), 30)
+        for device, metres in (("a", 2.0), ("b", 4.0), ("c", 6.0))
+        for proxy in ("media", "kitchen")
+    ]
+    found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
+    assert found.offsets == pytest.approx({"media": 0.0, "kitchen": 0.0}, abs=0.2)
+    assert found.ref_powers == pytest.approx({"a": -75, "b": -75, "c": -75}, abs=1)
+
+
 def test_places_all_alike_in_distance_leave_the_fade_rate_alone():
     # Every device the same distance from every proxy: louder devices and deafer proxies explain it all.
     seen = [
         Observation(d, p, 4.0, -70.0 - i - j, 20) for i, d in enumerate(("tv", "relay")) for j, p in enumerate(PROXIES)
     ]
-    found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen))
+    found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
     assert not found.attenuation_fitted
     assert found.attenuation == 3.0
     assert found.metres_off_after < 0.3
@@ -104,7 +161,7 @@ def test_places_all_alike_in_distance_leave_the_fade_rate_alone():
 
 def test_a_fade_rate_no_home_has_is_not_believed():
     seen = _house(rate=7.5)
-    found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen))
+    found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
     assert not found.attenuation_fitted
     assert found.attenuation == 3.0
 
@@ -112,20 +169,25 @@ def test_a_fade_rate_no_home_has_is_not_believed():
 def test_settings_stay_within_what_bermuda_allows():
     seen = [Observation("tv", "kitchen", 3.0, -5.0, 20), Observation("tv", "media", 3.0, -95.0, 20)]
     seen += [Observation("relay", "kitchen", 3.0, -5.0, 20), Observation("relay", "media", 3.0, -95.0, 20)]
-    found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen))
-    assert max(found.offsets.values()) == MAX_OFFSET
+    found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
+    assert min(found.offsets.values()) == MIN_OFFSET
+    assert all(MIN_OFFSET <= offset <= MAX_OFFSET for offset in found.offsets.values())
     assert all(power <= MAX_REF_POWER for power in found.ref_powers.values())
 
 
 def test_too_few_readings_are_nothing_to_go_on():
-    assert propose([], attenuation=3.0, offsets={}, ref_powers={}) is None
+    assert propose([], attenuation=3.0, offsets={}, ref_powers={}, typical=-55.0) is None
     thin = [Observation("tv", "kitchen", 3.0, -70.0, MIN_READINGS - 1), Observation("tv", "media", 0.0, -70.0, 20)]
-    assert propose(thin, attenuation=3.0, offsets={}, ref_powers={"tv": -55.0}) is None
+    assert propose(thin, attenuation=3.0, offsets={}, ref_powers={"tv": -55.0}, typical=-55.0) is None
 
 
 def test_right_beside_a_proxy_counts_as_a_hand_away():
     found = propose(
-        [Observation("tv", "kitchen", 0.01, -40.0, 20)], attenuation=3.0, offsets={}, ref_powers={"tv": -55.0}
+        [Observation("tv", "kitchen", 0.01, -40.0, 20)],
+        attenuation=3.0,
+        offsets={},
+        ref_powers={"tv": -55.0},
+        typical=-55.0,
     )
     assert found.ref_powers == {"tv": pytest.approx(-56.0, abs=1)}  # as if 0.3 m away, not 1 cm
 

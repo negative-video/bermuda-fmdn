@@ -9,6 +9,23 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.6.2] (2026-12-08)
+
+### Fixed
+
+- **A room whose proxy hears poorly could never win.** The room estimate compares rooms by raw signal, on
+  purpose, so a proxy shut in a cupboard (20 dB down on everything) lost its room to the next one even with the
+  device right beside it, and calibrating did not help. Proxies whose correction was worked out from devices at
+  known places on the map now count with that correction when rooms are compared. Corrections from the guided
+  calibration by hand are still left out, as before.
+- **Calibration from known places no longer splits a correction evenly between proxies.** Only the difference
+  between proxies can be measured; the rest was shared out so that the corrections averaged zero, which called a
+  good proxy 10 dB too keen when its neighbour was 20 dB hard of hearing, and made every device without its own
+  strength read too far away from it. Now the proxy in the middle is taken as hearing normally, and between two
+  proxies the one that leaves the placed devices at an ordinary strength. Settings saved the old way are put
+  right by pressing **Use these settings** once more; the top of the map page's list says when there is such a
+  difference.
+
 ## [0.6.1] (2026-12-08)
 
 ### Changed

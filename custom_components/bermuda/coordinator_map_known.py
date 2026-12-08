@@ -31,6 +31,7 @@ from homeassistant.util import dt as dt_util
 from .calibration import apply_scanner_offsets
 from .const import (
     CONF_ATTENUATION,
+    CONF_MAP_HEARING,
     CONF_MAP_PLACED,
     CONF_REF_POWER,
     CONF_RSSI_OFFSETS,
@@ -289,6 +290,7 @@ class BermudaMapKnownMixin:
             attenuation=float(self.options.get(CONF_ATTENUATION, DEFAULT_ATTENUATION)),
             offsets=dict(self.options.get(CONF_RSSI_OFFSETS) or {}),
             ref_powers={seen.device: self._known_ref_power(seen.device) for seen in observations},
+            typical=float(self.options.get(CONF_REF_POWER, DEFAULT_REF_POWER)),
         )
 
     def _known_name(self, address: str) -> str:
@@ -353,8 +355,15 @@ class BermudaMapKnownMixin:
         changed = {proxy: offset for proxy, offset in proposal.offsets.items() if offset != now.get(proxy, 0.0)}
         if changed:
             apply_scanner_offsets(self.hass, self.config_entry, changed)
+        changes: dict[str, Any] = {}
+        # These proxies' corrections now come from real distances: the room estimate may rely on them.
+        hearing = sorted({*(self.options.get(CONF_MAP_HEARING) or ()), *proposal.offsets})
+        if hearing != list(self.options.get(CONF_MAP_HEARING) or ()):
+            changes[CONF_MAP_HEARING] = hearing
         if proposal.attenuation != float(self.options.get(CONF_ATTENUATION, DEFAULT_ATTENUATION)):
-            self._update_options(**{CONF_ATTENUATION: proposal.attenuation})
+            changes[CONF_ATTENUATION] = proposal.attenuation
+        if changes:
+            self._update_options(**changes)
 
     # --- for the page and the picture -------------------------------------------------
 

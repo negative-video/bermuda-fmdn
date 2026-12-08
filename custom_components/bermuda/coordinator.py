@@ -56,6 +56,7 @@ from .const import (
     CONF_MAP_BACKGROUND,
     CONF_MAP_FLOOR_BACKGROUNDS,
     CONF_MAP_FLOOR_HEIGHT,
+    CONF_MAP_HEARING,
     CONF_MAP_MIRROR,
     CONF_MAP_PINS,
     CONF_MAP_PLACED,
@@ -289,6 +290,7 @@ class BermudaDataUpdateCoordinator(
                 CONF_MAP_FLOOR_HEIGHT,
                 CONF_MAP_WALLS,
                 CONF_MAP_PLACED,
+                CONF_MAP_HEARING,
             ):
                 self.options[key] = val
 

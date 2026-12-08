@@ -17,10 +17,17 @@ reading of it is one equation::
 * each **proxy's correction** (``rssi_offset``): proxies that hear louder or quieter than the rest;
 * each placed **device's own strength** at 1 m (its ``ref_power``).
 
-What the readings cannot tell stays as it is: every unknown is held, weakly, to its present value,
-so one device heard by one proxy only settles that device's strength, and the fade rate moves only
-when the known distances differ enough to show it. A few readings through a thick wall are weighed
-down rather than believed (Huber weights).
+What the readings cannot tell stays as it is: one device heard by one proxy only settles that
+device's strength, and the fade rate moves only when the known distances differ enough to show it.
+A few readings through a thick wall are weighed down rather than believed (Huber weights).
+
+One thing no reading can tell: whether every proxy hears a little better or every device is a
+little louder (add the same to every strength and every correction and each reading still fits).
+Proxies that hear worse than they should are common (one in a cupboard loses 20 dB); proxies that
+hear better are not. So the proxy in the middle is taken as hearing normally, which several
+proxies settle outright. Between two proxies (or the middle two of four) there is room left, and
+the devices decide: in the middle, they are as loud as a device usually is (``typical``), as far
+as that room allows. See ``_level``.
 
 Pure maths: nothing here touches Home Assistant.
 """
@@ -182,6 +189,27 @@ def _fit(
     return powers, corrections, (answer[-1] if free_attenuation else attenuation), residuals
 
 
+def _level(corrections: Mapping[str, float], powers: Mapping[str, float], typical: float) -> float:
+    """
+    What to add to every strength and every correction, which no reading can settle.
+
+    The fit leaves the corrections where they were on average. From there the level may move
+    until the middle proxy (either of the middle two) has no correction at all, and within that
+    room it goes to where the middle device is as loud as ``typical``. A lone proxy has nothing to
+    be compared with, so its correction is left alone.
+
+    In whole dB (towards no change): strengths are kept in whole dB, and a level that is not would
+    round each of them differently from the corrections it belongs with.
+    """
+    if len(corrections) < 2:
+        return 0.0
+    ordered = sorted(corrections.values())
+    low, high = ordered[(len(ordered) - 1) // 2], ordered[len(ordered) // 2]
+    room = (min(-high, 0.0), max(-low, 0.0))
+    wanted = typical - statistics.median(powers.values())
+    return float(math.trunc(min(max(wanted, room[0]), room[1])))
+
+
 def metres_from(rssi: float, ref_power: float, offset: float, attenuation: float) -> float:
     """The distance Bermuda gives a raw reading with these settings."""
     return float(10 ** ((ref_power - (rssi + offset)) / (10 * attenuation)))
@@ -193,13 +221,15 @@ def propose(
     attenuation: float,
     offsets: Mapping[str, float],
     ref_powers: Mapping[str, float],
+    typical: float,
 ) -> Proposal | None:
     """
     The settings that best explain what the proxies hear of devices at known places.
 
     ``attenuation``, ``offsets`` (per proxy) and ``ref_powers`` (per device, the one in use for
     it now) are the present settings: where the readings start from, and what "before" means.
-    Nothing to go on (no observations): None.
+    ``typical`` is the strength at 1 m of a device with no setting of its own (the reference
+    power). Nothing to go on (no observations): None.
     """
     seen = [o for o in observations if o.count >= MIN_READINGS and o.metres > 0]
     if not seen:
@@ -215,6 +245,9 @@ def propose(
         )
 
     rate = round(rate, 2) if fitted else attenuation
+    level = _level(corrections, powers, typical)
+    powers = {device: value + level for device, value in powers.items()}
+    corrections = {proxy: value + level for proxy, value in corrections.items()}
     new_offsets = {proxy: round(min(max(value, MIN_OFFSET), MAX_OFFSET), 1) for proxy, value in corrections.items()}
     new_powers = {
         device: float(round(min(max(value, MIN_REF_POWER), MAX_REF_POWER))) for device, value in powers.items()

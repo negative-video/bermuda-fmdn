@@ -8,7 +8,10 @@ each update cycle every candidate room gets a score from two kinds of evidence:
 
 * **Loudness** (every room with a proxy): how far that room's loudest proxy is behind the loudest
   proxy overall, in raw dBm. Raw on purpose: the proxies are identical boards, and the offsets
-  measured with a phone held by hand turned out to point at the wrong room from the sofa.
+  measured with a phone held by hand turned out to point at the wrong room from the sofa. The one
+  exception is a proxy whose correction was worked out from devices at known places on the map
+  (``hearing``): that is measured against real distances with several devices, and a proxy shut
+  in a cupboard hears everything 20 dB too quietly, so without it its room could never win.
 * **Pattern** (trained rooms): how well the whole reading from all proxies fits the room's trained
   spots (:func:`room_learning.match_rooms` scores). Rooms with no training get a fixed penalty, so
   a trained room that fits well beats an untrained one that is merely about as loud.
@@ -116,6 +119,7 @@ def room_evidence(
     *,
     doors: Mapping[str, set[str]] | None = None,
     usual: Mapping[str, float] | None = None,
+    hearing: Mapping[str, float] | None = None,
 ) -> dict[str, float]:
     """
     Log-likelihood style score per room (0 = perfect, more negative = less likely).
@@ -125,12 +129,19 @@ def room_evidence(
     ``empty_areas``: rooms whose presence sensors say nobody is there.
     ``doors``: room -> rooms with a door to it (see :func:`doors_by_room`).
     ``usual``: room -> this device's usual loudest dBm there (see :meth:`RoomFilter.usual_levels`).
+    ``hearing``: scanner address -> dB to add to what it hears, for proxies calibrated from known
+    places. Only how loud the rooms are against each other uses it: ``usual`` stays in raw dBm.
     """
     loudest_by_area: dict[str, float] = {}
+    raw_top: float | None = None
     for scanner, rssi in live_rssi.items():
         area = scanner_areas.get(scanner)
-        if area is not None and rssi > loudest_by_area.get(area, -math.inf):
-            loudest_by_area[area] = rssi
+        if area is None:
+            continue
+        raw_top = rssi if raw_top is None else max(raw_top, rssi)
+        heard = rssi + (hearing.get(scanner, 0.0) if hearing else 0.0)
+        if heard > loudest_by_area.get(area, -math.inf):
+            loudest_by_area[area] = heard
     top = max(loudest_by_area.values(), default=None)
 
     def loudness(area: str) -> float:
@@ -159,8 +170,8 @@ def room_evidence(
         loud = loudness(area)
         if area not in proxy_areas and doors and doors.get(area):
             loud = borrowed(area, frozenset({area})) + beside_proxy
-        if usual and top is not None and area in usual:
-            short = usual[area] - top - LEVEL_SLACK
+        if usual and raw_top is not None and area in usual:
+            short = usual[area] - raw_top - LEVEL_SLACK
             if short > 0:
                 loud -= min((short / LEVEL_DB) ** 2, LEVEL_CAP)
         pattern = -min(pattern_scores[area], PATTERN_CAP) if area in pattern_scores else -UNTRAINED_PENALTY

@@ -201,6 +201,9 @@ CONF_MAP_FLOOR_HEIGHT, DEFAULT_MAP_FLOOR_HEIGHT = "map_floor_height", 2.8  # met
 CONF_MAP_WALLS = "map_walls"
 # Devices that stay where they are, put on the map page: {address: [x, y, floor_id or None]} in metres.
 CONF_MAP_PLACED = "map_placed"
+# Proxies whose correction was worked out from devices at known places on the map (addresses). Those
+# corrections are measured against real distances, so the room estimate takes them into account.
+CONF_MAP_HEARING = "map_hearing"
 CONF_ROOM_GATES = "room_gates"  # {area_id: door binary_sensor}: proxy-less room only enterable while that door opens
 CONF_PRESENCE_IGNORE = (
     "presence_ignore"  # presence sensors the room filter must not use (eg a PIR that misses a resting dog)

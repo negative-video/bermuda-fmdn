@@ -13,6 +13,7 @@ from pytest_homeassistant_custom_component.common import async_mock_service
 
 from custom_components.bermuda.const import (
     CONF_ATTENUATION,
+    CONF_MAP_HEARING,
     CONF_MAP_PLACED,
     CONF_RSSI_OFFSET,
     CONF_SCANNER,
@@ -333,3 +334,6 @@ async def test_known_places_calibrate_the_distances(hass, setup_bermuda_entry, c
     assert again is not live
     assert again.options[CONF_ATTENUATION] == said["attenuation"]["then"]
     assert [spot["id"] for spot in again.map_spots] == ["spot0", "spot1", "spot2", "spot3", "gone"]
+    # The proxies corrected from known places are remembered: the room estimate relies on those corrections.
+    assert entry.options[CONF_MAP_HEARING] == sorted(proxy["address"] for proxy in said["proxies"])
+    assert again.options[CONF_MAP_HEARING] == entry.options[CONF_MAP_HEARING]

@@ -542,6 +542,13 @@ class BermudaMapPanel extends HTMLElement {
     return !!cal && cal.metres_off_before - cal.metres_off_after >= 0.5 && cal.metres_off_before >= 1.5 * cal.metres_off_after;
   }
 
+  /** By how many dB the settings the known places ask for differ most from the ones in use. */
+  get _calMoves() {
+    const cal = this._cal;
+    if (!cal) return 0;
+    return Math.max(0, ...[...cal.proxies, ...cal.devices].map((one) => Math.abs(one.then - one.now)));
+  }
+
   /** How far this floor's plan is being dragged while floors are lined up. */
   get _shift() {
     const drag = this._drag;
@@ -1062,6 +1069,11 @@ class BermudaMapPanel extends HTMLElement {
       out.push(
         `<div class="card warn"><p>Bermuda's distances to your known places are off by <b>${this._len(cal.metres_off_before)}</b> (the middle one).` +
           ` With the settings those places ask for it would be <b>${this._len(cal.metres_off_after)}</b>.</p><div class="buttons"><button class="main" data-cal>Show them</button></div></div>`,
+      );
+    } else if (this._calMoves >= 2 && !this._calOpen) {
+      out.push(
+        `<div class="card warn"><p>The known places ask for settings that differ from the ones in use, by up to <b>${this._calMoves.toFixed(0)} dB</b>.</p>` +
+          '<div class="buttons"><button class="main" data-cal>Show them</button></div></div>',
       );
     }
     return out.join("");

@@ -26,6 +26,8 @@ from custom_components.bermuda.const import (
     CONF_LEARNING_ENABLED,
     CONF_LEARNING_SUSTAINED,
     CONF_LEARNING_THRESHOLD,
+    CONF_MAP_HEARING,
+    CONF_RSSI_OFFSETS,
     DOMAIN,
     LEARN_INTERVAL,
     LEARN_MAX_SECONDS,
@@ -713,6 +715,24 @@ async def test_trained_room_overrides_a_confident_but_wrong_distance_answer(hass
     _dwell(coordinator, keys, clock, kitchen.id, 400)
     assert keys.area_id == hall.id  # training wins even though distance never doubted itself
     assert keys.area_advert is None  # an override, not a winning advert
+
+
+async def test_a_proxy_corrected_from_known_places_can_win_its_room(hass, setup_bermuda_entry, clock):
+    coordinator, keys, s1, s2, kitchen, hall = await _setup(hass, setup_bermuda_entry, clock)
+    # The kitchen proxy is in a cupboard: beside the cooker it still hears Keys 14 dB quieter than the hall does.
+    _hear(keys, s1, s2, -84, -70, d1=1.4, d2=2.5, stamp=900.0)
+    _dwell(coordinator, keys, clock, hall.id, 60)
+    assert keys.area_id == hall.id  # raw loudness: the hall, however long it lasts
+    # Its correction was worked out from devices at known places, so the rooms take it into account.
+    coordinator.options[CONF_RSSI_OFFSETS] = {s1.address: 17.0, s2.address: -4.0}
+    coordinator.options[CONF_MAP_HEARING] = [s1.address, s2.address]
+    _dwell(coordinator, keys, clock, hall.id, 60)
+    assert keys.area_id == kitchen.id
+    # A correction that was not (the guided calibration by hand) is left out, as before.
+    coordinator.options[CONF_MAP_HEARING] = []
+    coordinator._room_filters.clear()  # noqa: SLF001
+    _dwell(coordinator, keys, clock, hall.id, 60)
+    assert keys.area_id == hall.id
 
 
 async def test_trained_device_is_not_prompted_and_unmatched_readings_change_nothing(hass, setup_bermuda_entry, clock):
