@@ -193,6 +193,7 @@ CONF_ROOM_DOORS = "room_doors"  # ["area_a|area_b", ...]: rooms you can walk str
 # The map: proxies the user gave real coordinates ({address: [x, y]} in metres), and whether to mirror the plan.
 CONF_MAP_PINS = "map_pins"
 CONF_MAP_MIRROR = "map_mirror"
+CONF_MAP_BACKGROUND = "map_background"  # {"path", "width", "x", "y"}: a floor plan image behind the map
 CONF_ROOM_GATES = "room_gates"  # {area_id: door binary_sensor}: proxy-less room only enterable while that door opens
 CONF_PRESENCE_IGNORE = (
     "presence_ignore"  # presence sensors the room filter must not use (eg a PIR that misses a resting dog)

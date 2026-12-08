@@ -36,7 +36,7 @@ async def async_setup_entry(
 
 def _moved(before: dict[str, Any], after: dict[str, Any]) -> bool:
     """Whether the map changed enough since it was last drawn to be drawn again."""
-    if before.get("proxies") != after.get("proxies") or before.get("pairs") != after.get("pairs"):
+    if any(before.get(key) != after.get(key) for key in ("proxies", "pairs", "background")):
         return True
     was = {device["address"]: device for device in before.get("devices", ())}
     now = {device["address"]: device for device in after.get("devices", ())}
@@ -87,7 +87,8 @@ class BermudaMapImage(BermudaGlobalEntity, ImageEntity):
     def _redraw(self, snapshot: dict[str, Any]) -> None:
         self._drawn = snapshot
         self._drawn_stamp = monotonic_time_coarse()
-        self._svg = render_svg(snapshot).encode()
+        background = self.coordinator.map_background
+        self._svg = render_svg(snapshot, background.href if background else None).encode()
         self._attr_image_last_updated = dt_util.utcnow()
 
     @callback

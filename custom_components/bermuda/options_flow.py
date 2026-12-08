@@ -90,6 +90,7 @@ from .device_kind import device_facts, device_kind, device_label, strongest_rssi
 from .helpers import is_blocked, is_device_selectable
 from .options_calibration import CalibrationFlowMixin
 from .options_learning import LearnFlowMixin
+from .options_map import MapFlowMixin
 from .options_places import PlacesFlowMixin
 from .options_text import _DESCRIPTION_TEXTS
 from .private_enrol import async_enrol_private_device
@@ -102,7 +103,7 @@ if TYPE_CHECKING:
     from .coordinator import BermudaDataUpdateCoordinator
 
 
-class BermudaOptionsFlowHandler(CalibrationFlowMixin, LearnFlowMixin, PlacesFlowMixin, OptionsFlow):
+class BermudaOptionsFlowHandler(CalibrationFlowMixin, LearnFlowMixin, PlacesFlowMixin, MapFlowMixin, OptionsFlow):
     """Config flow options handler for bermuda."""
 
     def __init__(self) -> None:
@@ -194,7 +195,7 @@ class BermudaOptionsFlowHandler(CalibrationFlowMixin, LearnFlowMixin, PlacesFlow
         # so every menu entry is localised like the rest of the flow.
         return self.async_show_menu(
             step_id="init",
-            menu_options=["add", "hide", "identify", "calibrate", "google", "manage", "settings"],
+            menu_options=["add", "hide", "identify", "calibrate", "map", "google", "manage", "settings"],
             description_placeholders=messages,
         )
 

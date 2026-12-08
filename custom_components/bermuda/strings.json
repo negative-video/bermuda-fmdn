@@ -168,7 +168,10 @@
       "unstable": "The signal was jumpy. Hold the phone still, away from walls and people, and try again.",
       "inconsistent": "The far reading wasn't clearly weaker than the 1 m reading. Check the distances and do both again.",
       "learn_cannot_start": "Couldn't start: pick a phone that is currently visible and a room.",
-      "place_cannot_start": "Pick a visible device and give the place a name."
+      "place_cannot_start": "Pick a visible device and give the place a name.",
+      "map_pin_format": "Write each place as two numbers, x then y, in metres: for example 3.5, 1.2",
+      "map_background_width": "Say how wide the image is in real life, in metres.",
+      "map_background_bad": "That image cannot be used. {problem}"
     },
     "step": {
       "globalopts": {
@@ -237,6 +240,7 @@
           "hide": "Hide devices",
           "identify": "Identify a device",
           "calibrate": "Calibrate distances",
+          "map": "Map",
           "google": "Google tags",
           "manage": "Manage",
           "settings": "Settings"
@@ -454,6 +458,39 @@
         "data": {
           "presence_ignore": "Presence sensors to ignore"
         }
+      },
+      "map": {
+        "title": "Map",
+        "description": "The map draws your proxies on a plan and puts every tracked device on it (the **Map** image entity). Bermuda places the proxies by itself from the distances it measures between them; pinning them where they really are makes the plan match your home.\n\n{status}",
+        "menu_options": {
+          "map_pins": "Pin proxies (say where they really are)",
+          "map_background": "Floor plan image",
+          "map_reset": "Measure again (after moving a proxy)"
+        }
+      },
+      "map_pins": {
+        "title": "Pin proxies",
+        "description": "For each proxy you know the place of, type it as **x, y** in metres, for example `3.5, 1.2`. x runs to the right and y runs down, as on the map picture, whose metre marks along the top and left edges you can read places off. Leave a box empty to let Bermuda place that proxy.\n\nOne pin moves the plan, two also turn and scale it, three or more fix its shape. With exactly two pins the plan may come out mirrored: switch **Mirror the plan** if left and right are swapped.\n\n{status}",
+        "data": {
+          "mirror": "Mirror the plan"
+        }
+      },
+      "map_background": {
+        "title": "Floor plan image",
+        "description": "Draw the map on a picture of your home. Put a PNG or JPEG (up to 1.5 MB) in the `www` folder of your Home Assistant configuration and give it here as `/local/your-file.png`. Then say how wide the picture is in real life: measure a wall you can see on it and work it out from there.\n\nThe picture's top-left corner is the plan's 0, 0 unless you move it. Afterwards pin your proxies where they are on the picture. Empty the first box to remove the floor plan.",
+        "data": {
+          "path": "Image",
+          "width": "Real-life width of the whole image",
+          "x": "Left edge is at x",
+          "y": "Top edge is at y"
+        }
+      },
+      "map_reset": {
+        "title": "Measure again",
+        "description": "Bermuda keeps the distances it has measured between proxies. After moving a proxy, forget its distances here so they are measured afresh; this takes from hours to a few days, as devices pass close to the proxies. Pins are kept.",
+        "data": {
+          "proxy": "Forget the distances to"
+        }
       }
     },
     "progress": {
@@ -464,7 +501,8 @@
     "abort": {
       "no_devices": "No Bluetooth devices are nearby to calibrate with.",
       "no_tracked_devices": "No tracked devices to teach. Add one first.",
-      "no_places": "No places have been marked yet."
+      "no_places": "No places have been marked yet.",
+      "no_proxies": "No Bluetooth proxies have been found yet."
     }
   },
   "services": {
@@ -520,7 +558,7 @@
     },
     "where_is": {
       "name": "Where is",
-      "description": "Report a device's current area and matched micro-location, with confidence.",
+      "description": "Report a device's current area and matched place, with confidence, and its position on the map when it has one.",
       "fields": {
         "device": {
           "name": "Device",
@@ -707,6 +745,28 @@
         "proxy": {
           "name": "Proxy",
           "description": "The proxy that was moved. Leave empty to forget everything."
+        }
+      }
+    },
+    "set_map_background": {
+      "name": "Set the map's floor plan",
+      "description": "Draws the map on a floor plan image. Give the image and how wide it is in real life; call it with no image to remove the floor plan.",
+      "fields": {
+        "path": {
+          "name": "Image",
+          "description": "A PNG or JPEG of up to 1.5 MB. Put it in the www folder of your configuration and give it as /local/your-file.png. Leave empty to remove the floor plan."
+        },
+        "width": {
+          "name": "Width",
+          "description": "How wide the whole image is in real life, in metres."
+        },
+        "x": {
+          "name": "Left edge",
+          "description": "Where the image's left edge is on the plan, in metres. Usually 0."
+        },
+        "y": {
+          "name": "Top edge",
+          "description": "Where the image's top edge is on the plan, in metres. Usually 0."
         }
       }
     }

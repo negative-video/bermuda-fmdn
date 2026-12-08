@@ -1,6 +1,9 @@
 {
   "domain": "bermuda",
   "name": "Bermuda BLE (negative-video fork)",
+  "after_dependencies": [
+    "googlefindmy"
+  ],
   "bluetooth": [
     {
       "connectable": false,
@@ -11,9 +14,6 @@
     "@negative-video"
   ],
   "config_flow": true,
-  "after_dependencies": [
-    "googlefindmy"
-  ],
   "dependencies": [
     "bluetooth_adapters",
     "device_tracker",
@@ -28,5 +28,5 @@
   ],
   "quality_scale": "gold",
   "requirements": [],
-  "version": "0.3.0"
+  "version": "0.4.0"
 }

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from xml.etree import ElementTree as ET
 
+import pytest
+
 from custom_components.bermuda.map_render import SERIES, _grid_step, render_svg
 
 SVG = "{http://www.w3.org/2000/svg}"
@@ -121,3 +123,58 @@ def test_a_big_plan_gets_a_coarser_grid():
     snapshot = _snapshot()
     snapshot["proxies"][1]["x"] = 300.0
     assert "10 m" in _texts(render_svg(snapshot))
+
+
+def _background():
+    return {"x": 0.0, "y": 0.0, "width": 12.0, "height": 8.0}
+
+
+def test_a_floor_plan_is_drawn_behind_everything_in_light_colours():
+    snapshot = _snapshot() | {"background": _background()}
+    svg = render_svg(snapshot, "data:image/png;base64,AAAA")
+    root = ET.fromstring(svg)  # noqa: S314 (our own output)
+    image = root.find(f".//{SVG}image")
+    assert image.get("href") == "data:image/png;base64,AAAA"
+    assert float(image.get("width")) / float(image.get("height")) == pytest.approx(12.0 / 8.0, rel=1e-2)
+    assert "prefers-color-scheme" not in svg  # floor plans are drawn on white
+    assert "stroke-dasharray" not in svg  # no distance lines across the rooms
+    assert "stroke-dasharray" in render_svg(_snapshot())
+    children = [node.tag for node in root.find(f"{SVG}g")]
+    assert children.index(f"{SVG}image") == 0  # under the grid, the proxies and the devices
+
+    # Without the image itself (the map action's snapshot only says where it goes), nothing is drawn.
+    plain = render_svg(snapshot)
+    assert "<image" not in plain
+    assert "prefers-color-scheme" in plain
+
+
+def test_a_floor_plan_alone_is_shown_so_proxies_can_be_pinned_on_it():
+    snapshot = {"proxies": [_snapshot()["proxies"][2]], "devices": [], "pairs": [], "background": _background()}
+    svg = render_svg(snapshot, "data:image/png;base64,AAAA")
+    assert "<image" in svg
+    notes = [text for text in _texts(svg) if text.startswith("No proxies placed yet")]
+    assert len(notes) == 1
+    assert "No plan yet" not in _texts(svg)
+
+
+def test_metre_marks_run_along_the_top_and_left_edges():
+    marks = ET.fromstring(render_svg(_snapshot())).find(f".//{SVG}g[@font-size='10']")  # noqa: S314
+    top = [node.text for node in marks if node.get("y") == "11"]
+    left = [node.text for node in marks if node.get("x") == "4"]
+    assert {"0", "5", "10"} <= set(top)
+    assert "0" in left
+    # A big plan has grid lines close together: not every one is numbered.
+    wide = _snapshot()
+    wide["proxies"][1]["x"] = 90.0
+    marks = ET.fromstring(render_svg(wide)).find(f".//{SVG}g[@font-size='10']")  # noqa: S314
+    top = [float(node.text) for node in marks if node.get("y") == "11"]
+    assert all(b - a >= 5 for a, b in zip(top, top[1:], strict=False))
+
+
+def test_proxies_say_their_floor_when_the_plan_spans_floors():
+    assert "Kitchen" in _texts(render_svg(_snapshot()))  # one floor placed: no need to say it
+    two = _snapshot()
+    two["proxies"][2].update(x=3.0, y=4.0)
+    texts = _texts(render_svg(two))
+    assert "Kitchen (Main)" in texts
+    assert "Attic (Top)" in texts

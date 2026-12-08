@@ -9,6 +9,34 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.4.0] (2026-12-07)
+
+### Added
+
+* **Your floor plan behind the map.** Give a PNG or JPEG and its real-life width (Configure → Map → Floor plan
+  image, or `bermuda.set_map_background`) and the map is drawn on it.
+* **Configure → Map**: see what has been measured, pin proxies by typing `x, y` for each, mirror the plan, add a
+  floor plan, and forget distances after moving a proxy, all without writing YAML.
+* Metre marks along the top and left edges of the map picture, to read places off when pinning.
+* Proxies are labelled with their floor when the plan spans more than one.
+* `bermuda.where_is` includes the device's position on the map (`position`: x, y and error, in metres).
+
+### Changed
+
+* **Positions admit when two places fit equally well.** With proxies in a row (or only two, or one), the mirror
+  image of a position fits the readings just as well. Bermuda now reports the point between the two with a radius
+  that reaches both, instead of picking a side. The fit also starts from several points, so it no longer settles
+  in a poor answer when the geometry is thin.
+* Locating is spread over update cycles (each device every two seconds, within a small time budget), so many
+  tracked devices cannot slow the update loop down.
+* Names on the map picture have a halo so they stay readable over lines.
+
+### Fixed
+
+* Google Find Hub tags are linked to their Google device in the way current Home Assistant asks for
+  (`via_device_id`), which the old way stops working for in 2027.8.
+* The integration manifest passes Home Assistant's own validation (hassfest).
+
 ## [0.3.0] (2026-12-07)
 
 ### Added

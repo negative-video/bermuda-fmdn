@@ -10,6 +10,7 @@ guarantee that a micro-location spot survives the tag's MAC rotating.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from homeassistant.helpers import device_registry as dr
@@ -382,13 +383,19 @@ async def test_entities_get_their_own_device_linked_to_the_google_device(hass, s
     info = entity.device_info
     assert info["identifiers"] == {(DOMAIN, meta.unique_id)}  # ours, never the Google device's
     assert info["name"] == "Keys tag"
-    assert info["via_device"] == (DOMAIN_GOOGLEFINDMY, "gfm1:canon")  # shown as "connected via" the Google device
+    assert info["via_device_id"] == devreg.id  # shown as "connected via" the Google device
+    assert "via_device" not in info  # the deprecated spelling is only for older Home Assistant
+
+    # A Home Assistant from before "via_device_id" gets the parent's identifier instead.
+    with patch.object(dr.DeviceInfo, "__annotations__", {}):
+        assert entity.device_info["via_device"] == (DOMAIN_GOOGLEFINDMY, "gfm1:canon")
 
     # If the Google device is gone, there is simply no parent link.
     meta.fmdn_device_id = "no-such-device"
     fallback = entity.device_info
     assert fallback["identifiers"] == {(DOMAIN, meta.unique_id)}
     assert "via_device" not in fallback
+    assert "via_device_id" not in fallback
 
 
 # ---------------------------------------------------------------------------

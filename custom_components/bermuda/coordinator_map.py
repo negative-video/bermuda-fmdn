@@ -10,6 +10,8 @@ Each update cycle this
 3. **locates every tracked device** on that plan from the distances the proxies measure to it
    (see ``position``), with an error radius.
 
+A floor plan image can be put behind the picture (see ``map_background``).
+
 Nothing here changes a device's Area: the room logic stays in charge of rooms, and the map is an
 extra. Until the proxies have heard enough to be placed (or been pinned), devices simply have
 no position.
@@ -17,7 +19,9 @@ no position.
 
 from __future__ import annotations
 
+import logging
 import math
+from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, cast
 
@@ -27,7 +31,8 @@ from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
-from .const import CONF_MAP_MIRROR, CONF_MAP_PINS, DOMAIN
+from .const import CONF_MAP_BACKGROUND, CONF_MAP_MIRROR, CONF_MAP_PINS, DOMAIN
+from .map_background import Background, BackgroundError, background_setting, load_background
 from .map_layout import MIN_SEPARATION, PairDistances, apply_pins, lay_out
 from .position import Fix, PositionTracker, Reading
 
@@ -37,6 +42,8 @@ if TYPE_CHECKING:
     from . import BermudaConfigEntry
     from .bermuda_advert import BermudaAdvert
     from .bermuda_device import BermudaDevice
+
+_LOGGER = logging.getLogger(__name__)
 
 MAP_STORAGE_KEY = "bermuda_map"
 MAP_STORAGE_VERSION = 1
@@ -74,6 +81,8 @@ class BermudaMapMixin:
         self.map_pairs = PairDistances()
         self.map_plan: dict[str, tuple[float, float]] = {}  # proxy address -> (x, y) in metres
         self.map_fixes: dict[str, Fix] = {}  # tracked device address -> where it is
+        self.map_background: Background | None = None  # the floor plan image, once read
+        self.map_background_problem: str | None = None  # why the saved image could not be used
         self._map_store: Store[dict[str, Any]] = Store(hass, MAP_STORAGE_VERSION, MAP_STORAGE_KEY)
         self._map_loaded = False
         self._map_trackers: dict[str, PositionTracker] = {}
@@ -112,6 +121,19 @@ class BermudaMapMixin:
                 vol.Schema({vol.Optional("proxy"): cv.string}),
                 SupportsResponse.OPTIONAL,
             ),
+            (
+                "set_map_background",
+                self.service_set_map_background,
+                vol.Schema(
+                    {
+                        vol.Optional("path"): cv.string,
+                        vol.Optional("width"): number,
+                        vol.Optional("x", default=0.0): number,
+                        vol.Optional("y", default=0.0): number,
+                    }
+                ),
+                SupportsResponse.OPTIONAL,
+            ),
         ]
         for name, handler, schema, response in services:
             hass.services.async_register(DOMAIN, name, handler, schema, response)  # type: ignore[arg-type]
@@ -129,6 +151,34 @@ class BermudaMapMixin:
         """Load the saved proxy-to-proxy samples."""
         self.map_pairs.load(await self._map_store.async_load())
         self._map_loaded = True
+        setting = background_setting(self.options.get(CONF_MAP_BACKGROUND))
+        if setting is not None:
+            try:
+                self.map_background = await self.hass.async_add_executor_job(self._map_read_background, *setting)
+            except BackgroundError as err:
+                self.map_background_problem = str(err)
+                _LOGGER.warning("The map's floor plan is not shown: %s", err)
+
+    def _map_read_background(self, path: str, width: float, x: float, y: float) -> Background:
+        """
+        Read the floor plan image a setting names. Blocking: run it in the executor.
+
+        ``/local/plan.png`` is the ``www`` folder (the address the file has in a browser); a path
+        that does not start with ``/`` is taken from the configuration folder.
+        """
+        if path.startswith("/local/"):
+            file = Path(self.hass.config.path("www", path.removeprefix("/local/")))
+        elif path.startswith("/"):
+            file = Path(path)
+        else:
+            file = Path(self.hass.config.path(path))
+        if not self.hass.config.is_allowed_path(str(file)):
+            msg = (
+                f"Home Assistant is not allowed to read '{file}'. Put the image in the 'www' folder of your "
+                "configuration and give it as /local/your-file.png."
+            )
+            raise BackgroundError(msg)
+        return load_background(file, width, x, y)
 
     # --- per-cycle ----------------------------------------------------------
 
@@ -312,7 +362,12 @@ class BermudaMapMixin:
                             "metres": round(metres, 2) if metres is not None else None,
                         }
                     )
-        return {"proxies": proxies, "devices": devices, "pairs": pairs}
+        return {
+            "proxies": proxies,
+            "devices": devices,
+            "pairs": pairs,
+            "background": self.map_background.geometry() if self.map_background else None,
+        }
 
     def map_diagnostics(self) -> dict[str, Any]:
         """Map state for the diagnostics download (no addresses or names)."""
@@ -321,6 +376,8 @@ class BermudaMapMixin:
             "proxies_pinned": len(self.map_pins()),
             "pairs_measured": len(self.map_pairs.samples),
             "devices_located": len(self.map_fixes),
+            "background": self.map_background is not None,
+            "background_problem": self.map_background_problem,
         }
 
     # --- actions ------------------------------------------------------------
@@ -366,10 +423,39 @@ class BermudaMapMixin:
     async def service_reset_map(self, call: ServiceCall) -> ServiceResponse:
         """Forget the collected proxy-to-proxy distances: all of them, or one proxy's after it was moved."""
         address = self._map_proxy(call.data["proxy"]).address if "proxy" in call.data else None
+        return {"forgotten": await self.map_forget(address)}
+
+    async def map_forget(self, address: str | None) -> int:
+        """Forget the distances to one proxy, or all of them; returns how many pairs were forgotten."""
         before = len(self.map_pairs.samples)
         self.map_pairs.forget(address)
         for tracker in self._map_trackers.values():
             tracker.reset()
         self._map_plan_next = 0.0
         await self._map_store.async_save(self.map_pairs.to_dict())
-        return {"forgotten": before - len(self.map_pairs.samples)}
+        return before - len(self.map_pairs.samples)
+
+    async def service_set_map_background(self, call: ServiceCall) -> ServiceResponse:
+        """Put a floor plan image behind the map (``path`` and its ``width`` in metres), or remove it (no path)."""
+        if "path" not in call.data:
+            removed = self.options.get(CONF_MAP_BACKGROUND) is not None
+            if removed:
+                self._update_options(**{CONF_MAP_BACKGROUND: None})
+            return {"background": None, "removed": removed}
+        if "width" not in call.data:
+            msg = "Say how wide the floor plan is in real life: 'width', in metres."
+            raise ServiceValidationError(msg)
+        setting = {
+            "path": call.data["path"].strip(),
+            "width": round(call.data["width"], 2),
+            "x": round(call.data["x"], 2),
+            "y": round(call.data["y"], 2),
+        }
+        try:  # read it now, so a wrong path or an unusable image is reported instead of saved
+            background = await self.hass.async_add_executor_job(
+                self._map_read_background, setting["path"], setting["width"], setting["x"], setting["y"]
+            )
+        except BackgroundError as err:
+            raise ServiceValidationError(str(err)) from err
+        self._update_options(**{CONF_MAP_BACKGROUND: setting})
+        return {"background": {**setting, "height": background.height}}

@@ -53,6 +53,7 @@ from .const import (
     CONF_LEARNING_ENABLED,
     CONF_LEARNING_SUSTAINED,
     CONF_LEARNING_THRESHOLD,
+    CONF_MAP_BACKGROUND,
     CONF_MAP_MIRROR,
     CONF_MAP_PINS,
     CONF_MAX_RADIUS,
@@ -279,6 +280,7 @@ class BermudaDataUpdateCoordinator(
                 CONF_PRESENCE_IGNORE,
                 CONF_MAP_PINS,
                 CONF_MAP_MIRROR,
+                CONF_MAP_BACKGROUND,
             ):
                 self.options[key] = val
 

@@ -153,10 +153,20 @@ class BermudaEntity(CoordinatorEntity[BermudaDataUpdateCoordinator]):
             devreg = self.coordinator.dr.async_get(self._device.fmdn_device_id) if self._device.fmdn_device_id else None
             connections = set()
             if devreg is not None and devreg.identifiers:
-                return dr.DeviceInfo(
-                    identifiers={(domain_name, cast("str", self._device.unique_id))},
-                    name=self._device.name,
-                    via_device=min(devreg.identifiers),
+                # Home Assistant is replacing "via_device" (the parent's identifier) with
+                # "via_device_id" (its registry id); older versions only know the former.
+                parent: dict[str, Any] = (
+                    {"via_device_id": devreg.id}
+                    if "via_device_id" in dr.DeviceInfo.__annotations__
+                    else {"via_device": min(devreg.identifiers)}
+                )
+                return cast(
+                    "dr.DeviceInfo",
+                    {
+                        "identifiers": {(domain_name, cast("str", self._device.unique_id))},
+                        "name": self._device.name,
+                        **parent,
+                    },
                 )
         else:
             connections = {(dr.CONNECTION_BLUETOOTH, self._device.address.upper())}

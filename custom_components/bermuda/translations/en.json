@@ -235,6 +235,7 @@
     "abort": {
       "no_devices": "No Bluetooth devices are nearby to calibrate with.",
       "no_places": "No places have been marked yet.",
+      "no_proxies": "No Bluetooth proxies have been found yet.",
       "no_tracked_devices": "No tracked devices to teach. Add one first."
     },
     "error": {
@@ -244,6 +245,9 @@
       "irk_not_found": "No device matching that IRK is currently visible. Make sure it's nearby, powered on, and Bluetooth is enabled.",
       "irk_not_valid": "That doesn't look like a valid IRK (need 16 bytes: 32 hex characters, or base64 ending in '=').",
       "learn_cannot_start": "Couldn't start: pick a phone that is currently visible and a room.",
+      "map_background_bad": "That image cannot be used. {problem}",
+      "map_background_width": "Say how wide the image is in real life, in metres.",
+      "map_pin_format": "Write each place as two numbers, x then y, in metres: for example 3.5, 1.2",
       "no_devices": "No bluetooth devices are actively being reported from your scanners. \nYou will need to solve this before Bermuda can be of much help.",
       "no_scanners": "You need to configure some bluetooth scanners before Bermuda will have anything to work with. \nAny one of esphome bluetooth_proxy, Shelly bluetooth proxy or local bluetooth adaptor should get you started.",
       "no_signal": "That proxy heard the phone only {heard} in 60 seconds (it needs at least 3). Keep the phone awake with its screen on, move closer and try again.",
@@ -470,6 +474,7 @@
           "hide": "Hide devices",
           "identify": "Identify a device",
           "manage": "Manage",
+          "map": "Map",
           "settings": "Settings"
         },
         "title": "Configure Bermuda"
@@ -497,6 +502,39 @@
           "tracked": "Tracked devices"
         },
         "title": "Manage"
+      },
+      "map": {
+        "description": "The map draws your proxies on a plan and puts every tracked device on it (the **Map** image entity). Bermuda places the proxies by itself from the distances it measures between them; pinning them where they really are makes the plan match your home.\n\n{status}",
+        "menu_options": {
+          "map_background": "Floor plan image",
+          "map_pins": "Pin proxies (say where they really are)",
+          "map_reset": "Measure again (after moving a proxy)"
+        },
+        "title": "Map"
+      },
+      "map_background": {
+        "data": {
+          "path": "Image",
+          "width": "Real-life width of the whole image",
+          "x": "Left edge is at x",
+          "y": "Top edge is at y"
+        },
+        "description": "Draw the map on a picture of your home. Put a PNG or JPEG (up to 1.5 MB) in the `www` folder of your Home Assistant configuration and give it here as `/local/your-file.png`. Then say how wide the picture is in real life: measure a wall you can see on it and work it out from there.\n\nThe picture's top-left corner is the plan's 0, 0 unless you move it. Afterwards pin your proxies where they are on the picture. Empty the first box to remove the floor plan.",
+        "title": "Floor plan image"
+      },
+      "map_pins": {
+        "data": {
+          "mirror": "Mirror the plan"
+        },
+        "description": "For each proxy you know the place of, type it as **x, y** in metres, for example `3.5, 1.2`. x runs to the right and y runs down, as on the map picture, whose metre marks along the top and left edges you can read places off. Leave a box empty to let Bermuda place that proxy.\n\nOne pin moves the plan, two also turn and scale it, three or more fix its shape. With exactly two pins the plan may come out mirrored: switch **Mirror the plan** if left and right are swapped.\n\n{status}",
+        "title": "Pin proxies"
+      },
+      "map_reset": {
+        "data": {
+          "proxy": "Forget the distances to"
+        },
+        "description": "Bermuda keeps the distances it has measured between proxies. After moving a proxy, forget its distances here so they are measured afresh; this takes from hours to a few days, as devices pass close to the proxies. Pins are kept.",
+        "title": "Measure again"
       },
       "place_done": {
         "description": "{outcome}",
@@ -750,6 +788,28 @@
       },
       "name": "Set global calibration"
     },
+    "set_map_background": {
+      "description": "Draws the map on a floor plan image. Give the image and how wide it is in real life; call it with no image to remove the floor plan.",
+      "fields": {
+        "path": {
+          "description": "A PNG or JPEG of up to 1.5 MB. Put it in the www folder of your configuration and give it as /local/your-file.png. Leave empty to remove the floor plan.",
+          "name": "Image"
+        },
+        "width": {
+          "description": "How wide the whole image is in real life, in metres.",
+          "name": "Width"
+        },
+        "x": {
+          "description": "Where the image's left edge is on the plan, in metres. Usually 0.",
+          "name": "Left edge"
+        },
+        "y": {
+          "description": "Where the image's top edge is on the plan, in metres. Usually 0.",
+          "name": "Top edge"
+        }
+      },
+      "name": "Set the map's floor plan"
+    },
     "set_scanner_offset": {
       "description": "Set a per-scanner RSSI offset (the per-proxy calibration step, as a service).",
       "fields": {
@@ -795,7 +855,7 @@
       "name": "Untrack device"
     },
     "where_is": {
-      "description": "Report a device's current area and matched micro-location, with confidence.",
+      "description": "Report a device's current area and matched place, with confidence, and its position on the map when it has one.",
       "fields": {
         "device": {
           "description": "The device/item to locate. A device name, MAC/UUID, or Home Assistant device id.",

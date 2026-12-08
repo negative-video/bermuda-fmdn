@@ -10,7 +10,7 @@ from bluetooth_data_tools import monotonic_time_coarse
 from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.bermuda.bermuda_device import BermudaDevice
-from custom_components.bermuda.const import CONF_MAP_MIRROR, CONF_MAP_PINS, DOMAIN
+from custom_components.bermuda.const import CONF_MAP_BACKGROUND, CONF_MAP_MIRROR, CONF_MAP_PINS, DOMAIN
 from custom_components.bermuda import coordinator_map
 from custom_components.bermuda.coordinator_map import (
     BESIDE_METRES,
@@ -20,7 +20,9 @@ from custom_components.bermuda.coordinator_map import (
     SAMPLE_SLOWEST,
 )
 from custom_components.bermuda.image import REDRAW_EVERY, _moved
+from custom_components.bermuda.map_background import BackgroundError
 from custom_components.bermuda.map_layout import MIN_SAMPLES
+from tests.test_map_background import png
 
 A, B, C = "11:11:11:11:11:11", "22:22:22:22:22:22", "33:33:33:33:33:33"
 MAP_ENTITY = "image.bermuda_global_map"
@@ -151,6 +153,13 @@ async def test_plan_positions_and_snapshot(hass, coordinator):
     assert math.hypot(fix.x - 1.0, fix.y - 1.0) < 0.5
     assert fix.proxies == 3
     assert "aa:00:00:00:00:01" not in coordinator.map_fixes  # the phone is not a tracked device
+    # "Where is" says the same position.
+    assert coordinator._device_location(keys)["position"] == {
+        "x": round(fix.x, 2),
+        "y": round(fix.y, 2),
+        "error": round(fix.error, 2),
+    }
+    assert "position" not in coordinator._device_location(a)
 
     snapshot = coordinator.map_snapshot()
     assert [proxy["area"] for proxy in snapshot["proxies"]] == ["Kitchen", "Lounge", "Study"]
@@ -162,6 +171,8 @@ async def test_plan_positions_and_snapshot(hass, coordinator):
         "proxies_pinned": 0,
         "pairs_measured": 3,
         "devices_located": 1,
+        "background": False,
+        "background_problem": None,
     }
 
     response = await hass.services.async_call(DOMAIN, "map", {}, blocking=True, return_response=True)
@@ -305,6 +316,85 @@ async def test_pin_unpin_flip_and_reset_actions(hass, setup_bermuda_entry, coord
     assert await call("reset_map", {"proxy": "Kitchen"}) == {"forgotten": 1}
     assert entry.runtime_data.coordinator.map_pairs.samples == {}
     assert await call("reset_map", {}) == {"forgotten": 0}
+
+
+@pytest.fixture
+def plans(hass, tmp_path):
+    """A folder Home Assistant may read, holding a floor plan twice as wide as it is high."""
+    folder = tmp_path.resolve()
+    (folder / "plan.png").write_bytes(png(40, 20))
+    hass.config.allowlist_external_dirs = {str(folder)}
+    return folder
+
+
+async def test_floor_plan_action_saves_shows_and_removes_it(hass, setup_bermuda_entry, coordinator, plans):
+    entry = setup_bermuda_entry
+
+    async def call(data):
+        response = await hass.services.async_call(
+            DOMAIN, "set_map_background", data, blocking=True, return_response=True
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)  # the image is read in the background
+        return response
+
+    with pytest.raises(ServiceValidationError, match="how wide"):
+        await call({"path": str(plans / "plan.png")})
+    with pytest.raises(ServiceValidationError, match="cannot be read"):
+        await call({"path": str(plans / "missing.png"), "width": 10})
+    with pytest.raises(ServiceValidationError, match="not allowed to read"):
+        await call({"path": "/etc/hosts", "width": 10})
+    assert CONF_MAP_BACKGROUND not in entry.options
+    assert await call({}) == {"background": None, "removed": False}
+
+    path = str(plans / "plan.png")
+    assert await call({"path": f" {path} ", "width": 12.345, "y": 1}) == {
+        "background": {"path": path, "width": 12.35, "x": 0.0, "y": 1.0, "height": 6.175}
+    }
+    assert entry.options[CONF_MAP_BACKGROUND] == {"path": path, "width": 12.35, "x": 0.0, "y": 1.0}
+
+    live = entry.runtime_data.coordinator  # reloaded with the new setting
+    assert live is not coordinator
+    assert live.map_background.geometry() == {"x": 0.0, "y": 1.0, "width": 12.35, "height": 6.175}
+    assert live.map_snapshot()["background"] == live.map_background.geometry()
+    assert live.map_diagnostics()["background"] is True
+    # The picture shows it at its next redraw, even before any proxy is placed.
+    entity = hass.data["image"].get_entity(MAP_ENTITY)
+    entity._drawn_stamp -= REDRAW_EVERY + 1
+    entity._handle_coordinator_update()
+    svg = (await entity.async_image()).decode()
+    assert "<image" in svg
+    assert "data:image/png;base64," in svg
+
+    assert await call({}) == {"background": None, "removed": True}
+    assert entry.runtime_data.coordinator.map_background is None
+    assert await call({}) == {"background": None, "removed": False}
+
+
+async def test_a_saved_floor_plan_that_went_missing_is_reported_not_fatal(hass, setup_bermuda_entry, plans, caplog):
+    entry = setup_bermuda_entry
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_MAP_BACKGROUND: {"path": str(plans / "gone.png"), "width": 10}}
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    live = entry.runtime_data.coordinator
+    assert live._map_loaded
+    assert live.map_background is None
+    assert "cannot be read" in live.map_background_problem
+    assert "floor plan is not shown" in caplog.text
+    assert live.map_diagnostics()["background_problem"] == live.map_background_problem
+
+
+async def test_floor_plan_paths(hass, coordinator, plans, monkeypatch):
+    monkeypatch.setattr(hass.config, "config_dir", str(plans))
+    (plans / "www").mkdir()
+    (plans / "www" / "home.png").write_bytes(png(30, 30))
+    # /local/ is the www folder, as in a browser; a bare path is taken from the configuration folder.
+    assert coordinator._map_read_background("/local/home.png", 9.0, 0.0, 0.0).height == 9.0
+    assert coordinator._map_read_background("www/home.png", 9.0, 0.0, 0.0).height == 9.0
+    assert coordinator._map_read_background(str(plans / "plan.png"), 9.0, 0.0, 0.0).height == 4.5
+    hass.config.allowlist_external_dirs = set()
+    with pytest.raises(BackgroundError, match="www"):
+        coordinator._map_read_background("/local/home.png", 9.0, 0.0, 0.0)
 
 
 async def test_the_map_picture_entity(hass, coordinator):

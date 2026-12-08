@@ -24,14 +24,14 @@ beacon is. Everything is calculated locally: no cloud, no extra hardware, no net
 | | |
 |---|---|
 | **Rooms** | Each tracked device gets an Area sensor that says which room it is in, plus distance, floor and a home/away `device_tracker` you can attach to a Person. |
-| **[The map](#the-map)** | Bermuda works out where your proxies are relative to each other and draws every tracked device on that plan, with a circle showing how far off it may be. |
+| **[The map](#the-map)** | Bermuda works out where your proxies are relative to each other and draws every tracked device on that plan, on top of your own floor plan image if you give it one, with a circle showing how far off it may be. |
 | **[Places](#places)** | Name a spot ("Key hook", "Sofa") once with any device; every tracked device is then recognised there. Ask Assist "where are my keys?". |
 | **[Room learning](#room-learning)** | Teach a room that keeps getting confused with its neighbour, once, with any phone. Works for rooms that have no proxy at all. |
 | **[Find Hub tags](#google-find-hub-tags)** | Google Find Hub tags and phones, which change their address every few minutes, are followed as one device. |
 | **[Guided calibration](#calibrating-distances)** | Hold a phone at 1 m and 3 m and Bermuda measures the distance settings itself. |
 | **[A device picker that scales](#choosing-what-to-track)** | Tick boxes, devices labelled with what they are and how far away, and whole kinds hidden at once. |
 
-<p align="center"><img src="img/map-example.svg" alt="Example of the Bermuda map: four proxies and four tracked devices, each with an error circle" width="640"></p>
+<p align="center"><img src="img/map-example.svg" alt="Example of the Bermuda map on a floor plan: four proxies and four tracked devices, each with an error circle" width="640"></p>
 
 ## Contents
 
@@ -127,12 +127,14 @@ changes a device's Area.
 **What you get**
 
 - **`image.bermuda_global_map`**, a picture like the one at the top of this page. Proxies are squares (filled =
-  pinned by you, hollow = placed by Bermuda), dashed lines join the proxies whose distance has been measured, and
-  each tracked device is a dot inside a circle. The circle is the error radius: the device is most likely
-  somewhere inside it. The entity's `proxies` and `devices` attributes carry the same positions in metres, for
-  cards and templates that want to draw their own.
+  pinned by you, hollow = placed by Bermuda) and each tracked device is a dot inside a circle. The circle is the
+  error radius: the device is most likely somewhere inside it. Without a floor plan, dashed lines join the proxies
+  whose distance has been measured. The numbers along the top and left edges are metres. The entity's `proxies`
+  and `devices` attributes carry the same positions, for cards and templates that want to draw their own.
 - **`bermuda.map`**, the same data as an action response, plus the measured distance and sample count for every
   pair of proxies.
+- **Configure → Map**, where you pin proxies, add a floor plan and see what has been measured so far. Everything
+  on that screen is also an action.
 
 **How the plan is made, without a tape measure**
 
@@ -148,10 +150,30 @@ measure says. Devices are measured through the same walls, so positions are cons
 sketch of the house as radio sees it, not a survey. Proxies on different floors are drawn on the same plan, with
 the height between floors taken out of their distances.
 
-**Pins: making it match your floor plan**
+**Your floor plan behind it**
 
-Left to itself the plan does not know which way is north or whether it is mirrored. Pick a corner of your floor
-plan as (0, 0), with x to the right and y *down* the page, and tell Bermuda where a proxy really is:
+1. Save a picture of your floor plan as a PNG or JPEG of up to 1.5 MB (about 1600 pixels wide is plenty) in the
+   `www` folder of your Home Assistant configuration.
+2. Open **Configure → Map → Floor plan image**, give it as `/local/your-file.png`, and say how wide the whole
+   picture is in real life, in metres. Measure one wall you can see on it and work the width out from there.
+3. Pin your proxies where they are on the picture (next section). The metre marks along the edges are there to
+   read the places off.
+
+The picture's top-left corner is the plan's (0, 0) unless you move it. With a floor plan the map is always drawn in
+light colours, since floor plans are drawn on white. The same thing as an action:
+
+```yaml
+action: bermuda.set_map_background
+data:
+  path: /local/floorplan.png
+  width: 12.5              # metres, the whole image
+```
+
+**Pins: making it match your home**
+
+Left to itself the plan does not know which way is north or whether it is mirrored. Pick a corner as (0, 0) (with a
+floor plan: its top-left corner), with x to the right and y *down* the page, and tell Bermuda where each proxy
+really is. In **Configure → Map → Pin proxies** that is one box per proxy, typed as `3.5, 1.2`. As an action:
 
 ```yaml
 action: bermuda.pin_proxy
@@ -168,9 +190,10 @@ data:
 | 3 or more | Also un-mirrors it. |
 | every proxy | Nothing is estimated: the plan is exactly what you measured, and the map works straight away. |
 
-`bermuda.unpin_proxy` removes a pin (or all of them). `bermuda.flip_map` mirrors the plan when you have fewer than
-three pins and left and right are swapped. `bermuda.reset_map` forgets the collected distances, for one proxy
-after you moved it or for all of them.
+`bermuda.unpin_proxy` removes a pin (or all of them); so does emptying its box on the screen. `bermuda.flip_map`
+(the *Mirror the plan* switch) mirrors the plan when you have fewer than three pins and left and right are swapped.
+`bermuda.reset_map` (*Measure again*) forgets the collected distances, for one proxy after you moved it or for all
+of them.
 
 **How a device is placed**
 
@@ -186,8 +209,13 @@ removed when three or more proxies hear it. Each fix leans on the previous one, 
 | Proxies that hear the device | Result |
 |---|---|
 | Three or more, around it, same floor | Typically within 1 to 3 m. That is the limit of Bluetooth signal strength; comparable projects report the same from ranging alone. |
+| Three or more, all in a row | As good along the row; across it Bermuda cannot tell one side from the other. |
 | Two | Somewhere along the line between them, with a wide circle. Bermuda cannot tell one side of the line from the other. |
 | One | Drawn at the proxy, with a circle as wide as the reading. |
+
+When two places fit the readings equally well (the mirror image across a row of proxies), Bermuda draws the device
+between them with a circle that reaches both, rather than picking one and being confidently wrong half the time.
+Once the device has been seen on one side, it is kept there while it moves.
 
 If the picture says *"The proxies measure as one straight line"*, the distances between your proxies do not form a
 triangle (common with three proxies and a floor in the way). Pin them to give the map its shape. More proxies help
@@ -327,8 +355,9 @@ Every setting that matters can be driven without the menus, so automations, Assi
 | Action | What it does |
 |---|---|
 | `bermuda.map` | The map as data: proxies, device positions with error radius, measured distances. |
-| `bermuda.pin_proxy` · `unpin_proxy` · `flip_map` · `reset_map` | Fit [the map](#the-map) to your floor plan, or measure it afresh. |
-| `bermuda.calibrate_location` · `where_is` · `list_locations` · `rename_location` · `remove_location` | Mark and query [places](#places). |
+| `bermuda.pin_proxy` · `unpin_proxy` · `flip_map` · `reset_map` | Fit [the map](#the-map) to your home, or measure it afresh. |
+| `bermuda.set_map_background` | Draw the map on your floor plan image, or remove it. |
+| `bermuda.calibrate_location` · `where_is` · `list_locations` · `rename_location` · `remove_location` | Mark and query [places](#places). `where_is` also gives the device's position on the map. |
 | `bermuda.learn_room` · `reset_learning` | Teach or forget a room ([room learning](#room-learning)). |
 | `bermuda.track_device` · `untrack_device` | Start or stop tracking a device. |
 | `bermuda.enrol_private_device` | Hand a phone's key to Private BLE Device so Bermuda can track it. |
@@ -420,7 +449,8 @@ Read a position off the map in a template (metres, with the error radius):
 | A device flips between rooms | Set its Mobility type to *Stationary*, [teach the rooms](#room-learning), tick the [doors](#rooms), or move a proxy. |
 | A device is not in the Add devices list | It may be hidden (Manage → Hidden devices), out of range, or changing its address (see [First steps](#first-steps)). |
 | The map says "No plan yet" | It is still measuring. Leave a phone beside each proxy for a couple of minutes, or [pin](#the-map) the proxies. |
-| The map is a straight line or mirrored | Pin three proxies, or use `bermuda.flip_map`. |
+| The map is a straight line or mirrored | Pin three proxies (Configure → Map), or switch *Mirror the plan*. |
+| The floor plan does not show | Configure → Map says why: the file must be a PNG or JPEG of up to 1.5 MB that Home Assistant may read, which the `www` folder always is. |
 
 When asking for help, attach the integration's **Download diagnostics** file and the output of
 `bermuda.dump_devices` with `redact: true`.
@@ -433,7 +463,7 @@ When asking for help, attach the integration's **Download diagnostics** file and
 | [foXaCe/bermuda](https://github.com/foXaCe/bermuda) | The maintained upstream by [@foXaCe](https://github.com/foXaCe) ([sponsor](https://github.com/sponsors/foXaCe)): modern Home Assistant support, presence sensors, tests. |
 | [belikh/bermuda2](https://github.com/belikh/bermuda2) | Micro-locations and the action/Assist API. |
 | [slm020/bermuda-fmdn](https://github.com/slm020/bermuda-fmdn) | By [@slm020](https://github.com/slm020): Find Hub tags, room learning and the room estimate, places for the whole house, guided calibration, the device picker. |
-| **This repository** | The map: automatic proxy layout, device positions with an error radius, the map picture and its actions. |
+| **This repository** | The map: automatic proxy layout, device positions with an error radius, the map picture on your floor plan, its settings screen and actions. |
 
 The [upstream wiki](https://github.com/foXaCe/bermuda/wiki/) and the
 [Home Assistant community thread](https://community.home-assistant.io/t/bermuda-bluetooth-ble-room-presence-and-tracking-custom-integration/625780)

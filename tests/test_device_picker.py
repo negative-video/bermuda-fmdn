@@ -327,7 +327,7 @@ async def _submit(hass, result, **fields):
 
 async def test_main_menu_is_short_and_settings_hold_the_rest(hass, setup_bermuda_entry):
     result = await _menu(hass, setup_bermuda_entry)
-    assert result["menu_options"] == ["add", "hide", "identify", "calibrate", "google", "manage", "settings"]
+    assert result["menu_options"] == ["add", "hide", "identify", "calibrate", "map", "google", "manage", "settings"]
     result = await _menu(hass, setup_bermuda_entry, "manage")
     assert result["menu_options"] == ["tracked", "hidden", "categories"]
     result = await _menu(hass, setup_bermuda_entry, "settings")

@@ -448,6 +448,9 @@ class BermudaMicrolocationMixin:
             "micro_location_confidence": device.micro_location_confidence,
             "distance": round(device.area_distance, 2) if device.area_distance is not None else None,
         }
+        fix = getattr(self, "map_fixes", {}).get(device.address)
+        if fix is not None:  # where the map puts it, in metres, and how far off that may be
+            out["position"] = {"x": round(fix.x, 2), "y": round(fix.y, 2), "error": round(fix.error, 2)}
         if result is not None:
             out["best_match"] = result.name if result.accepted else None
             out["best_match_confidence"] = result.confidence

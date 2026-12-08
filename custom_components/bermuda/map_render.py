@@ -2,13 +2,17 @@
 The map as a picture: the coordinator's map snapshot drawn as an SVG.
 
 Proxies are neutral squares (filled when pinned by the user, hollow when placed automatically),
-joined by the proxy-to-proxy distances the plan was drawn from. Each tracked device is a
+joined by the proxy-to-proxy distances the plan was drawn from (unless a floor plan is shown). Each tracked device is a
 coloured dot inside a circle showing how far off its position may be, with its name, that error
 and its room written beside it, so nothing depends on telling colours apart. A device keeps its
 colour for as long as Bermuda runs; past the eighth colour, devices are drawn in grey.
 
 x runs to the right and y runs *down* the picture, the same way pixel positions run on a floor
-plan image.
+plan image. The metre marks along the top and left edges are there to read coordinates off, for
+pinning proxies.
+
+With a floor plan image behind it, the picture always uses its light colours (floor plans are
+drawn on white) and is framed around the whole image.
 
 Pure string building, no Home Assistant imports.
 """
@@ -22,7 +26,8 @@ from typing import Any
 WIDTH = 800.0  # px
 MIN_HEIGHT = 420.0
 MAX_HEIGHT = 1000.0
-MARGIN_METRES = 1.5  # room left around everything drawn
+MARGIN_METRES = 1.0  # room left around everything drawn
+IMAGE_MARGIN_METRES = 0.3  # ...and around a floor plan image, which brings its own margins
 MIN_SPAN_METRES = 6.0  # never zoom in closer than this
 ERROR_IN_VIEW = 3.0  # m: an error circle makes room for itself up to this radius
 PAD = 28.0  # px kept clear at the picture's edges
@@ -33,21 +38,28 @@ LINE_METRES = 0.3  # proxies all within this of one straight line count as "in a
 PINS_FOR_SHAPE = 3
 FLIP_LABEL_AT = 0.72  # labels right of this share of the width are written to the left first
 SERIES = 8  # colours available; later devices are grey
+IMAGE_OPACITY = 0.7  # the floor plan is drawn faint, so what is on it stands out
+TICK_GAP = 34.0  # px: metre marks closer together than this are thinned out
 
 # A validated colour-blind-safe order (light surface, dark surface). Text never wears these.
-_STYLE = """
+_LIGHT = """
 .bg{fill:#ffffff}.grid{stroke:#e7e7e7}.axis{stroke:#c2c2c2}.ink{fill:#191919}.ink2{fill:#666666}
 .proxy{fill:#191919;stroke:#ffffff}.proxy-auto{fill:#ffffff;stroke:#191919}.ring{stroke:#ffffff}
+.halo{paint-order:stroke;stroke:#ffffff;stroke-width:3px;stroke-linejoin:round}
 .s0{color:#257de0}.s1{color:#f47230}.s2{color:#00b894}.s3{color:#f2a600}
 .s4{color:#ee7fac}.s5{color:#008a17}.s6{color:#6a4ce2}.s7{color:#ec4647}.s8{color:#8a8a8a}
 text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+""".strip()
+_DARK = """
 @media (prefers-color-scheme: dark){
 .bg{fill:#191919}.grid{stroke:#303030}.axis{stroke:#474747}.ink{fill:#efefef}.ink2{fill:#9c9c9c}
 .proxy{fill:#efefef;stroke:#191919}.proxy-auto{fill:#191919;stroke:#efefef}.ring{stroke:#191919}
+.halo{stroke:#191919}
 .s0{color:#338ced}.s1{color:#e76624}.s2{color:#00a888}.s3{color:#d28e05}
 .s4{color:#e24d8b}.s5{color:#0aac23}.s6{color:#9887ef}.s7{color:#eb6263}.s8{color:#8a8a8a}
 }
 """.strip()
+_STYLE = _LIGHT + _DARK
 
 
 def _grid_step(span: float) -> float:
@@ -133,10 +145,16 @@ def _place_label(
     return choice
 
 
-def render_svg(snapshot: dict[str, Any]) -> str:
-    """Draw ``BermudaMapMixin.map_snapshot()`` output as an SVG document."""
+def render_svg(snapshot: dict[str, Any], background_href: str | None = None) -> str:
+    """
+    Draw ``BermudaMapMixin.map_snapshot()`` output as an SVG document.
+
+    ``background_href`` is the floor plan image (a ``data:`` address) to draw where the snapshot's
+    ``background`` says it goes.
+    """
     placed = [p for p in snapshot.get("proxies", ()) if p.get("x") is not None and p.get("y") is not None]
-    if not placed:
+    image = snapshot.get("background") if background_href else None
+    if not placed and not image:
         return _empty(snapshot)
     unplaced = [p for p in snapshot.get("proxies", ()) if p.get("x") is None or p.get("y") is None]
     devices = list(snapshot.get("devices", ()))
@@ -154,17 +172,22 @@ def render_svg(snapshot: dict[str, Any]) -> str:
         notes.append(
             "The proxies measure as one straight line. Pin them (bermuda.pin_proxy) to give the map its shape."
         )
+    if image and not placed:
+        notes = ["No proxies placed yet: pin them where they are on the floor plan (Configure, Map)."]
     footer = FOOTER + (NOTE_ROW if notes else 0.0)
 
     # --- what has to fit ----------------------------------------------------
-    xs = [p["x"] for p in placed]
-    ys = [p["y"] for p in placed]
+    xs = [p["x"] + side * MARGIN_METRES for p in placed for side in (-1, 1)]
+    ys = [p["y"] + side * MARGIN_METRES for p in placed for side in (-1, 1)]
     for device in devices:
-        reach = min(device["error"], ERROR_IN_VIEW)
+        reach = min(device["error"], ERROR_IN_VIEW) + MARGIN_METRES
         xs += [device["x"] - reach, device["x"] + reach]
         ys += [device["y"] - reach, device["y"] + reach]
-    span_x = max(max(xs) - min(xs) + 2 * MARGIN_METRES, MIN_SPAN_METRES)
-    span_y = max(max(ys) - min(ys) + 2 * MARGIN_METRES, MIN_SPAN_METRES)
+    if image:
+        xs += [image["x"] - IMAGE_MARGIN_METRES, image["x"] + image["width"] + IMAGE_MARGIN_METRES]
+        ys += [image["y"] - IMAGE_MARGIN_METRES, image["y"] + image["height"] + IMAGE_MARGIN_METRES]
+    span_x = max(max(xs) - min(xs), MIN_SPAN_METRES)
+    span_y = max(max(ys) - min(ys), MIN_SPAN_METRES)
     mid_x, mid_y = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
 
     inner_width = WIDTH - 2 * PAD
@@ -181,28 +204,43 @@ def render_svg(snapshot: dict[str, Any]) -> str:
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH:.0f} {height:.0f}" width="{WIDTH:.0f}" '
             f'height="{height:.0f}" role="img" aria-label="Bermuda map: {len(placed)} proxies, {len(devices)} devices">'
         ),
-        f"<style>{_STYLE}</style>",
+        # A floor plan is drawn on white: over one, the picture keeps its light colours.
+        f"<style>{_LIGHT if image else _STYLE}</style>",
         f'<defs><clipPath id="plot"><rect width="{WIDTH:.0f}" height="{plot_bottom:.1f}" rx="12"/></clipPath></defs>',
         '<rect class="bg" width="100%" height="100%" rx="12"/>',
         '<g clip-path="url(#plot)">',
     ]
+    if image:
+        ix, iy = px(image["x"], image["y"])
+        out.append(
+            f'<image href="{escape(background_href or "")}" x="{ix:.1f}" y="{iy:.1f}" '
+            f'width="{image["width"] * scale:.1f}" height="{image["height"] * scale:.1f}" '
+            f'preserveAspectRatio="none" opacity="{IMAGE_OPACITY}"/>'
+        )
 
-    # --- grid (recessive) ---------------------------------------------------
+    # --- grid (recessive), with metre marks along the top and left edges ------
     step = _grid_step(max(span_x, span_y))
     left, right = mid_x - WIDTH / 2 / scale, mid_x + WIDTH / 2 / scale
     top, bottom = mid_y - (PAD + inner_height / 2) / scale, mid_y + (inner_height / 2 + PAD) / scale
-    out.append('<g class="grid" stroke-width="1">')
+    every = max(1, math.ceil(TICK_GAP / (step * scale)))  # label every line, or every few when they are close
+    ticks: list[str] = []
+    out.append(f'<g class="grid" stroke-width="1"{' stroke-opacity="0.6"' if image else ""}>')
     for k in range(math.ceil(left / step), math.floor(right / step) + 1):
         gx = px(k * step, 0)[0]
         out.append(f'<line x1="{gx:.1f}" y1="0" x2="{gx:.1f}" y2="{plot_bottom:.1f}"/>')
+        if k % every == 0 and 30 < gx < WIDTH - 12:
+            ticks.append(f'<text x="{gx + 3:.1f}" y="11">{k * step:g}</text>')
     for k in range(math.ceil(top / step), math.floor(bottom / step) + 1):
         gy = px(0, k * step)[1]
         out.append(f'<line x1="0" y1="{gy:.1f}" x2="{WIDTH:.0f}" y2="{gy:.1f}"/>')
-    out.append("</g>")
+        if k % every == 0 and 18 < gy < plot_bottom - 4:
+            ticks.append(f'<text x="4" y="{gy - 3:.1f}">{k * step:g}</text>')
+    out.append(f'</g><g class="ink2 halo" font-size="10">{"".join(ticks)}</g>')
 
     # --- the distances the plan was drawn from ------------------------------
     where = {p["address"]: px(p["x"], p["y"]) for p in placed}
-    for pair in snapshot.get("pairs", ()):
+    # (Left out over a floor plan, where they would only be lines across the rooms.)
+    for pair in () if image else snapshot.get("pairs", ()):
         a, b = where.get(pair.get("a_address")), where.get(pair.get("b_address"))
         if a is None or b is None or pair.get("metres") is None:
             continue
@@ -225,16 +263,20 @@ def render_svg(snapshot: dict[str, Any]) -> str:
         )
 
     # --- proxies ------------------------------------------------------------
-    taken: list[tuple[float, float, float, float]] = []  # boxes no device label may cover
+    # Boxes no device label may cover: the metre marks, then each proxy and its name.
+    taken: list[tuple[float, float, float, float]] = [(0, 0, WIDTH, 13), (0, 0, 24, plot_bottom)]
+    floors = {p.get("floor") for p in placed if p.get("floor")}
     for proxy in placed:
         cx, cy = where[proxy["address"]]
         label = str(proxy.get("area") or proxy.get("name") or proxy["address"])
+        if len(floors) > 1 and proxy.get("floor"):
+            label += f" ({proxy['floor']})"  # floors are drawn on top of each other: say which one
         half = max(len(label) * 3.4, 8)
         taken.append((cx - half, cy - 8, cx + half, cy + 27))
         out.append(
             f'<rect class="{"proxy" if proxy.get("pinned") else "proxy-auto"}" x="{cx - 6:.1f}" y="{cy - 6:.1f}" '
             'width="12" height="12" rx="3" stroke-width="2"/>'
-            f'<text x="{cx:.1f}" y="{cy + 22:.1f}" text-anchor="middle" font-size="12" class="ink">'
+            f'<text x="{cx:.1f}" y="{cy + 22:.1f}" text-anchor="middle" font-size="12" class="ink halo">'
             f"{escape(label)}</text>"
         )
     taken += [(cx - 9, cy - 9, cx + 9, cy + 9) for _device, cx, cy, _slot in spots]
@@ -254,8 +296,8 @@ def render_svg(snapshot: dict[str, Any]) -> str:
         out.append(
             f'<circle class="s{slot} ring" cx="{cx:.1f}" cy="{cy:.1f}" r="6" fill="currentColor" stroke-width="2"/>'
             f'<text x="{tx:.1f}" y="{row - 1:.1f}" text-anchor="{anchor}" font-size="13" font-weight="600" '
-            f'class="ink">{escape(name)}</text>'
-            f'<text x="{tx:.1f}" y="{row + 14:.1f}" text-anchor="{anchor}" font-size="11" class="ink2">'
+            f'class="ink halo">{escape(name)}</text>'
+            f'<text x="{tx:.1f}" y="{row + 14:.1f}" text-anchor="{anchor}" font-size="11" class="ink2 halo">'
             f"{escape(detail)}</text>"
         )
     out.append("</g>")
