@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from unittest.mock import patch
+
 import pytest
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import area_registry as ar
@@ -15,8 +18,9 @@ from custom_components.bermuda.const import (
     CONF_MAP_PINS,
     CONF_MAP_WALLS,
 )
+from custom_components.bermuda.map_walls import MAX_BYTES
 from custom_components.bermuda.options_map import parse_place
-from tests.test_coordinator_map import A, B, C, _floor, _proxy, _put_on, _walk_between
+from tests.test_coordinator_map import A, B, C, _floor, _proxy, _put_on, _walk_between, kept  # noqa: F401
 from tests.test_map_background import png
 from tests.test_map_walls import fml_text
 
@@ -285,7 +289,7 @@ async def test_scanned_floor_plan_from_the_screen(hass, setup_bermuda_entry, coo
     result = await flows.async_configure(result["flow_id"], user_input={"path": str(folder / "gone.fml")})
     assert result["errors"] == {"base": "map_walls_bad"}
     assert "cannot be read" in result["description_placeholders"]["problem"]
-    (field,) = result["data_schema"].schema
+    _upload, field = result["data_schema"].schema
     assert field.description == {"suggested_value": str(folder / "gone.fml")}  # what was typed is still there
     result = await flows.async_configure(result["flow_id"], user_input={"path": path})
     assert result["type"] is FlowResultType.ABORT  # there is no floor to draw it on
@@ -338,7 +342,7 @@ async def test_scanned_floor_plan_from_the_screen(hass, setup_bermuda_entry, coo
     ) in status
     assert "- Upstairs (level 1): scanned as 'First', 1 room" in status
     result = await flows.async_configure(result["flow_id"], user_input={"next_step_id": "map_walls"})
-    (field,) = result["data_schema"].schema
+    _upload, field = result["data_schema"].schema
     assert field.description == {"suggested_value": path}
     result = await flows.async_configure(result["flow_id"], user_input={"path": path})
     fields = {str(key): key for key in result["data_schema"].schema}
@@ -351,6 +355,67 @@ async def test_scanned_floor_plan_from_the_screen(hass, setup_bermuda_entry, coo
     result = await flows.async_configure(result["flow_id"], user_input={})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert CONF_MAP_WALLS not in entry.options
+
+
+async def test_a_scanned_floor_plan_uploaded_on_the_screen(hass, setup_bermuda_entry, coordinator, tmp_path, kept):
+    entry = setup_bermuda_entry
+    floors, areas = fr.async_get(hass), ar.async_get(hass)
+    main, up = floors.async_create("Main Floor", level=0), floors.async_create("Upstairs", level=1)
+    areas.async_create("Kitchen", floor_id=main.floor_id)
+    areas.async_create("Bedroom", floor_id=up.floor_id)
+    sent = tmp_path / "My house.fml"
+    file_id = "0123456789abcdef0123456789abcdef"
+
+    @contextmanager
+    def uploaded(_hass, given):
+        assert given == file_id
+        yield sent
+
+    with patch("custom_components.bermuda.options_map.process_uploaded_file", uploaded):
+        # A file that is no floor plan is refused, and nothing is kept.
+        sent.write_text("Scan the hall next")
+        flows, result = await _open_map(hass, entry, "map_walls")
+        result = await flows.async_configure(result["flow_id"], user_input={"upload": file_id})
+        assert result["errors"] == {"base": "map_walls_bad"}
+        assert "not an FML floor plan" in result["description_placeholders"]["problem"]
+        sent.write_bytes(b" " * (MAX_BYTES + 1))
+        result = await flows.async_configure(result["flow_id"], user_input={"upload": file_id})
+        assert "far more than a floor plan export" in result["description_placeholders"]["problem"]
+
+        # A floor plan goes on to the floors; it is only kept once those are settled.
+        sent.write_text(fml_text())
+        result = await flows.async_configure(result["flow_id"], user_input={"upload": file_id})
+        assert result["step_id"] == "map_walls_floors"
+        assert not kept.exists()
+        result = await flows.async_configure(
+            result["flow_id"], user_input={"Ground": "main_floor", "First": "upstairs"}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_MAP_WALLS]["path"] == "uploaded:My house.fml"
+    assert kept.read_text() == fml_text()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    live = entry.runtime_data.coordinator
+    assert set(live.map_walls) == {"main_floor", "upstairs"}
+    assert kept.exists()
+
+    # The screen opens on the kept copy: sending it as it is leads to the floors again.
+    flows, result = await _open_map(hass, entry, "map_walls")
+    _upload, field = result["data_schema"].schema
+    assert field.description == {"suggested_value": "uploaded:My house.fml"}
+    result = await flows.async_configure(result["flow_id"], user_input={"path": "uploaded:My house.fml"})
+    assert result["step_id"] == "map_walls_floors"
+    result = await flows.async_configure(result["flow_id"], user_input={"Ground": "main_floor", "First": "leave_out"})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert set(entry.runtime_data.coordinator.map_walls) == {"main_floor"}
+    assert kept.exists()
+
+    # Removing the scanned plan removes the copy.
+    flows, result = await _open_map(hass, entry, "map_walls")
+    result = await flows.async_configure(result["flow_id"], user_input={})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not kept.exists()
 
 
 async def test_a_scanned_plan_that_cannot_be_shown_is_explained_on_the_menu(hass, setup_bermuda_entry, tmp_path):

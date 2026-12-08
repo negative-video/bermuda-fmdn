@@ -93,6 +93,10 @@ class ScannedFloor:
         xs, ys = zip(*self.points(), strict=True)
         return (min(xs), min(ys), max(xs), max(ys))
 
+    def room_at(self, x: float, y: float) -> Room | None:
+        """The room a place is in, if it is in one."""
+        return next((room for room in self.rooms if _inside(x, y, room.outline)), None)
+
     def moved(self, dx: float, dy: float) -> ScannedFloor:
         """The same floor, shifted by ``(dx, dy)`` metres (and every number rounded to the millimetre)."""
 
@@ -267,16 +271,18 @@ def parse_fml(text: str | bytes) -> list[ScannedFloor]:
     return placed
 
 
+def check_size(name: str, size: int) -> None:
+    """Refuse a file far too big to be a floor plan export, before it is read."""
+    if size > MAX_BYTES:
+        msg = f"'{name}' is {size / 1e6:.1f} MB, which is far more than a floor plan export. Is it the FML file?"
+        raise WallsError(msg)
+
+
 def load_walls(path: str | Path) -> list[ScannedFloor]:
     """Read an FML file from disk. Blocking."""
     file = Path(path)
     try:
-        size = file.stat().st_size
-        if size > MAX_BYTES:
-            msg = (
-                f"'{file.name}' is {size / 1e6:.1f} MB, which is far more than a floor plan export. Is it the FML file?"
-            )
-            raise WallsError(msg)
+        check_size(file.name, file.stat().st_size)
         data = file.read_bytes()
     except OSError as err:
         msg = f"The floor plan file '{file}' cannot be read ({err.strerror or err})."

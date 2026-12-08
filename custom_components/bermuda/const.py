@@ -199,6 +199,8 @@ CONF_MAP_FLOOR_BACKGROUNDS = "map_floor_backgrounds"
 CONF_MAP_FLOOR_HEIGHT, DEFAULT_MAP_FLOOR_HEIGHT = "map_floor_height", 2.8  # metres from one floor to the next
 # A scanned floor plan (an FML file): {"path", "floors": {scan floor name: {"floor": floor_id or None, "x", "y"}}}.
 CONF_MAP_WALLS = "map_walls"
+# Devices that stay where they are, put on the map page: {address: [x, y, floor_id or None]} in metres.
+CONF_MAP_PLACED = "map_placed"
 CONF_ROOM_GATES = "room_gates"  # {area_id: door binary_sensor}: proxy-less room only enterable while that door opens
 CONF_PRESENCE_IGNORE = (
     "presence_ignore"  # presence sensors the room filter must not use (eg a PIR that misses a resting dog)

@@ -564,9 +564,10 @@
       },
       "map_walls": {
         "title": "Scanned floor plan",
-        "description": "Draw each floor's map on the walls and rooms of your home, as scanned with a room-scanning app (RoomScan LiDAR, magicplan, Floorplanner and others). Export the whole property as **FML**, put the file in the `www` folder of your Home Assistant configuration and give it here as `/local/your-home.fml`. One file holds every floor.\n\nThe scan brings its own scale, so there is nothing to measure. After scanning more rooms, export again over the same file and come back here. Empty the box to remove the scanned plan.",
+        "description": "Draw each floor's map on the walls and rooms of your home, as scanned with a room-scanning app (RoomScan LiDAR, magicplan, Floorplanner and others). Export the whole property as **FML** and upload the file here. One file holds every floor.\n\nThe scan brings its own scale, so there is nothing to measure. After scanning more rooms, export again and upload the new file. Bermuda keeps its own copy of an uploaded file, shown below as `uploaded:` and its name: leave that as it is to go on to the floors.\n\nA file that is already on Home Assistant can be named instead, for example `/local/your-home.fml` for one in the `www` folder of your configuration. Leave both empty to remove the scanned plan.",
         "data": {
-          "path": "FML file"
+          "upload": "Upload the FML file",
+          "path": "Or the file to use"
         }
       },
       "map_walls_floors": {
@@ -860,11 +861,19 @@
     },
     "set_map_walls": {
       "name": "Set the map's scanned floor plan",
-      "description": "Draws each floor's map on the walls and rooms from a room-scanning app's FML export. Call it with no file to remove the scanned plan.",
+      "description": "Draws each floor's map on the walls and rooms from a room-scanning app's FML export, given as a file on Home Assistant or as the file's content. Call it with neither to remove the scanned plan.",
       "fields": {
         "path": {
           "name": "FML file",
-          "description": "The export of the whole property, in the www folder of your configuration, given as /local/your-home.fml. Leave empty to remove the scanned plan."
+          "description": "The export of the whole property, in the www folder of your configuration, given as /local/your-home.fml. Leave this and the content empty to remove the scanned plan."
+        },
+        "content": {
+          "name": "FML content",
+          "description": "The text of the FML file, instead of its path, for a file that is not on Home Assistant. Bermuda keeps its own copy."
+        },
+        "name": {
+          "name": "File name",
+          "description": "What to call the file given as content."
         },
         "floors": {
           "name": "Floors",

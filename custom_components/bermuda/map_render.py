@@ -395,7 +395,8 @@ def render_svg(snapshot: dict[str, Any], background_href: str | None = None) -> 
     # --- device dots and labels ---------------------------------------------
     for device, cx, cy, slot in spots:
         name = str(device.get("name") or device["address"])
-        detail = f"within {_metres(device['error'])}"
+        # a device the user put at its place is there, not "within" anything
+        detail = "fixed in place" if device.get("placed") else f"within {_metres(device['error'])}"
         if device.get("area"):
             detail += f" · {device['area']}"
         tx, row, anchor = _place_label(cx, cy, max(len(name) * 7.6, len(detail) * 6.0) + 4, taken, plot_bottom)

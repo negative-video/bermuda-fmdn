@@ -1,0 +1,246 @@
+"""
+Calibrating distances from devices whose place on the map is known.
+
+Bermuda turns a signal strength into metres with ``10 ** ((ref_power - rssi) / (10 * attenuation))``,
+after adding the hearing proxy's own correction to the reading. The guided calibration measures
+those numbers with a phone held 1 m and 3 m from a proxy. The map offers something easier: once
+the proxies are pinned, every device put down at a known place (a TV that never moves, a phone
+set down on a spot for half a minute) has a known distance to every proxy, and each proxy's
+reading of it is one equation::
+
+    reading = strength of the device at 1 m - the proxy's correction - 10 * fade rate * log10(metres)
+
+``propose`` solves all of them at once, by least squares, for
+
+* the **fade rate** (``attenuation``), shared by the whole home: here it comes out as the rate
+  the home really has, walls included;
+* each **proxy's correction** (``rssi_offset``): proxies that hear louder or quieter than the rest;
+* each placed **device's own strength** at 1 m (its ``ref_power``).
+
+What the readings cannot tell stays as it is: every unknown is held, weakly, to its present value,
+so one device heard by one proxy only settles that device's strength, and the fade rate moves only
+when the known distances differ enough to show it. A few readings through a thick wall are weighed
+down rather than believed (Huber weights).
+
+Pure maths: nothing here touches Home Assistant.
+"""
+
+from __future__ import annotations
+
+import math
+import statistics
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Final
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+MIN_READINGS: Final = 5  # readings of a device by a proxy before their middle value counts
+NEAREST_METRES: Final = 0.3  # closer than this the formula no longer holds: treated as this far
+MIN_ATTENUATION: Final = 1.5  # a fade rate outside this range is not believed: the present one is kept
+MAX_ATTENUATION: Final = 5.0
+MIN_OFFSET: Final = -30.0  # what a proxy's correction may be (the same limits as the setting)
+MAX_OFFSET: Final = 30.0
+MIN_REF_POWER: Final = -110.0  # what a device's strength at 1 m may be
+MAX_REF_POWER: Final = -20.0
+HOLD_OFFSET: Final = 0.05  # how firmly a proxy's correction is held to what it is now (a reading weighs 1)
+HOLD_ATTENUATION: Final = 1.0  # the same for the fade rate
+TELLING: Final = 4.0  # the readings must say this many times more about the fade rate than the hold does
+HUBER_DB: Final = 6.0  # a reading further than this from the fit counts for less
+ROUNDS: Final = 4
+
+
+@dataclass(frozen=True)
+class Observation:
+    """What one proxy hears of one device at a known place."""
+
+    device: str  # its address: a device has one strength, wherever it was put down
+    proxy: str
+    metres: float  # the real distance between them, floors included
+    rssi: float  # dBm: the middle of the raw readings (before the proxy's correction)
+    count: int = MIN_READINGS
+
+
+@dataclass(frozen=True)
+class Proposal:
+    """The settings the known places ask for, and how much better distances would be with them."""
+
+    attenuation: float
+    attenuation_fitted: bool  # False: the readings could not tell, so this is the present fade rate
+    offsets: dict[str, float]  # proxy -> correction, dB
+    ref_powers: dict[str, float]  # device -> strength at 1 m, dBm
+    rms: float  # dB: how far the readings are from the fit, typically
+    metres_off_before: float  # the middle error of the distances Bermuda gives now, in metres
+    metres_off_after: float  # ... and with these settings
+    rows: list[dict[str, float | str | int]] = field(default_factory=list)  # one per observation, for the page
+
+
+def _solve(rows: Sequence[Sequence[float]], targets: Sequence[float], size: int) -> list[float]:
+    """Least squares by the normal equations: the ``size`` unknowns that best give ``targets`` from ``rows``."""
+    a = [[0.0] * (size + 1) for _ in range(size)]
+    for row, target in zip(rows, targets, strict=True):
+        for i in range(size):
+            if row[i]:
+                for j in range(size):
+                    a[i][j] += row[i] * row[j]
+                a[i][size] += row[i] * target
+    for col in range(size):
+        pivot = max(range(col, size), key=lambda r: abs(a[r][col]))
+        a[col], a[pivot] = a[pivot], a[col]
+        if abs(a[col][col]) < 1e-12:
+            continue  # nothing says anything about this unknown: it stays 0
+        for r in range(size):
+            if r != col and a[r][col]:
+                factor = a[r][col] / a[col][col]
+                for c in range(col, size + 1):
+                    a[r][c] -= factor * a[col][c]
+    return [a[i][size] / a[i][i] if abs(a[i][i]) >= 1e-12 else 0.0 for i in range(size)]
+
+
+def _log_metres(metres: float) -> float:
+    return math.log10(max(metres, NEAREST_METRES))
+
+
+def _telling(observations: Sequence[Observation], devices: Sequence[str], proxies: Sequence[str]) -> float:
+    """
+    How much the readings can say about the fade rate.
+
+    Only distances that differ in a way neither "this device is louder" nor "this proxy hears
+    better" could explain tell the fade rate apart from those. So: what is left of the distances
+    (their logarithms) once every device and every proxy has had its own level taken out.
+    """
+    size = len(devices) + len(proxies)
+    rows, targets = [], []
+    for seen in observations:
+        row = [0.0] * size
+        row[devices.index(seen.device)] = 1.0
+        row[len(devices) + proxies.index(seen.proxy)] = 1.0
+        rows.append(row)
+        targets.append(_log_metres(seen.metres))
+    for i in range(size):  # a breath of hold, so levels nothing pins down are still solved
+        rows.append([1e-3 if j == i else 0.0 for j in range(size)])
+        targets.append(0.0)
+    levels = _solve(rows, targets, size)
+    left = [
+        target - sum(c * v for c, v in zip(row, levels, strict=True)) for row, target in zip(rows, targets, strict=True)
+    ]
+    return sum((10 * value) ** 2 for value in left[: len(observations)])
+
+
+def _fit(
+    observations: Sequence[Observation],
+    devices: Sequence[str],
+    proxies: Sequence[str],
+    attenuation: float,
+    offsets: Mapping[str, float],
+    *,
+    free_attenuation: bool,
+) -> tuple[dict[str, float], dict[str, float], float, list[float]]:
+    """Strengths, corrections, fade rate and each observation's distance from the fit (dB)."""
+    size = len(devices) + len(proxies) + (1 if free_attenuation else 0)
+    weights = [1.0] * len(observations)
+    answer: list[float] = []
+    residuals: list[float] = []
+    for _ in range(ROUNDS):
+        rows, targets = [], []
+        for seen, weight in zip(observations, weights, strict=True):
+            root = math.sqrt(weight)
+            row = [0.0] * size
+            row[devices.index(seen.device)] = root
+            row[len(devices) + proxies.index(seen.proxy)] = -root
+            fade = -10 * _log_metres(seen.metres)
+            if free_attenuation:
+                row[-1] = root * fade
+                targets.append(root * seen.rssi)
+            else:
+                targets.append(root * (seen.rssi - fade * attenuation))
+            rows.append(row)
+        for i, proxy in enumerate(proxies):  # each correction held, weakly, to what it is now
+            row = [0.0] * size
+            row[len(devices) + i] = math.sqrt(HOLD_OFFSET)
+            rows.append(row)
+            targets.append(math.sqrt(HOLD_OFFSET) * offsets.get(proxy, 0.0))
+        if free_attenuation:
+            row = [0.0] * size
+            row[-1] = math.sqrt(HOLD_ATTENUATION)
+            rows.append(row)
+            targets.append(math.sqrt(HOLD_ATTENUATION) * attenuation)
+        answer = _solve(rows, targets, size)
+        rate = answer[-1] if free_attenuation else attenuation
+        residuals = [
+            seen.rssi
+            - (
+                answer[devices.index(seen.device)]
+                - answer[len(devices) + proxies.index(seen.proxy)]
+                - 10 * rate * _log_metres(seen.metres)
+            )
+            for seen in observations
+        ]
+        weights = [1.0 if abs(r) <= HUBER_DB else HUBER_DB / abs(r) for r in residuals]
+    powers = dict(zip(devices, answer[: len(devices)], strict=True))
+    corrections = dict(zip(proxies, answer[len(devices) : len(devices) + len(proxies)], strict=True))
+    return powers, corrections, (answer[-1] if free_attenuation else attenuation), residuals
+
+
+def metres_from(rssi: float, ref_power: float, offset: float, attenuation: float) -> float:
+    """The distance Bermuda gives a raw reading with these settings."""
+    return float(10 ** ((ref_power - (rssi + offset)) / (10 * attenuation)))
+
+
+def propose(
+    observations: Sequence[Observation],
+    *,
+    attenuation: float,
+    offsets: Mapping[str, float],
+    ref_powers: Mapping[str, float],
+) -> Proposal | None:
+    """
+    The settings that best explain what the proxies hear of devices at known places.
+
+    ``attenuation``, ``offsets`` (per proxy) and ``ref_powers`` (per device, the one in use for
+    it now) are the present settings: where the readings start from, and what "before" means.
+    Nothing to go on (no observations): None.
+    """
+    seen = [o for o in observations if o.count >= MIN_READINGS and o.metres > 0]
+    if not seen:
+        return None
+    devices = sorted({o.device for o in seen})
+    proxies = sorted({o.proxy for o in seen})
+    fitted = _telling(seen, devices, proxies) >= TELLING * HOLD_ATTENUATION
+    powers, corrections, rate, residuals = _fit(seen, devices, proxies, attenuation, offsets, free_attenuation=fitted)
+    if fitted and not MIN_ATTENUATION <= rate <= MAX_ATTENUATION:
+        fitted = False  # a fade rate no home has: the places or the pins are off somewhere, so it is left alone
+        powers, corrections, rate, residuals = _fit(
+            seen, devices, proxies, attenuation, offsets, free_attenuation=False
+        )
+
+    rate = round(rate, 2) if fitted else attenuation
+    new_offsets = {proxy: round(min(max(value, MIN_OFFSET), MAX_OFFSET), 1) for proxy, value in corrections.items()}
+    new_powers = {
+        device: float(round(min(max(value, MIN_REF_POWER), MAX_REF_POWER))) for device, value in powers.items()
+    }
+    rows: list[dict[str, float | str | int]] = []
+    for o in seen:
+        before = metres_from(o.rssi, ref_powers[o.device], offsets.get(o.proxy, 0.0), attenuation)
+        after = metres_from(o.rssi, new_powers[o.device], new_offsets[o.proxy], rate)
+        rows.append(
+            {
+                "device": o.device,
+                "proxy": o.proxy,
+                "metres": round(o.metres, 2),
+                "before": round(before, 2),
+                "after": round(after, 2),
+                "rssi": round(o.rssi, 1),
+                "readings": o.count,
+            }
+        )
+    return Proposal(
+        attenuation=rate,
+        attenuation_fitted=fitted,
+        offsets=new_offsets,
+        ref_powers=new_powers,
+        rms=round(math.sqrt(sum(r * r for r in residuals) / len(residuals)), 1),
+        metres_off_before=round(statistics.median(abs(float(row["before"]) - float(row["metres"])) for row in rows), 2),
+        metres_off_after=round(statistics.median(abs(float(row["after"]) - float(row["metres"])) for row in rows), 2),
+        rows=rows,
+    )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -30,10 +31,12 @@ from custom_components.bermuda.coordinator_map import (
     LOCATE_EVERY,
     SAMPLE_EVERY,
     SAMPLE_SLOWEST,
+    UPLOAD_FILE,
 )
 from custom_components.bermuda.image import REDRAW_EVERY, _moved
 from custom_components.bermuda.map_background import BackgroundError
 from custom_components.bermuda.map_layout import MIN_SAMPLES
+from custom_components.bermuda.map_walls import MAX_BYTES
 from tests.test_map_background import png
 from tests.test_map_walls import fml_text
 
@@ -594,6 +597,15 @@ def home(hass, plans):
     return str(plans / "home.fml")
 
 
+@pytest.fixture
+def kept(hass, coordinator, tmp_path, monkeypatch):
+    """Where Bermuda keeps an uploaded scan, moved out of the test configuration folder for the test."""
+    assert coordinator._map_upload_file() == Path(hass.config.path(".storage", UPLOAD_FILE))
+    file = tmp_path / "kept" / UPLOAD_FILE
+    monkeypatch.setattr(coordinator_map.BermudaMapMixin, "_map_upload_file", lambda _self: file)
+    return file
+
+
 async def _set_walls(hass, data):
     response = await hass.services.async_call(DOMAIN, "set_map_walls", data, blocking=True, return_response=True)
     await hass.async_block_till_done(wait_background_tasks=True)  # the file is read in the background
@@ -743,6 +755,51 @@ async def test_a_saved_scan_copes_with_what_changed_since(hass, setup_bermuda_en
     assert "cannot be read" in live.map_walls_problem
     assert "scanned floor plan is not shown" in caplog.text
     assert live.map_diagnostics()["walls_problem"] == live.map_walls_problem
+
+
+async def test_a_scanned_floor_plan_sent_as_its_content(hass, setup_bermuda_entry, coordinator, plans, home, kept):
+    entry = setup_bermuda_entry
+    with pytest.raises(ServiceValidationError, match="path or its content, not both"):
+        await _set_walls(hass, {"path": home, "content": fml_text()})
+    with pytest.raises(ServiceValidationError, match="not an FML floor plan"):
+        await _set_walls(hass, {"content": "Scan the hall next"})
+    with pytest.raises(ServiceValidationError, match="'big.fml' is 5.0 MB"):
+        await _set_walls(hass, {"content": " " * (MAX_BYTES + 1), "name": "big.fml"})
+    assert not kept.exists()
+    assert CONF_MAP_WALLS not in entry.options
+
+    # Bermuda keeps its own copy, and says so in the path. A folder in the name is not taken along.
+    response = await _set_walls(
+        hass, {"content": fml_text(), "name": " /Users/me/Home scan.fml ", "floors": {"First": None}}
+    )
+    assert response["walls"]["path"] == "uploaded:Home scan.fml"
+    assert [floor["floor"] for floor in response["walls"]["floors"]] == ["Main Floor", None]
+    assert kept.read_text() == fml_text()
+    live = entry.runtime_data.coordinator
+    assert set(live.map_walls) == {"main_floor"}
+    assert live.map_walls_problem is None
+
+    # Sent again under the same name (more rooms scanned), what was settled is kept; a name is not needed.
+    await _set_walls(hass, {"content": fml_text(), "name": "Home scan.fml", "offsets": {"Ground": [1, 2]}})
+    assert entry.options[CONF_MAP_WALLS]["floors"]["Ground"] == {"floor": "main_floor", "x": 1.0, "y": 2.0}
+    assert (await _set_walls(hass, {"content": fml_text()}))["walls"]["path"] == "uploaded:floor-plan.fml"
+
+    # The copy went missing: said plainly, and the maps go on without walls.
+    kept.unlink()
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    live = entry.runtime_data.coordinator
+    assert live.map_walls == {}
+    assert live.map_walls_problem == "The uploaded floor plan 'floor-plan.fml' is no longer stored. Upload it again."
+
+    # A file named by its path instead, or no scanned plan at all: the copy is not left behind.
+    await _set_walls(hass, {"content": fml_text()})
+    assert kept.exists()
+    await _set_walls(hass, {"path": home})
+    assert not kept.exists()
+    await _set_walls(hass, {"content": fml_text()})
+    assert await _set_walls(hass, {}) == {"walls": None, "removed": True}
+    assert not kept.exists()
 
 
 async def test_floor_plan_paths(hass, coordinator, plans, monkeypatch):

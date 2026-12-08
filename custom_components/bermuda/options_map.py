@@ -20,9 +20,12 @@ import re
 from typing import TYPE_CHECKING, Any, cast
 
 import voluptuous as vol
+from homeassistant.components.file_upload import process_uploaded_file
 from homeassistant.config_entries import OptionsFlow
 from homeassistant.helpers.selector import (
     BooleanSelector,
+    FileSelector,
+    FileSelectorConfig,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
@@ -41,7 +44,7 @@ from .const import (
 )
 from .coordinator_map import MAX_FLOOR_HEIGHT, MIN_FLOOR_HEIGHT
 from .map_background import MAX_WIDTH_METRES, MIN_WIDTH_METRES, BackgroundError, background_setting
-from .map_walls import ScannedFloor, WallsError
+from .map_walls import ScannedFloor, WallsError, check_size
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigFlowResult
@@ -87,6 +90,7 @@ class MapFlowMixin(OptionsFlow):
     _map_floor_id: str | None = None  # the floor picked on the "one floor's plan" screen
     _map_walls_path: str = ""  # the scanned plan just read on its screen, to be paired with floors on the next
     _map_walls_scan: tuple[ScannedFloor, ...] = ()
+    _map_walls_upload: bytes | None = None  # the file itself, when it was uploaded: kept once the floors are settled
 
     @property
     def _map_coordinator(self) -> BermudaDataUpdateCoordinator:
@@ -327,31 +331,49 @@ class MapFlowMixin(OptionsFlow):
 
     # --- scanned floor plan -------------------------------------------------
 
+    def _map_read_upload(self, file_id: str) -> tuple[str, bytes]:
+        """The name and content of a file just uploaded in the dialog. Blocking: run it in the executor."""
+        with process_uploaded_file(self.hass, file_id) as file:
+            check_size(file.name, file.stat().st_size)
+            return file.name, file.read_bytes()
+
     async def async_step_map_walls(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """The scanned floor plan (an FML file); an empty path removes it."""
+        """The scanned floor plan (an FML file), uploaded or named by its path; neither removes it."""
         coordinator = self._map_coordinator
         errors: dict[str, str] = {}
         problem = ""
         if user_input is not None:
             path = str(user_input.get("path") or "").strip()
-            if not path:
+            upload = user_input.get("upload")
+            if not path and not upload:
                 self.options.pop(CONF_MAP_WALLS, None)
                 return await self._update_options()
+            content: bytes | None = None
             try:
-                scan = await self.hass.async_add_executor_job(
-                    coordinator._map_read_walls,  # noqa: SLF001 (the same check the action makes)
-                    path,
-                )
+                if upload:
+                    name, sent = await self.hass.async_add_executor_job(self._map_read_upload, upload)
+                    path, scan = coordinator.map_walls_upload(name, sent)
+                    content = sent
+                else:
+                    scan = await self.hass.async_add_executor_job(
+                        coordinator._map_read_walls,  # noqa: SLF001 (the same check the action makes)
+                        path,
+                    )
             except WallsError as err:
                 errors["base"], problem = "map_walls_bad", str(err)
             else:
-                self._map_walls_path, self._map_walls_scan = path, tuple(scan)
+                self._map_walls_path, self._map_walls_scan, self._map_walls_upload = path, tuple(scan), content
                 return await self.async_step_map_walls_floors()
         saved = coordinator.map_walls_setting()
         shown = (user_input or {}).get("path") or (saved[0] if saved else None)
         return self.async_show_form(
             step_id="map_walls",
-            data_schema=vol.Schema({vol.Optional("path", description={"suggested_value": shown}): TextSelector()}),
+            data_schema=vol.Schema(
+                {
+                    vol.Optional("upload"): FileSelector(FileSelectorConfig(accept=".fml,application/json")),
+                    vol.Optional("path", description={"suggested_value": shown}): TextSelector(),
+                }
+            ),
             description_placeholders={"problem": problem},
             errors=errors or None,
         )
@@ -384,6 +406,11 @@ class MapFlowMixin(OptionsFlow):
                     break
                 new[floor.name] = {"floor": None if floor_id == LEAVE_OUT else floor_id, "x": place[0], "y": place[1]}
             if not errors:
+                if self._map_walls_upload is not None:
+                    await self.hass.async_add_executor_job(
+                        coordinator._map_keep_upload,  # noqa: SLF001 (as the action does)
+                        self._map_walls_upload,
+                    )
                 self.options[CONF_MAP_WALLS] = {"path": path, "floors": new}
                 return await self._update_options()
         options = [SelectOptionDict(value=floor.floor_id, label=floor.name) for floor in floors]

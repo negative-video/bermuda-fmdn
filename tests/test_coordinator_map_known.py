@@ -1,0 +1,335 @@
+"""Tests for devices at known places on the map: fixed devices, "it is here now", and what they calibrate."""
+
+from __future__ import annotations
+
+import math
+from collections import deque
+
+import pytest
+from bluetooth_data_tools import monotonic_time_coarse
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import floor_registry as fr
+from pytest_homeassistant_custom_component.common import async_mock_service
+
+from custom_components.bermuda.const import (
+    CONF_ATTENUATION,
+    CONF_MAP_PLACED,
+    CONF_RSSI_OFFSET,
+    CONF_SCANNER,
+    DOMAIN,
+    SUBENTRY_TYPE_CALIBRATION,
+)
+from custom_components.bermuda.coordinator_map_known import HEARD_WITHIN, HERE_SECONDS, MAX_SPOTS
+from custom_components.bermuda.map_calibrate import MIN_READINGS
+from custom_components.bermuda.position import Fix
+from tests.test_coordinator_map import A, B, C, _device, _hear, _proxy, _put_on, _set_walls, coordinator, home, plans  # noqa: F401
+
+PHONE, TV, RELAY = "aa:00:00:00:00:01", "aa:00:00:00:00:02", "aa:00:00:00:00:03"
+
+
+def _reads(device, proxy, rssi: float, stamp: float) -> None:
+    """Make ``proxy`` hear ``device`` at ``rssi``, at ``stamp``."""
+    _hear(device, proxy, 3.0, stamp)
+    device.get_scanner(proxy.address).rssi = rssi
+
+
+async def _house(hass, entry, scan):
+    """The made-up house's scan, a pinned proxy in the kitchen and one in the bedroom upstairs, one not pinned."""
+    await _set_walls(hass, {"path": scan})
+    live = entry.runtime_data.coordinator
+    floors = fr.async_get(hass)
+    kitchen, bedroom, lounge = _proxy(live, A, "Kitchen"), _proxy(live, B, "Bedroom"), _proxy(live, C, "Lounge")
+    _put_on(kitchen, floors.async_get_floor("main_floor"))
+    _put_on(bedroom, floors.async_get_floor("upstairs"))
+    _put_on(lounge, floors.async_get_floor("main_floor"))
+    live.map_place(pins={A: [1.0, 1.0], B: [3.0, 1.0]})
+    return live, kitchen, bedroom, lounge
+
+
+async def test_a_fixed_device_is_where_it_was_put_and_heard_from_there(
+    hass, setup_bermuda_entry, coordinator, plans, home
+):  # noqa: F811
+    entry = setup_bermuda_entry
+    live, kitchen, bedroom, lounge = await _house(hass, entry, home)
+    tv = _device(live, TV, "TV")
+    _put_on(tv, fr.async_get(hass).async_get_floor("upstairs"))  # the room logic has it upstairs; it is not
+
+    live.map_place(devices={TV: [4.0004, 5, "main_floor"]})
+    await hass.async_block_till_done()
+    assert entry.runtime_data.coordinator is live  # saved without starting Bermuda again
+    assert entry.options[CONF_MAP_PLACED] == {TV: [4.0, 5.0, "main_floor"]}
+    assert live.map_placed() == {TV: (4.0, 5.0, "main_floor")}
+
+    # The maps draw it where it is, on the floor it was put on; Bermuda has no position for it yet.
+    (drawn,) = live.map_snapshot()["devices"]
+    assert (drawn["name"], drawn["x"], drawn["y"], drawn["error"], drawn["placed"]) == ("TV", 4.0, 5.0, 0.0, True)
+    assert (drawn["floor_id"], drawn["floor"], drawn["estimate"]) == ("main_floor", "Main Floor", None)
+    assert [device["address"] for device in live.map_snapshot("main_floor")["devices"]] == [TV]
+    assert live.map_snapshot("upstairs")["devices"] == []
+    # Once it has one, that is kept beside the place: how far off the map is there.
+    live.map_fixes[TV] = Fix(6.0, 5.5, 1.2, 2, 1.0)
+    (drawn,) = live.map_snapshot("main_floor")["devices"]
+    assert (drawn["x"], drawn["y"], drawn["estimate"]) == (4.0, 5.0, {"x": 6.0, "y": 5.5, "error": 1.2})
+    phone = _device(live, PHONE, "Phone")
+    _put_on(phone, fr.async_get(hass).async_get_floor("main_floor"))
+    live.map_fixes[PHONE] = Fix(2.0, 2.0, 0.8, 2, 1.0)
+    assert [(d["address"], d.get("placed", False)) for d in live.map_snapshot("main_floor")["devices"]] == [
+        (PHONE, False),
+        (TV, True),
+    ]
+    assert [d["address"] for d in live.map_snapshot("upstairs")["devices"]] == []
+    del live.map_fixes[PHONE]
+
+    # What the proxies hear of it is collected: new adverts only, fresh ones only.
+    now = 5000.0
+    for i in range(MIN_READINGS - 1):
+        _reads(tv, kitchen, -70 - i, now + i)
+        _reads(tv, bedroom, -80, now + i)
+        _reads(tv, lounge, -60, now + i)
+        live._known_sample(now + i)
+        live._known_sample(now + i)  # the same advert is not taken twice
+    assert live.map_observations() == []  # too few yet
+    _reads(tv, kitchen, -74, now + 10)
+    _reads(tv, bedroom, -80, now + 10)
+    _reads(tv, lounge, -60, now + 10 - HEARD_WITHIN - 1)  # heard too long ago: says nothing about now
+    live._known_sample(now + 10)
+    seen = {one.proxy: one for one in live.map_observations()}
+    assert set(seen) == {A, B}  # the lounge proxy is not pinned: its distance to the TV is not known
+    assert (seen[A].device, seen[A].metres, seen[A].rssi, seen[A].count) == (TV, 5.0, -72, MIN_READINGS)
+    assert seen[B].metres == pytest.approx(math.sqrt(1 + 16 + 2.8**2))  # one floor up
+    assert live.map_page()["readings"] == 2
+    page = live.map_page(plan=False)
+    assert [(device["name"], device["placed"]) for device in page["tracked"]] == [("Phone", False), ("TV", True)]
+
+    # Moved: what was heard belonged to the old place. Taken off: gone.
+    live.map_place(devices={TV: [2, 2, None]})
+    assert live.map_observations() == []
+    assert live.map_placed() == {TV: (2.0, 2.0, None)}
+    (drawn,) = live.map_snapshot()["devices"]
+    assert drawn["floor_id"] == "upstairs"  # put on no floor: the floor its room is on
+    live.map_place(devices={TV: None})
+    assert CONF_MAP_PLACED in entry.options and entry.options[CONF_MAP_PLACED] == {}
+    assert [device["address"] for device in live.map_snapshot()["devices"]] == []
+
+    # Only tracked devices, on floors that exist.
+    _device(live, RELAY, "Relay", tracked=False)
+    for what, problem in (
+        ({"cc:cc:cc:cc:cc:cc": [1, 1, None]}, "'cc:cc:cc:cc:cc:cc' is not a device Bermuda tracks."),
+        ({RELAY: [1, 1, None]}, f"'{RELAY}' is not a device Bermuda tracks."),
+        ({A: [1, 1, None]}, f"'{A}' is not a device Bermuda tracks."),
+        ({TV: [1, 1, "cellar"]}, "There is no floor 'cellar'."),
+    ):
+        with pytest.raises(ValueError, match=problem):
+            live.map_place(devices=what)
+    assert live.map_placed() == {}
+
+    # A saved place that makes no sense, or of a device that is gone, is passed over.
+    live.options[CONF_MAP_PLACED] = {TV: ["far", 1], PHONE: [1, 2], "dd:dd:dd:dd:dd:dd": [1, 1, "main_floor"]}
+    assert live.map_placed() == {PHONE: (1.0, 2.0, None), "dd:dd:dd:dd:dd:dd": (1.0, 1.0, "main_floor")}
+    assert [device["address"] for device in live.map_snapshot()["devices"]] == [PHONE]
+
+
+async def test_a_device_that_is_here_now_leaves_a_spot_and_teaches_its_room(
+    hass, setup_bermuda_entry, coordinator, plans, home
+):  # noqa: F811
+    entry = setup_bermuda_entry
+    live, kitchen, bedroom, _lounge = await _house(hass, entry, home)
+    phone = _device(live, PHONE, "Phone")
+    start = monotonic_time_coarse()
+    _reads(phone, kitchen, -40, start - 5)  # heard before it was put down: not from this spot
+
+    live.map_here_start(PHONE, 2.0004, 1.5, "main_floor")  # in the scanned kitchen, which is an area
+    here = live.map_page(plan=False)["here"]
+    assert (here["name"], here["x"], here["y"], here["floor_id"], here["room"]) == (
+        "Phone",
+        2.0,
+        1.5,
+        "main_floor",
+        "Kitchen",
+    )
+    assert (here["seconds"], here["proxies"], here["teaching"]) == (HERE_SECONDS, 0, True)
+    assert 0 < here["seconds_left"] <= HERE_SECONDS
+    assert here["training"] == {"training": True, "samples": 0, "samples_wanted": 60, "last_result": None}
+    status = live.training_status(PHONE)
+    assert (status["training"], status["area_id"]) == (True, "kitchen")
+    assert live._training[PHONE].label == "Map 2.0, 1.5"
+
+    live._known_sample(start)
+    assert live.map_here["heard"] == {}
+    for i in range(1, 7):
+        _reads(phone, kitchen, -60 - i, start + i)
+        if i < 4:
+            _reads(phone, bedroom, -75, start + i)  # heard too few times to count
+        live._known_sample(start + i)
+    assert live.map_page(plan=False)["here"]["proxies"] == 2
+    assert live.map_spots == []
+    live._known_sample(live.map_here["until"])
+    assert live.map_here is None
+    (spot,) = live.map_spots
+    assert (spot["device"], spot["name"], spot["x"], spot["y"], spot["floor_id"]) == (
+        PHONE,
+        "Phone",
+        2.0,
+        1.5,
+        "main_floor",
+    )
+    assert spot["heard"] == {A: [-63.5, 6]}
+    page = live.map_page(plan=False)
+    assert page["here"] is None
+    done = page["here_done"]
+    assert (done["kept"], done["proxies"], done["room"], done["training"]["training"]) == (True, 1, "Kitchen", True)
+    assert [(s["id"], s["name"], s["proxies"]) for s in page["spots"]] == [(spot["id"], "Phone", 1)]
+    (seen,) = live.map_observations()
+    assert (seen.device, seen.proxy, seen.rssi, seen.count) == (PHONE, A, -63.5, 6)
+    assert seen.metres == pytest.approx(math.hypot(1.0, 0.5), abs=1e-3)
+
+    # Spots are kept over a restart.
+    await live._known_save()
+    live.map_spots = []
+    await live._known_load()
+    assert live.map_spots == [spot]
+
+    # Not heard: nothing kept. Outside every scanned room: no room to teach.
+    live._training.pop(PHONE)
+    live.map_here_start(PHONE, 30.0, 30.0, "main_floor")
+    assert live.map_page(plan=False)["here"]["room"] is None
+    assert not live.training_status(PHONE)["training"]
+    live._known_sample(live.map_here["until"])
+    assert live.map_here_done["kept"] is False
+    assert "training" not in live.map_page(plan=False)["here_done"]
+    assert len(live.map_spots) == 1
+
+    # Stopped: the room it was teaching is given up too. Without teaching: only the spot.
+    live.map_here_start(PHONE, 5.0, 1.0, "main_floor")
+    assert live.map_here["room"] == "Lounge"
+    assert live.training_status(PHONE)["area_id"] == "lounge"
+    live.map_here_stop()
+    assert live.map_here is None
+    assert not live.training_status(PHONE)["training"]
+    live.map_here_start(PHONE, 5.0, 1.0, None, teach=False)
+    assert (live.map_here["room"], live.map_here["teaching"]) == (None, False)
+    live.map_here_start(PHONE, 5.0, 1.0, "main_floor", teach=False)
+    assert (live.map_here["room"], live.map_here["teaching"]) == ("Lounge", False)
+    assert not live.training_status(PHONE)["training"]
+    live.map_here_stop()
+    live.map_here_stop()  # nothing listening: no harm
+
+    # A fixed device is not "here now"; neither is something Bermuda does not track.
+    live.map_place(devices={PHONE: [1, 1, "main_floor"]})
+    with pytest.raises(ValueError, match="Phone has a fixed place on the map"):
+        live.map_here_start(PHONE, 2.0, 1.5, "main_floor")
+    with pytest.raises(ValueError, match="not a device Bermuda tracks"):
+        live.map_here_start(A, 2.0, 1.5, "main_floor")
+    with pytest.raises(ValueError, match="no floor 'cellar'"):
+        live.map_here_start(_device(live, TV, "TV").address, 2.0, 1.5, "cellar")
+
+    # A scanned floor that is moved takes its fixed devices and its spots along.
+    live.map_place(offsets={"main_floor": [1.0, -0.5]})
+    assert live.map_placed() == {PHONE: (2.0, 0.5, "main_floor")}
+    assert (live.map_spots[0]["x"], live.map_spots[0]["y"]) == (3.0, 1.0)
+    live.map_place(offsets={"upstairs": [4.0, 4.0]})
+    assert (live.map_spots[0]["x"], live.map_spots[0]["y"]) == (3.0, 1.0)
+
+    # Forgotten by its id; only so many are kept.
+    live.map_forget_spots(["nothing"])
+    assert len(live.map_spots) == 1
+    live.map_forget_spots([spot["id"]])
+    assert live.map_spots == []
+    live.map_place(devices={PHONE: None})
+    for _ in range(MAX_SPOTS + 2):
+        live.map_here_start(PHONE, 2.0, 1.5, "main_floor", teach=False)
+        live.map_here["heard"] = {A: [-60.0] * MIN_READINGS}
+        live._known_sample(live.map_here["until"])
+    assert len(live.map_spots) == MAX_SPOTS
+    # A saved file that makes no sense is no spots.
+    await live._known_store.async_save({"spots": "none"})
+    await live._known_load()
+    assert live.map_spots == []
+    await hass.async_block_till_done()
+
+
+def _strength(metres: float, power: float, hears: float, rate: float = 2.5) -> float:
+    return power - hears - 10 * rate * math.log10(metres)
+
+
+async def test_known_places_calibrate_the_distances(hass, setup_bermuda_entry, coordinator, plans, home):  # noqa: F811
+    entry = setup_bermuda_entry
+    live, _kitchen, _bedroom, _lounge = await _house(hass, entry, home)
+    assert live.map_calibration() is None
+    with pytest.raises(ValueError, match="nothing to calibrate from yet"):
+        await live.map_calibrate()
+
+    # A home that fades at 2.5, where the bedroom proxy hears 6 dB quieter than the kitchen one.
+    live.map_place(pins={C: [9.0, 5.0]})
+    pins = {A: (1.0, 1.0, 0), B: (3.0, 1.0, 1), C: (9.0, 5.0, 0)}
+    hears = {A: 0.0, B: 6.0, C: 0.0}
+    tv, relay, phone = _device(live, TV, "TV"), _device(live, RELAY, "Relay"), _device(live, PHONE, "Phone")
+    tv.set_ref_power(-50.0)  # it has a strength of its own already
+    powers = {TV: -45.0, RELAY: -62.0, PHONE: -57.0}
+
+    def heard(address, x, y):
+        return {
+            proxy: _strength(
+                math.sqrt((x - px) ** 2 + (y - py) ** 2 + (2.8 * level) ** 2), powers[address], hears[proxy]
+            )
+            for proxy, (px, py, level) in pins.items()
+        }
+
+    live.map_place(devices={TV: [8.0, 1.0, "main_floor"], RELAY: [2.0, 2.5, "main_floor"]})
+    for address, (x, y, _floor) in live.map_placed().items():
+        for proxy, rssi in heard(address, x, y).items():
+            live._known_heard[(address, proxy)] = deque([rssi] * 8)
+    for number, (x, y) in enumerate(((1.5, 1.2), (6.0, 4.0), (9.5, 0.5), (4.0, 2.0))):
+        live.map_spots.append(
+            {
+                "id": f"spot{number}",
+                "device": PHONE,
+                "name": "Phone",
+                "x": x,
+                "y": y,
+                "floor_id": "main_floor",
+                "at": "2026-12-08T12:00:00+00:00",
+                "heard": {proxy: [round(rssi, 1), 12] for proxy, rssi in heard(PHONE, x, y).items()},
+            }
+        )
+    live.map_spots.append({**live.map_spots[-1], "id": "gone", "device": "ee:ee:ee:ee:ee:ee", "name": "Old tag"})
+    assert live.map_page(plan=False)["readings"] == 21
+
+    said = live.map_calibration()
+    assert said["attenuation"] == {"now": 3.0, "then": pytest.approx(2.5, abs=0.05), "fitted": True}
+    by_name = {proxy["name"]: proxy for proxy in said["proxies"]}
+    assert set(by_name) == {"Kitchen", "Bedroom", "Lounge"}
+    assert by_name["Bedroom"]["then"] - by_name["Kitchen"]["then"] == pytest.approx(6.0, abs=0.3)
+    assert all(proxy["now"] == 0.0 for proxy in said["proxies"])
+    strengths = {device["name"]: (device["now"], device["then"]) for device in said["devices"]}
+    assert set(strengths) == {"TV", "Relay", "Phone", "Old tag"}
+    assert strengths["TV"][0] == -50.0  # its own
+    assert strengths["Relay"][0] == -55.0  # the shared setting
+    assert strengths["TV"][1] - strengths["Relay"][1] == pytest.approx(17.0, abs=1.0)
+    assert said["metres_off_after"] < 0.4 < said["metres_off_before"]
+    assert said["spread"] < 1.0
+    assert {row["device"] for row in said["rows"]} == {"TV", "Relay", "Phone", "Old tag"}
+    assert {row["proxy"] for row in said["rows"]} == {"Kitchen", "Bedroom", "Lounge"}
+
+    # Saved as the guided calibration saves: the fade rate, a correction per proxy, a strength per device.
+    registry = er.async_get(hass)
+    number = registry.async_get_or_create("number", DOMAIN, f"{relay.unique_id}_ref_power", config_entry=entry)
+    hass.states.async_set(number.entity_id, "-55")
+    set_value = async_mock_service(hass, "number", "set_value")
+    await live.map_calibrate()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.options[CONF_ATTENUATION] == said["attenuation"]["then"]
+    saved = {
+        se.data[CONF_SCANNER]: se.data[CONF_RSSI_OFFSET]
+        for se in entry.subentries.values()
+        if se.subentry_type == SUBENTRY_TYPE_CALIBRATION
+    }
+    assert saved == {proxy["address"]: proxy["then"] for proxy in said["proxies"]}
+    assert tv.ref_power == strengths["TV"][1]
+    assert phone.ref_power == strengths["Phone"][1]
+    (call,) = set_value
+    assert call.data == {"entity_id": number.entity_id, "value": strengths["Relay"][1]}
+    again = entry.runtime_data.coordinator  # Bermuda started again with them
+    assert again is not live
+    assert again.options[CONF_ATTENUATION] == said["attenuation"]["then"]
+    assert [spot["id"] for spot in again.map_spots] == ["spot0", "spot1", "spot2", "spot3", "gone"]

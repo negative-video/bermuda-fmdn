@@ -250,3 +250,11 @@ def test_a_scanned_plan_alone_is_shown_so_proxies_can_be_pinned_on_it():
     assert "Upstairs" in texts
     assert len([text for text in texts if text.startswith("No proxies placed yet")]) == 1
     assert "Upstairs: no plan yet" not in texts
+
+
+def test_a_device_put_at_its_place_is_said_to_be_fixed_not_within_a_distance():
+    snapshot = _snapshot()
+    snapshot["devices"][0].update(placed=True, error=0.0, estimate={"x": 2.0, "y": 2.0, "error": 1.5})
+    texts = _texts(render_svg(snapshot))
+    assert "fixed in place · Kitchen" in texts
+    assert not any(text.startswith("within 0") for text in texts)

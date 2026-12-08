@@ -377,16 +377,33 @@ set_map_background:
 set_map_walls:
   name: Set the map's scanned floor plan
   description: >-
-    Draws each floor's map on the walls and rooms from a room-scanning app's FML export.
-    Call it with no file to remove the scanned plan.
+    Draws each floor's map on the walls and rooms from a room-scanning app's FML export, given
+    as a file on Home Assistant or as the file's content. Call it with neither to remove the
+    scanned plan.
   fields:
     path:
       name: FML file
       description: >-
         The export of the whole property, in the www folder of your configuration, given as
-        /local/your-home.fml. Leave empty to remove the scanned plan.
+        /local/your-home.fml. Leave this and the content empty to remove the scanned plan.
       required: false
       example: /local/home.fml
+      selector:
+        text:
+    content:
+      name: FML content
+      description: >-
+        The text of the FML file, instead of its path, for a file that is not on Home Assistant.
+        Bermuda keeps its own copy.
+      required: false
+      selector:
+        text:
+          multiline: true
+    name:
+      name: File name
+      description: What to call the file given as content.
+      required: false
+      example: home.fml
       selector:
         text:
     floors:

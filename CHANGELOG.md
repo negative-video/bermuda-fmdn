@@ -9,6 +9,30 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.6.0] (2026-12-08)
+
+### Added
+
+* **A map page to drag the proxies into place.** **Bermuda Map** in the sidebar shows each floor's scanned plan to
+  scale, with the located devices on it, live. Drag a proxy from the list onto the plan to pin it where it really
+  is, drag it again or type its metres to adjust, unpin it to hand it back to Bermuda. **Line up floors** draws
+  the floor below in outline so that a scanned floor can be dragged over it; the proxies pinned on that floor move
+  along. Drops are saved at once and the map entities follow without Bermuda restarting. Anyone can look; only an
+  administrator can move things. The page is one plain JavaScript file, with no build step and no libraries.
+* **A grid true to the scan's scale** on that page: a line every metre with half metres between, rulers along the
+  top and left edges and a scale bar, in metres or feet (it starts out as Home Assistant's unit system).
+* **Devices at known places calibrate the distances.** Drag a tracked device onto the plan where it really is. *It
+  stays here* (a TV, a relay, a base station) draws it there on every map and collects what the pinned proxies hear
+  of it; *It is here now* (a phone you have just set down) listens for 40 seconds, keeps the spot, and teaches the
+  room it is in from the same visit. From all the known distances Bermuda works out the home's fade rate, each
+  proxy's correction and each device's strength at 1 m, shows them beside the present settings with the error
+  before and after, and saves them when you say so: the guided 1 m / 3 m calibration is no longer the only way.
+* **A scanned floor plan can be uploaded.** Configure → Map → Scanned floor plan has a file picker, so the FML
+  export no longer has to be copied into a folder on the Home Assistant machine first; `bermuda.set_map_walls`
+  takes the file's text as `content` (with a `name`) for the same reason. Bermuda keeps its own copy, out of
+  reach of the `www` folder's public address, and removes it with the scanned plan. Naming a file by its path
+  works as before.
+
 ## [0.5.0] (2026-12-08)
 
 ### Added

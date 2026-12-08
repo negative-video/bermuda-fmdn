@@ -1,0 +1,457 @@
+"""
+Known places on the map, mixed into the coordinator: devices put down where they really are.
+
+On the map page a tracked device can be dragged onto the plan in two ways:
+
+* **It stays here** (a TV, a relay in a wall box, a base station): its place is a setting, the map
+  draws it there, and every reading the proxies take of it from then on is one whose real distance
+  is known.
+* **It is here now** (a phone set down on a spot): for ``HERE_SECONDS`` the proxies' readings of
+  it are collected and kept as a *spot*. If the spot is inside a scanned room that is a Home
+  Assistant area, the room learning is started there too, so the room is taught from the same visit.
+
+Both feed ``map_calibrate.propose``, which works out the fade rate, each proxy's correction and
+each device's own strength from those known distances; ``map_calibrate`` (here) saves them with
+the same settings the guided calibration writes. Only pinned proxies count: a proxy Bermuda placed
+itself has no known distance to anything.
+"""
+
+from __future__ import annotations
+
+import math
+import statistics
+import uuid
+from collections import deque
+from typing import TYPE_CHECKING, Any
+
+from bluetooth_data_tools import monotonic_time_coarse
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
+
+from .calibration import apply_scanner_offsets
+from .const import (
+    CONF_ATTENUATION,
+    CONF_MAP_PLACED,
+    CONF_REF_POWER,
+    CONF_RSSI_OFFSETS,
+    DEFAULT_ATTENUATION,
+    DEFAULT_REF_POWER,
+    DOMAIN,
+)
+from .map_calibrate import MIN_READINGS, Observation, Proposal, propose
+from .map_walls import plain
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from homeassistant.core import HomeAssistant
+    from homeassistant.helpers.area_registry import AreaRegistry
+    from homeassistant.helpers.floor_registry import FloorRegistry
+    from homeassistant.helpers.storage import Store
+
+    from . import BermudaConfigEntry
+    from .bermuda_device import BermudaDevice
+    from .map_walls import ScannedFloor
+
+KNOWN_STORAGE_KEY = "bermuda_map_spots"
+KNOWN_STORAGE_VERSION = 1
+HERE_SECONDS = 40.0  # how long "it is here now" listens
+HEARD_WITHIN = 15.0  # a reading older than this was taken before the device was put down
+KEEP_READINGS = 90  # readings kept of a fixed device by one proxy: the newest, so a moved proxy is forgotten
+MAX_SPOTS = 80  # spots kept; the oldest go first
+
+
+class BermudaMapKnownMixin:
+    """Devices at known places: where they are, what the proxies hear of them, and what that says."""
+
+    if TYPE_CHECKING:
+        # Provided by BermudaDataUpdateCoordinator and BermudaMapMixin.
+        hass: HomeAssistant
+        ar: AreaRegistry
+        fr: FloorRegistry
+        options: dict[str, Any]
+        devices: dict[str, BermudaDevice]
+        config_entry: BermudaConfigEntry
+        map_walls: dict[str, ScannedFloor]
+        _scanners: set[BermudaDevice]
+        _training: dict[str, Any]
+
+        def map_pins(self) -> dict[str, tuple[float, float]]: ...  # noqa: D102
+        def map_floor_height(self) -> float: ...  # noqa: D102
+        def start_training(  # noqa: D102
+            self, device: BermudaDevice, area_id: str, *, replace: bool = False, label: str = ""
+        ) -> dict[str, Any]: ...
+        def training_status(self, address: str) -> dict[str, Any]: ...  # noqa: D102
+        def _update_options(self, **changes: Any) -> None: ...
+
+    def _known_init(self, hass: HomeAssistant) -> None:
+        from homeassistant.helpers.storage import Store  # noqa: PLC0415 (lazy, like the other stores)
+
+        self.map_spots: list[dict[str, Any]] = []  # where "it is here now" was done, and what was heard there
+        self.map_here: dict[str, Any] | None = None  # the "it is here now" that is listening
+        self.map_here_done: dict[str, Any] | None = None  # how the last one ended
+        self._known_heard: dict[tuple[str, str], deque[float]] = {}  # (fixed device, proxy) -> raw readings
+        self._known_stamp: dict[tuple[str, str], float] = {}  # (device, proxy) -> the newest advert taken
+        self._known_store: Store[dict[str, Any]] = Store(hass, KNOWN_STORAGE_VERSION, KNOWN_STORAGE_KEY)
+
+    async def _known_load(self) -> None:
+        saved = await self._known_store.async_load()
+        spots = saved.get("spots") if isinstance(saved, dict) else None
+        self.map_spots = [spot for spot in spots or [] if isinstance(spot, dict) and "heard" in spot]
+
+    def _known_data(self) -> dict[str, Any]:
+        return {"spots": self.map_spots}
+
+    async def _known_save(self) -> None:
+        await self._known_store.async_save(self._known_data())
+
+    # --- where things are -----------------------------------------------------
+
+    def map_placed(self) -> dict[str, tuple[float, float, str | None]]:
+        """Devices that stay where they are (address -> x, y in metres and the floor they are on)."""
+        placed: dict[str, tuple[float, float, str | None]] = {}
+        for address, place in (self.options.get(CONF_MAP_PLACED) or {}).items():
+            try:
+                floor = place[2] if len(place) > 2 else None
+                placed[str(address)] = (float(place[0]), float(place[1]), str(floor) if floor else None)
+            except IndexError, TypeError, ValueError:
+                continue
+        return placed
+
+    def _known_device(self, address: str) -> BermudaDevice:
+        device = self.devices.get(address)
+        if device is None or not device.create_sensor or device.is_scanner:
+            msg = f"'{address}' is not a device Bermuda tracks."
+            raise ValueError(msg)
+        return device
+
+    def _known_floor(self, floor_id: str | None) -> str | None:
+        if floor_id is not None and self.fr.async_get_floor(floor_id) is None:
+            msg = f"There is no floor '{floor_id}'."
+            raise ValueError(msg)
+        return floor_id
+
+    def _known_placed_changes(self, devices: Mapping[str, list[Any] | None]) -> dict[str, list[Any]]:
+        """The fixed devices' setting after putting some down (a place) or taking them off (None)."""
+        placed: dict[str, list[Any]] = {address: list(place) for address, place in self.map_placed().items()}
+        for address, place in devices.items():
+            self._known_device(address)
+            if place is None:
+                placed.pop(address, None)
+            else:
+                placed[address] = [round(float(place[0]), 3), round(float(place[1]), 3), self._known_floor(place[2])]
+            # What was heard of it belongs to where it was.
+            for key in [key for key in self._known_heard if key[0] == address]:
+                del self._known_heard[key]
+        return placed
+
+    def _known_floor_moved(self, floor_id: str, dx: float, dy: float, placed: dict[str, list[Any]]) -> None:
+        """A scanned floor was moved on the page: what was put down on its drawing goes with it."""
+        for place in placed.values():
+            if place[2] == floor_id:
+                place[0], place[1] = round(place[0] + dx, 3), round(place[1] + dy, 3)
+        for spot in self.map_spots:
+            if spot.get("floor_id") == floor_id:
+                spot["x"], spot["y"] = round(spot["x"] + dx, 3), round(spot["y"] + dy, 3)
+        self._known_store.async_delay_save(self._known_data, 1.0)
+
+    # --- it is here now ---------------------------------------------------------
+
+    def map_here_start(self, address: str, x: float, y: float, floor_id: str | None, *, teach: bool = True) -> None:
+        """Start listening to a device that was just put down at a spot; with ``teach``, teach its room too."""
+        device = self._known_device(address)
+        if address in self.map_placed():
+            msg = f"{device.name} has a fixed place on the map. Take it off that place first."
+            raise ValueError(msg)
+        floor_id = self._known_floor(floor_id)
+        drawn = self.map_walls.get(floor_id) if floor_id else None
+        room = drawn.room_at(x, y) if drawn is not None else None
+        area = next((a for a in self.ar.async_list_areas() if room and plain(a.name) == plain(room.name)), None)
+        self.map_here_stop()
+        if teach and area is not None:
+            self.start_training(device, area.id, label=f"Map {x:.1f}, {y:.1f}")
+        now = monotonic_time_coarse()
+        self.map_here = {
+            "device": address,
+            "name": device.name,
+            "x": round(x, 3),
+            "y": round(y, 3),
+            "floor_id": floor_id,
+            "until": now + HERE_SECONDS,
+            "heard": {},
+            "room": area.name if area is not None else None,
+            "teaching": bool(teach and area is not None),
+        }
+        self.map_here_done = None
+        # Only what the proxies hear from now on was heard at this spot.
+        for advert in device.adverts.values():
+            self._known_stamp[(address, advert.scanner_address)] = advert.stamp or 0.0
+
+    def map_here_stop(self) -> None:
+        """Give up the "it is here now" that is listening (and the room it was teaching)."""
+        run, self.map_here = self.map_here, None
+        if run is not None and run["teaching"]:
+            self._training.pop(run["device"], None)
+
+    def _known_finish_here(self) -> None:
+        """The listening is over: keep the spot if a proxy heard enough of the device."""
+        run, self.map_here = self.map_here, None
+        assert run is not None  # noqa: S101
+        heard = {
+            proxy: [round(statistics.median(readings), 1), len(readings)]
+            for proxy, readings in run["heard"].items()
+            if len(readings) >= MIN_READINGS
+        }
+        done = {key: run[key] for key in ("device", "name", "x", "y", "floor_id", "room", "teaching")}
+        done.update(kept=bool(heard), proxies=len(heard))
+        if heard:
+            spot = {key: run[key] for key in ("device", "name", "x", "y", "floor_id")}
+            spot.update(id=uuid.uuid4().hex[:8], at=dt_util.utcnow().isoformat(timespec="seconds"), heard=heard)
+            self.map_spots = [*self.map_spots, spot][-MAX_SPOTS:]
+            self._known_store.async_delay_save(self._known_data, 1.0)
+        self.map_here_done = done
+
+    def map_forget_spots(self, ids: list[str]) -> None:
+        """Forget spots (by their id)."""
+        self.map_spots = [spot for spot in self.map_spots if spot["id"] not in ids]
+        self._known_store.async_delay_save(self._known_data, 1.0)
+
+    # --- what the proxies hear ----------------------------------------------------
+
+    def _known_sample(self, now: float) -> None:
+        """Each cycle: take the new readings of the fixed devices and of the device that is "here now"."""
+        proxies = {scanner.address for scanner in self._scanners}
+        placed = self.map_placed()
+        here = self.map_here
+        for address in {*placed, *([here["device"]] if here else [])}:
+            device = self.devices.get(address)
+            for advert in device.adverts.values() if device is not None else ():
+                key = (address, advert.scanner_address)
+                stamp = advert.stamp or 0.0
+                if (
+                    advert.scanner_address not in proxies
+                    or advert.rssi is None
+                    or stamp <= self._known_stamp.get(key, 0.0)
+                    or now - stamp > HEARD_WITHIN
+                ):
+                    continue
+                self._known_stamp[key] = stamp
+                if address in placed:
+                    self._known_heard.setdefault(key, deque(maxlen=KEEP_READINGS)).append(float(advert.rssi))
+                else:
+                    here["heard"].setdefault(advert.scanner_address, []).append(float(advert.rssi))  # type: ignore[index]
+        if here is not None and now >= here["until"]:
+            self._known_finish_here()
+
+    def map_observations(self) -> list[Observation]:
+        """Every (device at a known place, pinned proxy) pair heard often enough, with its real distance."""
+        pins = self.map_pins()
+        proxies = {scanner.address: scanner for scanner in self._scanners if scanner.address in pins}
+        height = self.map_floor_height()
+
+        def metres(x: float, y: float, floor_id: str | None, proxy: BermudaDevice) -> float:
+            floor = self.fr.async_get_floor(floor_id) if floor_id else None
+            level = floor.level if floor is not None else None
+            apart = level is not None and proxy.floor_level is not None
+            rise = height * abs(level - proxy.floor_level) if apart else 0.0  # type: ignore[operator]
+            px, py = pins[proxy.address]
+            return math.sqrt((x - px) ** 2 + (y - py) ** 2 + rise**2)
+
+        seen = []
+        for address, (x, y, floor_id) in self.map_placed().items():
+            for proxy in proxies.values():
+                readings = self._known_heard.get((address, proxy.address), ())
+                if len(readings) >= MIN_READINGS:
+                    distance = metres(x, y, floor_id, proxy)
+                    seen.append(
+                        Observation(address, proxy.address, distance, statistics.median(readings), len(readings))
+                    )
+        for spot in self.map_spots:
+            for proxy_address, (rssi, count) in spot["heard"].items():
+                if (pinned := proxies.get(proxy_address)) is not None:
+                    distance = metres(spot["x"], spot["y"], spot.get("floor_id"), pinned)
+                    seen.append(Observation(spot["device"], proxy_address, distance, float(rssi), int(count)))
+        return seen
+
+    # --- what that says -------------------------------------------------------------
+
+    def _known_ref_power(self, address: str) -> float:
+        """The strength at 1 m Bermuda uses for a device now: its own if it has one, else the shared setting."""
+        device = self.devices.get(address)
+        if device is not None and device.ref_power:
+            return float(device.ref_power)
+        return float(self.options.get(CONF_REF_POWER, DEFAULT_REF_POWER))
+
+    def _known_proposal(self) -> Proposal | None:
+        observations = self.map_observations()
+        return propose(
+            observations,
+            attenuation=float(self.options.get(CONF_ATTENUATION, DEFAULT_ATTENUATION)),
+            offsets=dict(self.options.get(CONF_RSSI_OFFSETS) or {}),
+            ref_powers={seen.device: self._known_ref_power(seen.device) for seen in observations},
+        )
+
+    def _known_name(self, address: str) -> str:
+        device = self.devices.get(address)
+        if device is not None:
+            return str(device.area_name or device.name) if device.is_scanner else str(device.name)
+        return next((str(spot["name"]) for spot in self.map_spots if spot["device"] == address), address)
+
+    def map_calibration(self) -> dict[str, Any] | None:
+        """What the known places ask the distance settings to be, set beside what they are; None: nothing yet."""
+        proposal = self._known_proposal()
+        if proposal is None:
+            return None
+        offsets = self.options.get(CONF_RSSI_OFFSETS) or {}
+        return {
+            "attenuation": {
+                "now": float(self.options.get(CONF_ATTENUATION, DEFAULT_ATTENUATION)),
+                "then": proposal.attenuation,
+                "fitted": proposal.attenuation_fitted,
+            },
+            "proxies": [
+                {"address": a, "name": self._known_name(a), "now": float(offsets.get(a, 0.0)), "then": then}
+                for a, then in proposal.offsets.items()
+            ],
+            "devices": [
+                {"address": a, "name": self._known_name(a), "now": self._known_ref_power(a), "then": then}
+                for a, then in proposal.ref_powers.items()
+            ],
+            "spread": proposal.rms,
+            "metres_off_before": proposal.metres_off_before,
+            "metres_off_after": proposal.metres_off_after,
+            "rows": [
+                {**row, "device": self._known_name(str(row["device"])), "proxy": self._known_name(str(row["proxy"]))}
+                for row in proposal.rows
+            ],
+        }
+
+    async def map_calibrate(self) -> None:
+        """
+        Save what ``map_calibration`` proposes: the same settings the guided calibration writes.
+
+        Each device's strength goes through its own *Calibration Ref Power* number, so it is kept
+        over restarts. Saving the rest starts Bermuda again, as changing those settings always does.
+        """
+        proposal = self._known_proposal()
+        if proposal is None:
+            msg = "There is nothing to calibrate from yet: pin a proxy and put a device down at a known place."
+            raise ValueError(msg)
+        registry = er.async_get(self.hass)
+        for address, power in proposal.ref_powers.items():
+            device = self.devices.get(address)
+            if device is None or power == self._known_ref_power(address):
+                continue
+            entity_id = registry.async_get_entity_id("number", DOMAIN, f"{device.unique_id}_ref_power")
+            if entity_id is not None and self.hass.states.get(entity_id) is not None:
+                await self.hass.services.async_call(
+                    "number", "set_value", {"entity_id": entity_id, "value": power}, blocking=True
+                )
+            else:
+                device.set_ref_power(power)
+        now = self.options.get(CONF_RSSI_OFFSETS) or {}
+        changed = {proxy: offset for proxy, offset in proposal.offsets.items() if offset != now.get(proxy, 0.0)}
+        if changed:
+            apply_scanner_offsets(self.hass, self.config_entry, changed)
+        if proposal.attenuation != float(self.options.get(CONF_ATTENUATION, DEFAULT_ATTENUATION)):
+            self._update_options(**{CONF_ATTENUATION: proposal.attenuation})
+
+    # --- for the page and the picture -------------------------------------------------
+
+    def _known_on_snapshot(self, devices: list[dict[str, Any]], floor_id: str | None) -> list[dict[str, Any]]:
+        """
+        Put the fixed devices where they are on a map snapshot.
+
+        A fixed device is drawn at its place, on its place's floor; where Bermuda worked it out to
+        be is kept beside it (``estimate``), which shows how far off the map is there.
+        """
+        placed = self.map_placed()
+        if not placed:
+            return devices
+        listed = {device["address"]: device for device in devices}
+        for address, (x, y, on_floor) in placed.items():
+            device = self.devices.get(address)
+            if device is None:
+                continue
+            entry = listed.pop(address, None)
+            floor = on_floor or device.floor_id
+            if floor_id is not None and floor != floor_id:
+                continue
+            if entry is None:  # not located (or located on another floor's map): it is still where it is
+                fix = self.map_fixes.get(address)  # type: ignore[attr-defined]
+                entry = {
+                    "address": address,
+                    "name": device.name,
+                    "area": device.area_name,
+                    "slot": self._map_slots.setdefault(address, len(self._map_slots)),  # type: ignore[attr-defined]
+                    "proxies": fix.proxies if fix else 0,
+                    "misfit": fix.misfit if fix else None,
+                    "either_side": False,
+                    **({"x": round(fix.x, 2), "y": round(fix.y, 2), "error": round(fix.error, 2)} if fix else {}),
+                }
+            floor_entry = self.fr.async_get_floor(floor) if floor else None
+            estimate = {key: entry[key] for key in ("x", "y", "error")} if "x" in entry else None
+            entry.update(
+                x=x,
+                y=y,
+                error=0.0,
+                either_side=False,
+                placed=True,
+                estimate=estimate,
+                floor_id=floor,
+                floor=floor_entry.name if floor_entry is not None else device.floor_name,
+            )
+            listed[address] = entry
+        kept = [
+            device for device in devices if device["address"] in listed and not listed[device["address"]].get("placed")
+        ]
+        return sorted([*kept, *(d for d in listed.values() if d.get("placed"))], key=lambda d: d["address"])
+
+    def _known_page(self) -> dict[str, Any]:
+        """What the map page shows of all this."""
+        now = monotonic_time_coarse()
+        placed = self.map_placed()
+
+        def run(state: dict[str, Any] | None, **more: Any) -> dict[str, Any] | None:
+            if state is None:
+                return None
+            shown = {key: value for key, value in state.items() if key not in ("heard", "until")}
+            status = self.training_status(state["device"]) if state["teaching"] else None
+            if status is not None:
+                keys = ("training", "samples", "samples_wanted", "last_result")
+                shown["training"] = {key: status[key] for key in keys}
+            return {**shown, **more}
+
+        here = self.map_here
+        return {
+            "tracked": sorted(
+                (
+                    {
+                        "address": device.address,
+                        "name": device.name,
+                        "area": device.area_name,
+                        "floor_id": device.floor_id,
+                        "placed": device.address in placed,
+                    }
+                    for device in self.devices.values()
+                    if device.create_sensor and not device.is_scanner
+                ),
+                key=lambda device: str(device["name"]).casefold(),
+            ),
+            "spots": [
+                {
+                    **{key: spot.get(key) for key in ("id", "device", "name", "x", "y", "floor_id", "at")},
+                    "proxies": len(spot["heard"]),
+                }
+                for spot in self.map_spots
+            ],
+            "here": run(
+                here,
+                seconds_left=max(0, round(here["until"] - now)) if here else 0,
+                seconds=HERE_SECONDS,
+                proxies=len(here["heard"]) if here else 0,
+            ),
+            "here_done": run(self.map_here_done),
+            "here_seconds": round(HERE_SECONDS),
+            "readings": len(self.map_observations()),
+        }

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import logging
 import math
+from functools import partial
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, cast
@@ -48,13 +49,15 @@ from .const import (
     CONF_MAP_FLOOR_HEIGHT,
     CONF_MAP_MIRROR,
     CONF_MAP_PINS,
+    CONF_MAP_PLACED,
     CONF_MAP_WALLS,
     DEFAULT_MAP_FLOOR_HEIGHT,
     DOMAIN,
 )
+from .coordinator_map_known import BermudaMapKnownMixin
 from .map_background import Background, BackgroundError, background_setting, load_background
 from .map_layout import MIN_SEPARATION, PairDistances, apply_pins, lay_out
-from .map_walls import ScannedFloor, WallsError, load_walls, match_floor, matched_rooms, plain
+from .map_walls import ScannedFloor, WallsError, check_size, load_walls, match_floor, matched_rooms, parse_fml, plain
 from .position import Fix, PositionTracker, Reading
 
 if TYPE_CHECKING:
@@ -77,11 +80,13 @@ SAMPLE_EVERY = 10.0  # seconds between the first samples from one device beside 
 SAMPLE_SLOWEST = 3600.0  # ...doubling each time up to this, so a device that never moves cannot drown out the rest
 PLAN_EVERY = 30.0  # seconds between redrawing the proxies' plan
 MIN_FLOOR_HEIGHT, MAX_FLOOR_HEIGHT = 2.0, 6.0  # metres from one floor to the next: what a setting may say
+UPLOADED = "uploaded:"  # how a scan's saved path starts when the file was uploaded (Bermuda keeps its own copy)
+UPLOAD_FILE = "bermuda.scanned_floor_plan.fml"  # that copy, in Home Assistant's .storage folder
 LOCATE_EVERY = 2.0  # seconds between two fixes of the same device
 LOCATE_BUDGET = 0.03  # seconds a cycle may spend on fixes; devices left over go first next cycle
 
 
-class BermudaMapMixin:
+class BermudaMapMixin(BermudaMapKnownMixin):
     """Lay the proxies out on a plan and put the tracked devices on it."""
 
     # Class-level default so a coordinator that skipped __init__ (as some tests build) stays inert.
@@ -98,6 +103,7 @@ class BermudaMapMixin:
 
         def _require_device(self, value: str) -> BermudaDevice: ...
         def _update_options(self, **changes: Any) -> None: ...
+        def async_update_listeners(self) -> None: ...  # noqa: D102
 
     def _map_init(self, hass: HomeAssistant, entry: BermudaConfigEntry) -> None:
         """Set up the store (loaded in the background), bookkeeping and the ``map`` service."""
@@ -113,6 +119,10 @@ class BermudaMapMixin:
         self.map_walls: dict[str, ScannedFloor] = {}  # floor id -> that floor's scanned walls and rooms, in place
         self.map_walls_scan: list[ScannedFloor] = []  # every floor of the scan file, as read
         self.map_walls_problem: str | None = None  # why the saved scan could not be used
+        self.map_walls_offsets: dict[str, tuple[float, float]] = {}  # floor id -> how far its scan is moved
+        self.map_live_saves = 0  # settings saved by the map page that are applied already: no reload for those
+        self._map_started = f"{monotonic_time_coarse():.3f}"
+        self._map_moves = 0  # times a scanned floor was moved on the map page since this start
         self._map_store: Store[dict[str, Any]] = Store(hass, MAP_STORAGE_VERSION, MAP_STORAGE_KEY)
         self._map_loaded = False
         self._map_trackers: dict[str, PositionTracker] = {}
@@ -121,6 +131,7 @@ class BermudaMapMixin:
         self._map_plan_next = 0.0
         self._map_located: dict[str, float] = {}  # device address -> when its position was last worked out
         self._map_slots: dict[str, int] = {}  # device address -> its colour on the picture, kept while running
+        self._known_init(hass)
         entry.async_create_background_task(hass, self._map_load(), "Load Bermuda map", eager_start=True)
 
         proxy = vol.Required("proxy")
@@ -171,6 +182,8 @@ class BermudaMapMixin:
                 vol.Schema(
                     {
                         vol.Optional("path"): cv.string,
+                        vol.Optional("content"): cv.string,
+                        vol.Optional("name"): cv.string,
                         vol.Optional("floors"): {cv.string: vol.Any(None, cv.string)},
                         vol.Optional("offsets"): {cv.string: vol.All([number], vol.Length(min=2, max=2))},
                     }
@@ -194,6 +207,7 @@ class BermudaMapMixin:
                 hass.services.async_remove(DOMAIN, name)
             if self._map_loaded:  # a reload must not lose the samples still waiting to be written
                 await self._map_store.async_save(self.map_pairs.to_dict())
+                await self._known_save()
 
         entry.async_on_unload(_unload)
         self._map_ready = True
@@ -201,6 +215,7 @@ class BermudaMapMixin:
     async def _map_load(self) -> None:
         """Load the saved proxy-to-proxy samples and read the floor plan images."""
         self.map_pairs.load(await self._map_store.async_load())
+        await self._known_load()
         self._map_loaded = True
         setting = background_setting(self.options.get(CONF_MAP_BACKGROUND))
         if setting is not None:
@@ -230,6 +245,10 @@ class BermudaMapMixin:
                     home_floor, x, y = assigned[floor.name]
                     if home_floor is not None:
                         self.map_walls[home_floor] = floor.moved(x, y)
+                        self.map_walls_offsets[home_floor] = (x, y)
+        if saved is None or not saved[0].startswith(UPLOADED):
+            # Whatever was uploaded before is no longer the plan: do not keep it around.
+            await self.hass.async_add_executor_job(partial(self._map_upload_file().unlink, missing_ok=True))
 
     def _map_file(self, path: str, error: type[ValueError], example: str) -> Path:
         """
@@ -258,7 +277,35 @@ class BermudaMapMixin:
 
     def _map_read_walls(self, path: str) -> list[ScannedFloor]:
         """Read the scanned floor plan (an FML file) a setting names. Blocking: run it in the executor."""
+        if path.startswith(UPLOADED):
+            kept = self._map_upload_file()
+            if not kept.is_file():
+                msg = f"The uploaded floor plan '{path.removeprefix(UPLOADED)}' is no longer stored. Upload it again."
+                raise WallsError(msg)
+            return load_walls(kept)
         return load_walls(self._map_file(path, WallsError, "your-home.fml"))
+
+    def _map_upload_file(self) -> Path:
+        """Where Bermuda keeps the scanned floor plan that was uploaded to it."""
+        from homeassistant.helpers.storage import STORAGE_DIR  # noqa: PLC0415 (lazy, like the stores)
+
+        return Path(self.hass.config.path(STORAGE_DIR, UPLOAD_FILE))
+
+    def map_walls_upload(self, name: str, content: str | bytes) -> tuple[str, list[ScannedFloor]]:
+        """
+        Check an uploaded scan (an FML file's ``content``): the path it is saved under, and its floors.
+
+        Nothing is kept yet: ``_map_keep_upload`` does that, once the import is certain.
+        """
+        name = Path(name.strip()).name or "floor-plan.fml"
+        check_size(name, len(content))
+        return f"{UPLOADED}{name}", parse_fml(content)
+
+    def _map_keep_upload(self, content: str | bytes) -> None:
+        """Keep an uploaded scan as Bermuda's own copy. Blocking: run it in the executor."""
+        kept = self._map_upload_file()
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_bytes(content.encode() if isinstance(content, str) else content)
 
     # --- floors -------------------------------------------------------------
 
@@ -380,6 +427,7 @@ class BermudaMapMixin:
         if now >= self._map_plan_next:
             self._map_plan_next = now + PLAN_EVERY
             self._map_draw_plan()
+        self._known_sample(now)
         self._map_locate(now)
 
     def _map_heard(self, device: BermudaDevice, now: float) -> list[BermudaAdvert]:
@@ -560,6 +608,7 @@ class BermudaMapMixin:
                             "metres": round(metres, 2) if metres is not None else None,
                         }
                     )
+        devices = self._known_on_snapshot(devices, floor_id)
         snapshot: dict[str, Any] = {"proxies": proxies, "devices": devices, "pairs": pairs}
         if floor_id is not None:
             floor = self.fr.async_get_floor(floor_id)
@@ -594,6 +643,105 @@ class BermudaMapMixin:
                 for floor in self.map_floors()
             ],
         }
+
+    # --- the map page ---------------------------------------------------------
+
+    def map_page(self, *, plan: bool = True) -> dict[str, Any]:
+        """
+        What the map page draws: every proxy and located device and, with ``plan``, each floor's scanned walls.
+
+        ``revision`` changes whenever the floors or their walls do, which tells a page that left the
+        plan out (it asks every few seconds) to fetch it again.
+        """
+        snapshot = self.map_snapshot()
+        page: dict[str, Any] = {
+            "revision": f"{self._map_started}:{self._map_moves}",
+            "proxies": snapshot["proxies"],
+            "devices": snapshot["devices"],
+            **self._known_page(),
+        }
+        if plan:
+            page["floors"] = [
+                {
+                    "floor_id": floor.floor_id,
+                    "name": floor.name,
+                    "level": floor.level,
+                    "walls": self.map_walls[floor.floor_id].drawing() if floor.floor_id in self.map_walls else None,
+                    "offset": list(self.map_walls_offsets.get(floor.floor_id, (0.0, 0.0))),
+                }
+                for floor in self.map_floors()
+            ]
+            page["problem"] = self.map_walls_problem
+        return page
+
+    def map_place(
+        self,
+        pins: dict[str, list[float] | None] | None = None,
+        offsets: dict[str, list[float]] | None = None,
+        devices: dict[str, list[Any] | None] | None = None,
+    ) -> None:
+        """
+        Pin proxies where they were dragged to (nothing: unpin) and move scanned floors, from the map page.
+
+        ``devices`` puts devices that stay where they are at their place (``[x, y, floor_id]``;
+        nothing: off the map again).
+
+        Applied here and now, and saved without the reload other settings take: a drop on the page
+        shows at once. A floor that is moved takes along what was put down on its drawing: the pins
+        of its own proxies, its fixed devices and its spots. Raises ``ValueError`` for a proxy,
+        device or floor that is not there.
+        """
+        proxies = {scanner.address: scanner for scanner in self._scanners}
+        placed = {address: list(place) for address, place in self.map_pins().items()}
+        fixed = self._known_placed_changes(devices or {})
+        changes: dict[str, Any] = {}
+        for floor_id, moved in (offsets or {}).items():
+            drawn = self.map_walls.get(floor_id)
+            scanned = next((floor for floor in self.map_walls_scan if drawn and floor.name == drawn.name), None)
+            setting = self.options.get(CONF_MAP_WALLS)
+            if scanned is None or not isinstance(setting, dict):
+                msg = f"There is no scanned floor plan on floor '{floor_id}' to move."
+                raise ValueError(msg)
+            x, y = round(moved[0], 3), round(moved[1], 3)
+            was = self.map_walls_offsets.get(floor_id, (0.0, 0.0))
+            for address, place in placed.items():
+                if address in proxies and proxies[address].floor_id == floor_id:
+                    placed[address] = [round(place[0] + x - was[0], 3), round(place[1] + y - was[1], 3)]
+            self._known_floor_moved(floor_id, x - was[0], y - was[1], fixed)
+            self.map_walls[floor_id] = scanned.moved(x, y)
+            self.map_walls_offsets[floor_id] = (x, y)
+            floors = {**(setting.get("floors") or {}), scanned.name: {"floor": floor_id, "x": x, "y": y}}
+            changes[CONF_MAP_WALLS] = {**setting, "floors": floors}
+            self.options[CONF_MAP_WALLS] = changes[CONF_MAP_WALLS]
+            self._map_moves += 1
+        for address, pin in (pins or {}).items():
+            if address not in proxies:
+                msg = f"'{address}' is not a Bluetooth proxy Bermuda knows."
+                raise ValueError(msg)
+            if pin is None:
+                placed.pop(address, None)
+            else:
+                placed[address] = [round(pin[0], 3), round(pin[1], 3)]
+        if placed != {address: list(place) for address, place in self.map_pins().items()}:
+            changes[CONF_MAP_PINS] = placed
+        if fixed != {address: list(place) for address, place in self.map_placed().items()}:
+            changes[CONF_MAP_PLACED] = fixed
+        if not changes:
+            return
+        self.options.update(changes)
+        # What is saved here is applied already, so ``async_reload_entry`` lets one save pass for each
+        # count. Counted before saving: Home Assistant may tell the listener while it is still saving.
+        self.map_live_saves += 1
+        if not self.hass.config_entries.async_update_entry(
+            self.config_entry, options={**self.config_entry.options, **changes}
+        ):
+            self.map_live_saves -= 1  # nothing was different, so nobody was told
+        # Positions worked out on the old plan mean nothing on the new one: start them afresh.
+        self._map_draw_plan()
+        self._map_trackers = {}
+        self._map_located = {}
+        self.map_fixes = {}
+        self.async_update_listeners()
 
     def map_diagnostics(self) -> dict[str, Any]:
         """Map state for the diagnostics download (no addresses or names)."""
@@ -724,15 +872,25 @@ class BermudaMapMixin:
         Each floor of the file is paired with a Home Assistant floor by its room names; ``floors``
         ({scanned floor: Home Assistant floor, or nothing to leave it out}) settles it by hand, and
         ``offsets`` ({scanned floor: [x, y]}) moves a floor that the scan placed apart from the rest.
+
+        ``content`` is the file's text instead of its path, for a file that is not on this machine:
+        Bermuda keeps a copy of its own (under ``name``, as far as anyone is told).
         """
-        if "path" not in call.data:
+        content = call.data.get("content")
+        if content is not None and "path" in call.data:
+            msg = "Give the floor plan file's path or its content, not both."
+            raise ServiceValidationError(msg)
+        if content is None and "path" not in call.data:
             removed = self.options.get(CONF_MAP_WALLS) is not None
             if removed:
                 self._update_options(**{CONF_MAP_WALLS: None})
             return {"walls": None, "removed": removed}
-        path = call.data["path"].strip()
         try:
-            scan = await self.hass.async_add_executor_job(self._map_read_walls, path)
+            if content is not None:
+                path, scan = self.map_walls_upload(call.data.get("name") or "", content)
+            else:
+                path = call.data["path"].strip()
+                scan = await self.hass.async_add_executor_job(self._map_read_walls, path)
         except WallsError as err:
             raise ServiceValidationError(str(err)) from err
         names = {plain(floor.name): floor.name for floor in scan}
@@ -757,6 +915,8 @@ class BermudaMapMixin:
             "path": path,
             "floors": {name: {"floor": floor_id, "x": x, "y": y} for name, (floor_id, x, y) in assigned.items()},
         }
+        if content is not None:
+            await self.hass.async_add_executor_job(self._map_keep_upload, content)
         self._update_options(**{CONF_MAP_WALLS: setting})
         return cast("ServiceResponse", {"walls": {"path": path, "floors": self.map_walls_report(scan, assigned)}})
 

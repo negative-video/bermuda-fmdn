@@ -31,6 +31,7 @@ from .const import (
     SUBENTRY_TYPE_CALIBRATION,
 )
 from .coordinator import BermudaDataUpdateCoordinator
+from .map_panel import async_remove_map_panel, async_setup_map_panel
 from .util import mac_norm
 
 if TYPE_CHECKING:
@@ -121,6 +122,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: BermudaConfigEntry) -> b
     await coordinator.async_config_entry_first_refresh()
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await async_setup_map_panel(hass)
 
     # Before the update listener is attached, so renaming entries doesn't trigger a reload.
     retitle_calibration_subentries(hass, entry)
@@ -201,9 +203,20 @@ async def async_unload_entry(hass: HomeAssistant, entry: BermudaConfigEntry) -> 
     """Handle removal of an entry."""
     if unload_result := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         _LOGGER.debug("Unloaded platforms.")
+        if entry.disabled_by is not None:
+            async_remove_map_panel(hass)  # over a mere reload the page stays, so an open one goes on working
     return unload_result
 
 
+async def async_remove_entry(hass: HomeAssistant, entry: BermudaConfigEntry) -> None:
+    """Bermuda was removed: its page goes from the sidebar."""
+    async_remove_map_panel(hass)
+
+
 async def async_reload_entry(hass: HomeAssistant, entry: BermudaConfigEntry) -> None:
-    """Reload config entry."""
+    """Reload config entry, unless what changed was saved by the map page, which applies its changes itself."""
+    coordinator = entry.runtime_data.coordinator
+    if coordinator.map_live_saves:
+        coordinator.map_live_saves -= 1
+        return
     hass.config_entries.async_schedule_reload(entry.entry_id)
