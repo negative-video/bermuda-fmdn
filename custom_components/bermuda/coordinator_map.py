@@ -1042,12 +1042,14 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         What the map page draws: every proxy and located device and, with ``plan``, each floor's scanned walls.
 
         ``revision`` changes whenever the floors or their walls do, which tells a page that left the
-        plan out (it asks every few seconds) to fetch it again.
+        plan out (it asks every few seconds) to fetch it again. Each proxy says whether its hearing
+        has a correction yet (``corrected``, see ``map_corrected``).
         """
         snapshot = self.map_snapshot()
+        corrected = self.map_corrected()
         page: dict[str, Any] = {
             "revision": f"{self._map_started}:{self._map_moves}",
-            "proxies": snapshot["proxies"],
+            "proxies": [{**proxy, "corrected": proxy["address"] in corrected} for proxy in snapshot["proxies"]],
             "devices": snapshot["devices"],
             **self._known_page(),
         }

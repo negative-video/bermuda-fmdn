@@ -18,6 +18,7 @@ from custom_components.bermuda.const import (
     CONF_MAP_PINS,
     CONF_MAP_PLACED,
     CONF_RSSI_OFFSET,
+    CONF_RSSI_OFFSETS,
     CONF_SCANNER,
     DOMAIN,
     LEARN_MAX_SECONDS,
@@ -762,6 +763,24 @@ async def test_forgetting_a_spot_also_forgets_what_it_taught(hass, setup_bermuda
     await hass.async_block_till_done()
 
 
+async def test_the_page_says_which_proxies_have_a_correction(hass, setup_bermuda_entry, coordinator, plans, home):  # noqa: F811
+    entry = setup_bermuda_entry
+    live, _kitchen, _bedroom, _lounge = await _house(hass, entry, home)
+
+    def corrected() -> dict:
+        return {proxy["address"]: proxy["corrected"] for proxy in live.map_page(plan=False)["proxies"]}
+
+    assert corrected() == {A: False, B: False, C: False}
+    # The guided calibration measured the bedroom proxy; the kitchen one has an entry that corrects nothing.
+    live.options[CONF_RSSI_OFFSETS] = {A: 0.0, B: -4.0}
+    assert corrected() == {A: False, B: True, C: False}
+    # Worked out from known places, a correction that came out as nothing is a correction all the same.
+    live.options[CONF_MAP_HEARING] = [A]
+    assert corrected() == {A: True, B: True, C: False}
+    assert live.map_corrected() == {A, B}
+    assert "corrected" not in live.map_snapshot()["proxies"][0]  # the ``map`` action answers as before
+
+
 def _strength(meters: float, power: float, hears: float, rate: float = 2.5) -> float:
     return power - hears - 10 * rate * math.log10(meters)
 
@@ -850,3 +869,4 @@ async def test_known_places_calibrate_the_distances(hass, setup_bermuda_entry, c
     # The proxies corrected from known places are remembered: the room estimate relies on those corrections.
     assert entry.options[CONF_MAP_HEARING] == sorted(proxy["address"] for proxy in said["proxies"])
     assert again.options[CONF_MAP_HEARING] == entry.options[CONF_MAP_HEARING]
+    assert again.map_corrected() == {A, B, C}  # and the page no longer says they have no correction

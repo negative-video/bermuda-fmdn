@@ -1285,6 +1285,23 @@ class BermudaMapPanel extends HTMLElement {
     return out.join("");
   }
 
+  /** One line about the pinned proxies whose hearing has no correction yet ("": each of them has one). */
+  _uncorrectedHtml() {
+    const without = this._data.proxies.filter((proxy) => proxy.pinned && !proxy.corrected);
+    if (!without.length) return "";
+    // the ones the known places already have a correction for get it as soon as it is used
+    const proposed = new Set(((this._cal && this._cal.proxies) || []).map((proxy) => proxy.address));
+    const names = (list) => list.map((proxy) => `<b>${esc(proxy.area || proxy.name)}</b>`).join(", ");
+    const waiting = without.filter((proxy) => !proposed.has(proxy.address));
+    const ready = without.filter((proxy) => proposed.has(proxy.address));
+    const parts = [];
+    if (waiting.length) {
+      parts.push(`${names(waiting)} ${waiting.length === 1 ? "needs known places that it hears" : "need known places that they hear"} (a spot, or a device that stays), and then <i>Use these settings</i>.`);
+    }
+    if (ready.length) parts.push(`${names(ready)} ${ready.length === 1 ? "gets one" : "get one each"} with <i>Use these settings</i>.`);
+    return `<p class="fine">No correction yet for ${without.length === 1 ? "one pinned proxy" : `${without.length} pinned proxies`}: ${parts.join(" ")}</p>`;
+  }
+
   /** What the devices at known places say about the distance settings. */
   _calibrationHtml() {
     const out = ['<h3 id="cal">Distances from known places</h3>'];
@@ -1296,7 +1313,7 @@ class BermudaMapPanel extends HTMLElement {
     out.push(`<p>${count} ${count === 1 ? "pair" : "pairs"} of a device at a known place and a pinned proxy that hears it.</p>`);
     const cal = this._cal;
     if (!this._calOpen || !cal) {
-      out.push('<button class="small" data-cal>What do they say?</button>');
+      out.push(this._uncorrectedHtml(), '<button class="small" data-cal>What do they say?</button>');
       return out.join("");
     }
     const rate = cal.attenuation;
@@ -1315,6 +1332,7 @@ class BermudaMapPanel extends HTMLElement {
         `<table><tr><th>Device to proxy</th><th class="n">real</th><th class="n">now</th><th class="n">then</th></tr>` +
         cal.rows.map((r) => `<tr><td>${esc(r.device)} to ${esc(r.proxy)}</td><td class="n">${this._n(r.meters)}</td><td class="n">${this._n(r.before)}</td><td class="n">${this._n(r.after)}</td></tr>`).join("") +
         `</table><p class="fine">Distances in ${this._units.name}. Walls between a device and a proxy make it look further away than it is; no setting can take that out, which is why some stay off.</p>` +
+        this._uncorrectedHtml() +
         (this._admin ? '<div class="buttons"><button class="main" data-cal-use>Use these settings</button><button class="small" data-cal-close>Close</button></div><p class="fine">Saving them starts Bermuda again, which takes a few seconds.</p>' : '<div class="buttons"><button class="small" data-cal-close>Close</button></div>') +
         "</div>",
     );

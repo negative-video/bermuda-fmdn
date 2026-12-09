@@ -94,6 +94,7 @@ async def test_the_page_asks_for_the_map(hass, setup_bermuda_entry, coordinator,
         A: ("Kitchen", "main_floor", False),
         B: ("Bedroom", "upstairs", False),
     }
+    assert [proxy["corrected"] for proxy in page["proxies"]] == [False, False]
     assert page["devices"] == []
 
     # Every few seconds the page asks again without the plan; the revision says whether the plan is still the same.

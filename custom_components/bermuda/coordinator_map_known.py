@@ -525,6 +525,18 @@ class BermudaMapKnownMixin:
         if changes:
             self._update_options(**changes)
 
+    def map_corrected(self) -> set[str]:
+        """
+        The proxies whose hearing has a correction.
+
+        ``map_calibrate`` notes every proxy it worked a correction out for (``CONF_MAP_HEARING``),
+        the one whose correction came out as nothing included: that one is corrected too. A proxy
+        the guided calibration measured has an offset that is not zero.
+        """
+        offsets = self.options.get(CONF_RSSI_OFFSETS) or {}
+        measured = (address for address, offset in offsets.items() if offset)
+        return {*(self.options.get(CONF_MAP_HEARING) or ()), *measured}
+
     # --- for the page and the picture -------------------------------------------------
 
     def _known_on_snapshot(self, devices: list[dict[str, Any]], floor_id: str | None) -> list[dict[str, Any]]:

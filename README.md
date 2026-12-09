@@ -342,7 +342,9 @@ the whole correction, not half of it. As soon as those settings would make the d
 the list says so. A proxy whose
 correction changes by 10 dB or more is pointed out: it hears much better or worse than the others, or something is
 not where the map has it. **Use these settings** saves them, exactly as [the guided calibration](#calibrating-distances) would;
-Bermuda reloads to take them up, which takes a few seconds. Nothing changes until you press it.
+Bermuda reloads to take them up, which takes a few seconds. Nothing changes until you press it. As long as a pinned
+proxy has no correction yet, a line there names it: a proxy you added later needs known places that it hears
+(put the phone down on a few spots again), and then **Use these settings**.
 
 Rooms gain from it too. The [room estimate](#room-learning) compares how loudly each room's proxy hears a device,
 in raw signal, because corrections measured by hand proved too rough for that. Corrections worked out from known
