@@ -9,7 +9,7 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
-## [Unreleased]
+## [0.7.0] (2026-12-08)
 
 All of this is about where the map puts a device. Rooms, the distance sensors and the settings you have are
 untouched, there are no new entities, and nothing new is written to the recorder. The figures are from a
