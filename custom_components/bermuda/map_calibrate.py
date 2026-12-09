@@ -56,6 +56,17 @@ HOLD_ATTENUATION: Final = 1.0  # the same for the fade rate
 TELLING: Final = 4.0  # the readings must say this many times more about the fade rate than the hold does
 HUBER_DB: Final = 6.0  # a reading further than this from the fit counts for less
 ROUNDS: Final = 4
+# The map's own model, with the walls counted (``wall_model``). Each number starts from what homes
+# usually have and is held to it as firmly as the given number of ordinary readings would hold it.
+OPEN_RATE: Final = 2.2  # the fade rate with nothing in the way
+OPEN_RATE_RANGE: Final = (1.6, 3.5)
+HOLD_OPEN_RATE: Final = 150.0
+WALL_DB: Final = 4.0  # what one inside wall costs (plasterboard about 3, brick 6 to 10)
+WALL_DB_RANGE: Final = (0.0, 12.0)
+HOLD_WALL_DB: Final = 3.0
+FLOOR_DB: Final = 8.0  # what the floor between two storeys costs (timber about 8, concrete twice that)
+FLOOR_DB_RANGE: Final = (0.0, 25.0)
+HOLD_FLOOR_DB: Final = 1.0
 
 
 @dataclass(frozen=True)
@@ -67,6 +78,8 @@ class Observation:
     metres: float  # the real distance between them, floors included
     rssi: float  # dBm: the middle of the levels the proxy had of it (``rssi_window``), before its correction
     count: int = MIN_READINGS
+    walls: float = 0.0  # walls on the straight line between them, as the scanned plan shows (``wall_model``)
+    floors: int = 0  # storeys between them
 
 
 @dataclass(frozen=True)
@@ -188,6 +201,107 @@ def _fit(
     powers = dict(zip(devices, answer[: len(devices)], strict=True))
     corrections = dict(zip(proxies, answer[len(devices) : len(devices) + len(proxies)], strict=True))
     return powers, corrections, (answer[-1] if free_attenuation else attenuation), residuals
+
+
+@dataclass(frozen=True)
+class WallModel:
+    """How signals fade in this home with its walls counted: what the map works positions out with."""
+
+    rate: float  # the fade rate with nothing in the way
+    wall_db: float  # dB lost to each wall on the way
+    floor_db: float  # dB lost to each storey between
+    offsets: dict[str, float]  # proxy -> correction, dB
+    ref_powers: dict[str, float]  # device -> strength at 1 m, dBm
+    rms: float  # dB: how far the readings are from the fit, typically
+    left_over: list[float] = field(default_factory=list)  # dB each observation is louder than the fit, in their order
+
+
+def wall_model(
+    observations: Sequence[Observation], *, offsets: Mapping[str, float], typical: float
+) -> WallModel | None:
+    """
+    The fade rate, the loss per wall and per storey, and every proxy's and device's own level.
+
+    The same sum as ``propose``, with two more terms: every reading is also weaker by ``wall_db``
+    for each wall on the way and by ``floor_db`` for each storey. The fade rate that comes out is
+    then the one of open air, lower than the home's overall rate, which has the walls folded in.
+
+    Few homes have enough known places to tell a wall's loss from the fade rate with confidence
+    (far places are also the ones behind many walls). So each of the three is held towards what
+    homes usually have, firmly enough that a handful of readings cannot run off with it, and kept
+    within what walls and floors can be. With too little to go on at all: None.
+
+    These numbers are the map's alone. The distance sensors and the room logic keep the settings
+    ``propose`` gives, which make a distance right on average with no plan to look at.
+    """
+    seen = [o for o in observations if o.count >= MIN_READINGS and o.metres > 0]
+    devices = sorted({o.device for o in seen})
+    proxies = sorted({o.proxy for o in seen})
+    if len(seen) - (len(devices) + len(proxies) - 1) < SPARE_READINGS:
+        return None
+    levels = len(devices) + len(proxies)
+    size = levels + 3
+    starts = (OPEN_RATE, WALL_DB, FLOOR_DB)
+    ranges = (OPEN_RATE_RANGE, WALL_DB_RANGE, FLOOR_DB_RANGE)
+    holds = [HOLD_OPEN_RATE, HOLD_WALL_DB, HOLD_FLOOR_DB]
+    held = list(starts)
+    weights = [1.0] * len(seen)
+    answer: list[float] = []
+    residuals: list[float] = []
+    for _ in range(ROUNDS + len(starts)):
+        rows, targets = [], []
+        for o, weight in zip(seen, weights, strict=True):
+            root = math.sqrt(weight)
+            row = [0.0] * size
+            row[devices.index(o.device)] = root
+            row[len(devices) + proxies.index(o.proxy)] = -root
+            row[levels:] = [-root * 10 * _log_metres(o.metres), -root * o.walls, -root * o.floors]
+            rows.append(row)
+            targets.append(root * o.rssi)
+        for i, proxy in enumerate(proxies):
+            row = [0.0] * size
+            row[len(devices) + i] = math.sqrt(HOLD_OFFSET)
+            rows.append(row)
+            targets.append(math.sqrt(HOLD_OFFSET) * offsets.get(proxy, 0.0))
+        for i, (hold, value) in enumerate(zip(holds, held, strict=True)):
+            row = [0.0] * size
+            row[levels + i] = math.sqrt(hold)
+            rows.append(row)
+            targets.append(math.sqrt(hold) * value)
+        answer = _solve(rows, targets, size)
+        rate, wall_db, floor_db = answer[levels:]
+        residuals = [
+            o.rssi
+            - (
+                answer[devices.index(o.device)]
+                - answer[len(devices) + proxies.index(o.proxy)]
+                - 10 * rate * _log_metres(o.metres)
+                - wall_db * o.walls
+                - floor_db * o.floors
+            )
+            for o in seen
+        ]
+        weights = [1.0 if abs(r) <= HUBER_DB else HUBER_DB / abs(r) for r in residuals]
+        for i, (value, (least, most)) in enumerate(zip(answer[levels:], ranges, strict=True)):
+            if not least <= value <= most:
+                # Out of what it can be: nailed to the nearest end, and the rest worked out again around it.
+                held[i], holds[i] = min(max(value, least), most), 1e9
+    powers = dict(zip(devices, answer[: len(devices)], strict=True))
+    corrections = dict(zip(proxies, answer[len(devices) : levels], strict=True))
+    level = _level(corrections, powers, typical)
+    return WallModel(
+        rate=round(min(max(rate, OPEN_RATE_RANGE[0]), OPEN_RATE_RANGE[1]), 2),
+        wall_db=round(min(max(wall_db, WALL_DB_RANGE[0]), WALL_DB_RANGE[1]), 1),
+        floor_db=round(min(max(floor_db, FLOOR_DB_RANGE[0]), FLOOR_DB_RANGE[1]), 1),
+        offsets={
+            proxy: round(min(max(value + level, MIN_OFFSET), MAX_OFFSET), 1) for proxy, value in corrections.items()
+        },
+        ref_powers={
+            device: round(min(max(value + level, MIN_REF_POWER), MAX_REF_POWER), 1) for device, value in powers.items()
+        },
+        rms=round(math.sqrt(sum(r * r for r in residuals) / len(residuals)), 1),
+        left_over=[round(r, 1) for r in residuals],
+    )
 
 
 def _level(corrections: Mapping[str, float], powers: Mapping[str, float], typical: float) -> float:

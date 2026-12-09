@@ -15,6 +15,8 @@ from custom_components.bermuda.map_calibrate import (
     Observation,
     metres_from,
     propose,
+    WallModel,
+    wall_model,
 )
 
 PROXIES = {"kitchen": (8.2, 2.2), "media": (9.2, 8.9), "bath": (7.8, 3.9)}
@@ -260,3 +262,54 @@ def test_the_distance_bermuda_gives_a_reading():
     assert metres_from(-55.0, -55.0, 0.0, 3.0) == pytest.approx(1.0)
     assert metres_from(-85.0, -55.0, 0.0, 3.0) == pytest.approx(10.0)
     assert metres_from(-85.0, -55.0, 30.0, 3.0) == pytest.approx(1.0)
+
+
+def _walled(wall_db: float = 6.0, floor_db: float = 10.0, rate: float = 2.2, noise: float = 0.0) -> list[Observation]:
+    """What three proxies hear in a home where every wall and every storey between costs so many dB."""
+    rng = random.Random(7)
+    seen = []
+    for number, (device, power) in enumerate([("tv", -50.0), ("relay", -60.0), ("phone", -57.0)] * 4):
+        for proxy, hears in HEARS.items():
+            metres = rng.uniform(1.0, 12.0)
+            walls, floors = float(rng.randrange(4)), rng.randrange(2)
+            rssi = power - hears - 10 * rate * math.log10(metres) - wall_db * walls - floor_db * floors
+            seen.append(
+                Observation(device, proxy, metres, rssi + (rng.gauss(0, noise) if noise else 0.0), 20, walls, floors)
+            )
+        if number == 0:
+            seen.append(
+                Observation("tv", "kitchen", 2.0, -70.0, MIN_READINGS - 1, 0.0, 0)
+            )  # too few readings: left out
+    return seen
+
+
+def test_walls_and_storeys_get_their_own_loss():
+    found = wall_model(_walled(), offsets={}, typical=-57.0)
+    assert isinstance(found, WallModel)
+    assert found.rate == pytest.approx(2.2, abs=0.05)
+    assert found.wall_db == pytest.approx(6.0, abs=0.3)
+    assert found.floor_db == pytest.approx(10.0, abs=0.5)
+    assert found.offsets == pytest.approx(HEARS, abs=1)
+    assert found.ref_powers == pytest.approx({"tv": -50.0, "relay": -60.0, "phone": -57.0}, abs=1)
+    assert found.rms < 0.5
+    assert len(found.left_over) == 36
+    noisy = wall_model(_walled(noise=3.0), offsets={}, typical=-57.0)
+    assert noisy.wall_db == pytest.approx(6.0, abs=1.5)
+    assert 1.5 < noisy.rms < 4.5
+
+
+def test_a_wall_model_stays_within_what_walls_can_be():
+    # Readings that get louder behind walls: no wall does that, so walls are taken to cost nothing.
+    odd = wall_model(_walled(wall_db=-5.0), offsets={}, typical=-57.0)
+    assert odd.wall_db == 0.0
+    thick = wall_model(_walled(wall_db=20.0, floor_db=40.0), offsets={}, typical=-57.0)
+    assert (thick.wall_db, thick.floor_db) == (12.0, 25.0)
+    # With no wall and no storey between anything, there is nothing to tell their loss from: what homes usually have.
+    open_plan = [Observation(o.device, o.proxy, o.metres, o.rssi, o.count) for o in _house(rate=2.2)]
+    found = wall_model(open_plan * 3, offsets={}, typical=-55.0)
+    assert (found.wall_db, found.floor_db) == (4.0, 8.0)
+
+
+def test_a_wall_model_needs_enough_known_places():
+    assert wall_model([], offsets={}, typical=-55.0) is None
+    assert wall_model(_house()[:6], offsets={}, typical=-55.0) is None

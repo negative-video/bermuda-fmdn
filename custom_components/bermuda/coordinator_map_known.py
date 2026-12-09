@@ -49,6 +49,7 @@ from .const import (
     LEARN_MAX_SECONDS,
 )
 from .map_calibrate import MIN_READINGS, Observation, Proposal, propose
+from .position_grid import Known
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -283,8 +284,8 @@ class BermudaMapKnownMixin:
         if here is not None and self._known_here_over(here, now):
             self._known_finish_here()
 
-    def map_observations(self) -> list[Observation]:
-        """Every (device at a known place, pinned proxy) pair heard often enough, with its real distance."""
+    def map_known(self) -> list[Known]:
+        """Every (device at a known place, pinned proxy) pair heard often enough: the distance, the level, the place."""
         pins = self.map_pins()
         proxies = {scanner.address: scanner for scanner in self._scanners if scanner.address in pins}
         height = self.map_floor_height()
@@ -303,18 +304,20 @@ class BermudaMapKnownMixin:
                 readings = self._known_heard.get((address, proxy.address), ())
                 if len(readings) >= MIN_READINGS:
                     distance = metres(x, y, floor_id, proxy)
-                    seen.append(
-                        Observation(address, proxy.address, distance, statistics.median(readings), len(readings))
-                    )
+                    heard = Observation(address, proxy.address, distance, statistics.median(readings), len(readings))
+                    seen.append(Known(heard, x, y, floor_id))
         for spot in self.map_spots:
             raise_by = 0.0 if spot.get("levels") else OLD_SPOT_DB
             for proxy_address, (rssi, count) in spot["heard"].items():
                 if (pinned := proxies.get(proxy_address)) is not None:
                     distance = metres(spot["x"], spot["y"], spot.get("floor_id"), pinned)
-                    seen.append(
-                        Observation(spot["device"], proxy_address, distance, float(rssi) + raise_by, int(count))
-                    )
+                    heard = Observation(spot["device"], proxy_address, distance, float(rssi) + raise_by, int(count))
+                    seen.append(Known(heard, spot["x"], spot["y"], spot.get("floor_id")))
         return seen
+
+    def map_observations(self) -> list[Observation]:
+        """What ``map_known`` has, as the calibration wants it."""
+        return [one.seen for one in self.map_known()]
 
     # --- what that says -------------------------------------------------------------
 

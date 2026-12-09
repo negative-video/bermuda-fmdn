@@ -20,7 +20,7 @@ def test_walls_cost_signal_and_doorways_do_not():
 
 def test_every_arm_places_devices_in_a_simulated_house():
     house = make_house(3, 0)
-    _PHONE_POWER[id(house)] = TYPICAL_POWER
+    _PHONE_POWER[(house.seed, len(house.proxies))] = TYPICAL_POWER
     for arm in ARMS:
         score = score_batch(house, Settings(), arm, random.Random(1), walking=False, seconds=40.0)
         summary = score.summary()

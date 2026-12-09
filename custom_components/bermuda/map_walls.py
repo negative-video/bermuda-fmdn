@@ -27,7 +27,10 @@ import re
 from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 MAX_BYTES = 5_000_000  # a whole house is tens of kilobytes; this only keeps a wrong file from being swallowed
 CENTIMETRES = 0.01  # FML lengths are centimetres
@@ -36,6 +39,9 @@ LABEL_GRID = 14  # a room's name is put at the best of this many squared candida
 LABEL_NEARLY = 0.85  # candidates with this share of the most space count as equally good
 OPENING_KINDS = ("door", "entryway", "window")
 INSIDE_MARGIN = 0.25  # metres from the wall a place is put that is moved into a room
+ON_WALL = 0.05  # metres: an opening this close to a wall's line is in that wall
+SAME_WALL = 0.02  # metres: two stretches of wall whose ends are this close are one stretch drawn twice
+BESIDE_WALL = 0.3  # metres: a wall this close to a proxy is the one it hangs on, whichever side its pin is
 _WORDS = re.compile(r"[^a-z0-9]+")
 
 
@@ -189,13 +195,88 @@ def _inside(x: float, y: float, outline: tuple[tuple[float, float], ...]) -> boo
 
 def _to_edge(x: float, y: float, outline: tuple[tuple[float, float], ...]) -> float:
     """How far a point is from the nearest stretch of an outline."""
-    nearest = math.inf
-    for (ax, ay), (bx, by) in zip(outline, outline[1:] + outline[:1], strict=True):
-        length_squared = (bx - ax) ** 2 + (by - ay) ** 2
-        along = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / length_squared if length_squared else 0.0
-        along = min(max(along, 0.0), 1.0)
-        nearest = min(nearest, math.hypot(x - (ax + along * (bx - ax)), y - (ay + along * (by - ay))))
-    return nearest
+    return min(
+        (
+            _to_stretch(x, y, ax, ay, bx, by)
+            for (ax, ay), (bx, by) in zip(outline, outline[1:] + outline[:1], strict=True)
+        ),
+        default=math.inf,
+    )
+
+
+def solid_walls(floor: ScannedFloor) -> list[tuple[float, float, float, float]]:
+    """
+    The stretches of wall a radio signal has to go through: every wall, less its doors and windows.
+
+    Each is ``(x1, y1, x2, y2)``. A wall drawn twice (two rooms each bringing their own) is kept once.
+    """
+    solid: list[tuple[float, float, float, float]] = []
+    for wall in floor.walls:
+        ex, ey = wall.x2 - wall.x1, wall.y2 - wall.y1
+        length = math.hypot(ex, ey)
+        if length <= 0:
+            continue
+        ux, uy = ex / length, ey / length
+        gaps = []
+        for o in floor.openings:
+            ends = [(o.x1, o.y1), (o.x2, o.y2)]
+            # An opening belongs to the wall whose line both its ends are on.
+            if any(abs((x - wall.x1) * uy - (y - wall.y1) * ux) > ON_WALL for x, y in ends):
+                continue
+            along = sorted((x - wall.x1) * ux + (y - wall.y1) * uy for x, y in ends)
+            if along[1] > 0 and along[0] < length:
+                gaps.append((max(along[0], 0.0), min(along[1], length)))
+        at = 0.0
+        for start, end in [*sorted(gaps), (length, length)]:
+            if start - at > SAME_WALL:
+                stretch = (wall.x1 + at * ux, wall.y1 + at * uy, wall.x1 + start * ux, wall.y1 + start * uy)
+                twice = any(
+                    max(map(abs, (a - b for a, b in zip(stretch, other, strict=True)))) <= SAME_WALL
+                    or max(map(abs, (a - b for a, b in zip(stretch, (*other[2:], *other[:2]), strict=True))))
+                    <= SAME_WALL
+                    for other in solid
+                )
+                if not twice:
+                    solid.append(stretch)
+            at = max(at, end)
+    return solid
+
+
+def walls_between(
+    solid: Sequence[tuple[float, float, float, float]], proxy: tuple[float, float], place: tuple[float, float]
+) -> int:
+    """
+    How many walls the straight line from a proxy to a place goes through (``solid``: see ``solid_walls``).
+
+    A wall right beside the proxy (within BESIDE_WALL) is left out. Proxies hang on walls and sit
+    in sockets, and a pin put down a hand's width off would otherwise put one on the wrong side of
+    its own wall, with a wall too many, or one too few, to everywhere.
+    """
+    px, py = proxy
+    cx, cy = place
+    count = 0
+    for x1, y1, x2, y2 in solid:
+        ex, ey = x2 - x1, y2 - y1
+        proxy_side = ex * (py - y1) - ey * (px - x1)
+        place_side = ex * (cy - y1) - ey * (cx - x1)
+        if proxy_side * place_side >= 0:
+            continue  # both on one side of the wall's line
+        # ...and the wall's two ends on either side of the line from the proxy to the place.
+        rx, ry = cx - px, cy - py
+        if (rx * (y1 - py) - ry * (x1 - px)) * (rx * (y2 - py) - ry * (x2 - px)) > 0:
+            continue
+        if _to_stretch(px, py, x1, y1, x2, y2) < BESIDE_WALL:
+            continue
+        count += 1
+    return count
+
+
+def _to_stretch(x: float, y: float, ax: float, ay: float, bx: float, by: float) -> float:
+    """How far a point is from a stretch of line."""
+    length_squared = (bx - ax) ** 2 + (by - ay) ** 2
+    along = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / length_squared if length_squared else 0.0
+    along = min(max(along, 0.0), 1.0)
+    return math.hypot(x - (ax + along * (bx - ax)), y - (ay + along * (by - ay)))
 
 
 def label_point(outline: tuple[tuple[float, float], ...]) -> tuple[float, float]:

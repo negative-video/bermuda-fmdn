@@ -62,7 +62,9 @@ from .const import (
     CONF_MAP_WALLS,
     CONF_REF_POWER,
     CONF_RSSI_OFFSETS,
+    DEFAULT_ATTENUATION,
     DEFAULT_MAP_FLOOR_HEIGHT,
+    DEFAULT_REF_POWER,
     DOMAIN,
 )
 from .coordinator_map_known import BermudaMapKnownMixin
@@ -70,6 +72,7 @@ from .map_background import Background, BackgroundError, background_setting, loa
 from .map_layout import MIN_SEPARATION, PairDistances, apply_pins, lay_out
 from .map_walls import ScannedFloor, WallsError, check_size, load_walls, match_floor, matched_rooms, parse_fml, plain
 from .position import SILENT_SURE, Fix, PositionTracker, Reading, Silent, reading_sigma
+from .position_grid import FloorGrids, Placed, floor_grids
 from .reception import ReceptionLog
 from .rssi_window import scatter_db
 from .util import rssi_to_metres
@@ -108,10 +111,19 @@ FLOOR_MIN_ADVERTS = 10  # devices a proxy must be hearing before its own weakest
 FLOOR_LOWEST, FLOOR_HIGHEST = -100.0, -85.0  # dBm: what a proxy's weakest signal may come out as
 REACH_MIN, REACH_MAX = 1.0, 40.0  # metres: what a proxy's reach for a device may come out as
 RECEPTION_TRIM_EVERY = 60.0  # seconds between clearing old hearings out of the reception log
+GRID_EVERY = 30.0  # seconds between looking whether the scanned floors' grids still match the plan and the pins
+MODEL_EVERY = 600.0  # seconds between working the wall model out afresh from the known places
+GRID_STEP = 0.25  # metres: a proxy that moved on the plan by less than this keeps its floor's grid
 
 
 def proxy_reading(
-    advert: BermudaAdvert, place: tuple[float, float], rise: float, now: float, *, other_floor: bool
+    advert: BermudaAdvert,
+    place: tuple[float, float],
+    rise: float,
+    now: float,
+    *,
+    other_floor: bool,
+    louder_db: float = 0.0,
 ) -> Reading:
     """
     One proxy's reading of a device, as the position solver wants it.
@@ -123,13 +135,19 @@ def proxy_reading(
 
     An advert with a distance and no readings to take a level from (one that was given its distance
     some other way) goes by that distance, with the scatter a reading has when nothing is known of it.
+
+    ``louder_db``: how much louder the device is at 1 m than the setting in use says, where the
+    map knows better (its wall model has its own figure for a device at a known place).
     """
+    proxy = advert.scanner_address
+    louder = 10 ** (louder_db / (10 * cast("float", advert.conf_attenuation))) if louder_db else 1.0
     measured = advert.level_distance(now)
     if measured is None:
-        return Reading(place[0], place[1], cast("float", advert.rssi_distance), rise, other_floor)
+        metres = cast("float", advert.rssi_distance) * louder
+        return Reading(place[0], place[1], metres, rise, other_floor, proxy=proxy)
     metres, level = measured
     sigma = reading_sigma(scatter_db(level), cast("float", advert.conf_attenuation), level.age, metres)
-    return Reading(place[0], place[1], metres, rise, other_floor, sigma)
+    return Reading(place[0], place[1], metres * louder, rise, other_floor, sigma, proxy)
 
 
 class BermudaMapMixin(BermudaMapKnownMixin):
@@ -146,6 +164,8 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         options: dict[str, Any]
         devices: dict[str, BermudaDevice]
         _scanners: set[BermudaDevice]
+
+        config_entry: BermudaConfigEntry
 
         def _require_device(self, value: str) -> BermudaDevice: ...
         def _update_options(self, **changes: Any) -> None: ...
@@ -181,6 +201,11 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         self._reception_trim_next = 0.0
         self._map_floors: dict[str, float] = {}  # proxy address -> the weakest signal (dBm) it still reports
         self._map_floors_next = 0.0
+        self._map_grids = FloorGrids()  # each scanned floor cut into squares, for placing devices on it
+        self._map_grids_of: tuple[Any, Any] | None = None  # what those were worked out from
+        self._map_grids_next = 0.0
+        self._map_model_next = 0.0
+        self._map_grids_busy = False
         self._known_init(hass)
         entry.async_create_background_task(hass, self._map_load(), "Load Bermuda map", eager_start=True)
 
@@ -581,6 +606,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             self._map_draw_plan()
         self._known_sample(now)
         self._reception_note(now)
+        self._map_grids_refresh(now)
         self._map_locate(now)
 
     def _map_heard(self, device: BermudaDevice, now: float) -> list[BermudaAdvert]:
@@ -661,6 +687,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         """What the placed proxies currently measure to a device, as the solver wants it."""
         readings = []
         floor_height = self.map_floor_height()
+        louder = self._map_louder(device)
         for advert in self._map_heard(device, now):
             place = self.map_plan.get(advert.scanner_address)
             if place is None:
@@ -670,8 +697,86 @@ class BermudaMapMixin(BermudaMapKnownMixin):
                 proxy_level is not None and device.floor_level is not None and proxy_level != device.floor_level
             )
             rise = floor_height * abs(proxy_level - device.floor_level) if other_floor else 0.0  # type: ignore[operator]
-            readings.append(proxy_reading(advert, place, rise, now, other_floor=other_floor))
+            readings.append(proxy_reading(advert, place, rise, now, other_floor=other_floor, louder_db=louder))
         return readings
+
+    def _map_louder(self, device: BermudaDevice) -> float:
+        """
+        How many dB louder a device is at 1 m than the setting in use says, by the map's wall model.
+
+        Only for a device on a floor that has a grid, and only when the model has a figure for
+        it (it was put down at known places): 0 otherwise.
+        """
+        model = self._map_grids.model
+        if model is None or device.floor_id not in self._map_grids.grids or device.address not in model.ref_powers:
+            return 0.0
+        return model.ref_powers[device.address] - self._known_ref_power(device.address)
+
+    def _map_grids_refresh(self, now: float) -> None:
+        """
+        Keep a grid of every scanned floor (``position_grid``), for placing the devices on it.
+
+        Cutting a floor into squares and counting the walls from every proxy takes a second or so,
+        so it is done in the background, and only when a plan, a proxy's place or the storey
+        height has changed. The wall model on top of that is quick: it is worked out again when
+        the settings change, and every MODEL_EVERY seconds for what the known places have heard since.
+        """
+        if now < self._map_grids_next or self._map_grids_busy:
+            return
+        self._map_grids_next = now + GRID_EVERY
+        if not self.map_walls or not self.map_plan:
+            self._map_grids, self._map_grids_of = FloorGrids(), None
+            return
+        proxies = sorted(
+            (
+                Placed(
+                    scanner.address,
+                    round(self.map_plan[scanner.address][0] / GRID_STEP) * GRID_STEP,
+                    round(self.map_plan[scanner.address][1] / GRID_STEP) * GRID_STEP,
+                    scanner.floor_id,
+                    scanner.floor_level,
+                )
+                for scanner in self._scanners
+                if scanner.address in self.map_plan
+            ),
+            key=lambda proxy: proxy.key,
+        )
+        height = self.map_floor_height()
+        levels = {}
+        for floor_id in self.map_walls:
+            floor = self.fr.async_get_floor(floor_id)
+            levels[floor_id] = floor.level if floor is not None else None
+        rate = float(self.options.get(CONF_ATTENUATION, DEFAULT_ATTENUATION))
+        offsets = {str(k): float(v) for k, v in (self.options.get(CONF_RSSI_OFFSETS) or {}).items()}
+        typical = float(self.options.get(CONF_REF_POWER) or DEFAULT_REF_POWER)
+        cut_from = (dict(self.map_walls), levels, proxies, height)
+        of = (cut_from, (rate, offsets, typical))
+        same_squares = self._map_grids_of is not None and self._map_grids_of[0] == cut_from
+        if same_squares and self._map_grids_of == of and now < self._map_model_next:
+            return
+        self._map_model_next = now + MODEL_EVERY
+        job = partial(
+            floor_grids,
+            cut_from[0],
+            levels,
+            proxies,
+            self.map_known(),
+            height=height,
+            rate=rate,
+            offsets=offsets,
+            typical=typical,
+            shapes=self._map_grids.shapes if same_squares else None,
+        )
+
+        async def build() -> None:
+            try:
+                self._map_grids = await self.hass.async_add_executor_job(job)
+                self._map_grids_of = of
+            finally:
+                self._map_grids_busy = False
+
+        self._map_grids_busy = True
+        self.config_entry.async_create_background_task(self.hass, build(), "Bermuda map grids")
 
     def _reception_note(self, now: float) -> None:
         """Log which proxies heard which tracked devices this cycle, and now and then each proxy's weakest signal."""
@@ -715,6 +820,8 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         if not heard:
             return []
         ref_power = device.ref_power or self.options.get(CONF_REF_POWER)
+        if ref_power is not None:
+            ref_power += self._map_louder(device)
         attenuation = self.options.get(CONF_ATTENUATION)
         offsets = self.options.get(CONF_RSSI_OFFSETS) or {}
         silent = []
@@ -735,7 +842,9 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             reach = rssi_to_metres(weakest, ref_power, attenuation)
             if reach is None:
                 continue
-            silent.append(Silent(place[0], place[1], min(max(reach, REACH_MIN), REACH_MAX), sure))
+            silent.append(
+                Silent(place[0], place[1], min(max(reach, REACH_MIN), REACH_MAX), sure, proxy=scanner.address)
+            )
         return silent
 
     def _map_locate(self, now: float) -> None:
@@ -758,7 +867,11 @@ class BermudaMapMixin(BermudaMapKnownMixin):
                 break
             self._map_located[device.address] = now
             self._map_trackers[device.address].update(
-                self._map_readings(device, now), now, self._map_silent(device, now)
+                self._map_readings(device, now),
+                now,
+                self._map_silent(device, now),
+                # On a scanned floor every place is weighed, with the walls counted.
+                self._map_grids.grids.get(device.floor_id) if device.floor_id else None,
             )
             if perf_counter() - started > LOCATE_BUDGET:
                 break  # at least one each cycle, however slow the machine
@@ -995,6 +1108,17 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             "floor_height": self.map_floor_height(),
             "walls_floors": len(self.map_walls),
             "walls_problem": self.map_walls_problem,
+            "grid_squares": {str(n): len(shape.xs) for n, shape in enumerate(self._map_grids.shapes.values())},
+            "wall_model": None
+            if (model := self._map_grids.model) is None
+            else {
+                "rate": model.rate,
+                "wall_db": model.wall_db,
+                "floor_db": model.floor_db,
+                "rms": model.rms,
+                "proxies": len(model.offsets),
+                "devices": len(model.ref_powers),
+            },
         }
 
     # --- actions ------------------------------------------------------------

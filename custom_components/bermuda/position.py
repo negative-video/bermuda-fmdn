@@ -63,6 +63,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from .position_grid import Grid
+
 # How far off one distance is, as a ratio (natural log units), when a reading does not say itself:
 # 0.5 is about 6.5 dB at the usual indoor fade rate, i.e. a reading of 4 m most often means 2.4 to 6.6 m.
 RATIO_SIGMA = 0.5
@@ -110,6 +112,7 @@ class Reading:
     other_floor: bool = False  # the proxy is on a different floor from the device
     # How far off this distance may be, as a ratio (natural log units): see ``reading_sigma``.
     sigma: float = RATIO_SIGMA
+    proxy: str = ""  # which proxy (its address): what a ``position_grid.Grid`` knows it by
 
 
 @dataclass(frozen=True)
@@ -122,6 +125,7 @@ class Silent:
     reach: float
     sure: float = SILENT_SURE  # how likely it would have heard the device by now if it were well within reach
     dz: float = 0.0  # height difference between the proxy and the device's floor, metres
+    proxy: str = ""  # which proxy (its address): what a ``position_grid.Grid`` knows it by
 
 
 @dataclass(frozen=True)
@@ -483,18 +487,26 @@ class PositionTracker:
     loudness_sigma: float = SCALE_SIGMA
     loudness_stamp: float = field(default=-math.inf)
 
-    def update(self, readings: Sequence[Reading], now: float, silent: Sequence[Silent] = ()) -> Fix | None:
+    def update(
+        self, readings: Sequence[Reading], now: float, silent: Sequence[Silent] = (), grid: Grid | None = None
+    ) -> Fix | None:
         """
         Fold in this moment's readings (``now`` in monotonic seconds) and return the position.
 
         With no readings the last fix is kept until FORGET_SECONDS have passed, then dropped.
         ``silent``: the proxies that are listening and do not hear the device (see :class:`Silent`).
+
+        ``grid``: the device's floor cut into squares (``position_grid``). With one, every place
+        on the floor is weighed instead of a best point being searched for. A grid that does not
+        know one of the proxies is not used.
         """
         elapsed = now - self.stamp
         if self.fix is not None and elapsed > FORGET_SECONDS:
             self.fix = None
         if not readings:
             return self.fix
+        if grid is not None and not grid.covers(readings):
+            grid = None
         # What was learnt of the device's loudness fades slowly: back towards "as loud as its settings say".
         keep = math.exp(-max(now - self.loudness_stamp, 0.0) / LOUDNESS_SECONDS)
         self.loudness *= keep
@@ -503,7 +515,11 @@ class PositionTracker:
         loudness = (self.loudness, self.loudness_sigma)
         # Where these readings alone put it. With an earlier fix this only shows whether the device
         # has moved, which the silent proxies add nothing to; the fix proper, below, has them.
-        fix = solve_position(readings, silent=() if self.fix is not None else silent, loudness=loudness)
+        look = grid.look(readings, silent=silent, loudness=loudness) if grid is not None else None
+        if look is not None:
+            fix: Fix | None = look.fix(rough=self.fix is not None)
+        else:
+            fix = solve_position(readings, silent=() if self.fix is not None else silent, loudness=loudness)
         if fix is not None and self.fix is not None:
             # Most of the time a device is lying still or in a pocket on a chair, and then the
             # earlier position should count for a lot. Only when the new readings put it clearly
@@ -519,7 +535,10 @@ class PositionTracker:
                 apart = math.hypot(last[0] - self.fix.x, last[1] - self.fix.y)
                 sure = math.sqrt(max(sure**2 - apart**2, CORE_METRES**2))
             reach = math.hypot(sure, speed * max(elapsed, 0.0))
-            fix = solve_position(readings, (*last, reach), other=other, silent=silent, loudness=loudness)
+            if look is not None:
+                fix = look.fix((*last, reach), other)
+            else:
+                fix = solve_position(readings, (*last, reach), other=other, silent=silent, loudness=loudness)
         if fix is not None:
             self.fix, self.stamp = fix, now
             if fix.proxies >= SCALE_MIN_PROXIES:

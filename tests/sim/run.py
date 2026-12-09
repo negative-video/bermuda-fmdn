@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 
 from .pipeline import (
     ARMS,
+    ORACLE,
     PHONE,
     Arm,
     Bermuda,
@@ -54,6 +55,7 @@ class Score:
     inside: list[bool] = field(default_factory=list)
     room: list[bool] = field(default_factory=list)
     two_places: list[bool] = field(default_factory=list)
+    who: list[str] = field(default_factory=list)  # which device each fix was of
     unplaced: int = 0
 
     def add(self, other: Score) -> None:
@@ -61,6 +63,7 @@ class Score:
         self.inside += other.inside
         self.room += other.room
         self.two_places += other.two_places
+        self.who += other.who
         self.unplaced += other.unplaced
 
     def summary(self) -> dict[str, float]:
@@ -116,12 +119,12 @@ def _senders(house: House, rng: random.Random, *, walking: bool, seconds: float)
     return senders
 
 
-_PHONE_POWER: dict[int, float] = {}
+_PHONE_POWER: dict[tuple[int, int], float] = {}
 
 
 def house_phone_power(house: House) -> float:
     """The calibrated phone's real strength in this house (settled when its spots were made)."""
-    return _PHONE_POWER[id(house)]
+    return _PHONE_POWER[(house.seed, len(house.proxies))]
 
 
 def score_batch(
@@ -150,6 +153,7 @@ def score_batch(
                 storey = house.storey(level)
                 score.room.append(storey.room_of(fix.x, fix.y) == storey.room_of(x, y))
                 score.two_places.append(fix.ambiguous)
+                score.who.append(sender.address)
 
         play(house, bermuda, senders, seconds, rng, each_cycle)
     return score
@@ -160,7 +164,7 @@ def score_house(proxies: int, seed: int, arm: Arm, *, quick: bool) -> dict[str, 
     house = make_house(proxies, seed)
     rng = random.Random(f"known-{seed}-{proxies}")
     known = known_places(house, rng, fixed=4, spots=8)
-    _PHONE_POWER[id(house)] = next(k.power for k in known if k.address == PHONE)
+    _PHONE_POWER[(house.seed, len(house.proxies))] = next(k.power for k in known if k.address == PHONE)
     settings = calibrate(house, known, arm, random.Random(f"calibrate-{seed}-{proxies}"))
     scores = {"still": Score(), "walking": Score()}
     rng = random.Random(f"devices-{seed}-{proxies}")
@@ -220,8 +224,8 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=os.cpu_count() or 1, help="processes to run houses in")
     args = parser.parse_args()
     results = {}
-    for arm in ARMS:
-        if args.arm and arm.name not in args.arm:
+    for arm in [*ARMS, ORACLE]:
+        if (args.arm and arm.name not in args.arm) or (arm is ORACLE and not args.arm):
             continue
         started = time.perf_counter()
         results[arm.name] = score_arm(arm, 1 if args.quick else args.seeds, quick=args.quick, workers=args.workers)

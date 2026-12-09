@@ -9,6 +9,10 @@ import pytest
 
 from custom_components.bermuda import map_walls
 from custom_components.bermuda.map_walls import (
+    BESIDE_WALL,
+    Opening,
+    ScannedFloor,
+    Wall,
     WallsError,
     label_point,
     load_walls,
@@ -16,6 +20,8 @@ from custom_components.bermuda.map_walls import (
     matched_rooms,
     parse_fml,
     plain,
+    solid_walls,
+    walls_between,
 )
 
 
@@ -254,3 +260,40 @@ def test_a_scanned_floor_is_paired_by_its_rooms_then_by_its_name():
     assert match_floor(ground, {"Kitchen": None}, {}) is None
 
     assert matched_rooms(ground, ["kitchen", "Hall"]) == (["Kitchen"], ["Lounge"])
+
+
+def test_a_signal_goes_through_walls_and_not_through_their_doors():
+    floor = ScannedFloor(
+        "Ground",
+        (),
+        (
+            Wall(4.0, 0.0, 4.0, 6.0, 0.1),  # between two rooms, with a door and a window in it
+            Wall(4.0, 6.0, 4.0, 0.0, 0.1),  # the same wall, brought along by the other room
+            Wall(0.0, 3.0, 4.0, 3.0, 0.1),
+            Wall(2.0, 2.0, 2.0, 2.0, 0.1),  # no length: not a wall
+        ),
+        (
+            Opening("door", 4.0, 1.0, 4.0, 2.0),
+            Opening("window", 4.0, 5.5, 4.0, 7.0),  # runs past the wall's end
+            Opening("door", 1.0, 3.3, 2.0, 3.3),  # near the other wall, but not in it
+        ),
+    )
+    solid = solid_walls(floor)
+    assert solid == [
+        pytest.approx((4.0, 0.0, 4.0, 1.0)),
+        pytest.approx((4.0, 2.0, 4.0, 5.5)),
+        pytest.approx((0.0, 3.0, 4.0, 3.0)),
+    ]
+    proxy = (1.0, 1.5)
+    assert walls_between(solid, proxy, (7.0, 2.5)) == 1  # through the wall between the rooms
+    assert walls_between(solid, proxy, (7.0, 1.5)) == 0  # through its door
+    assert walls_between(solid, proxy, (3.0, 1.0)) == 0  # the same room
+    assert walls_between(solid, proxy, (1.0, 5.0)) == 1
+    assert walls_between(solid, proxy, (7.0, 5.9)) == 2
+    assert walls_between(solid, (1.0, 5.0), (7.0, 6.5)) == 0  # through the window
+    assert walls_between(solid, (1.0, 5.0), (7.0, 0.5)) == 2
+    assert walls_between(solid, proxy, (-3.0, 3.5)) == 0  # past the end of a wall is not through it
+    # A proxy hanging on a wall is on neither side of it: its pin may be a hand's width off either way.
+    on_the_wall = (4.0 + BESIDE_WALL / 2, 4.0)
+    assert walls_between(solid, on_the_wall, (1.0, 4.0)) == 0
+    assert walls_between(solid, (4.0 + 2 * BESIDE_WALL, 4.0), (1.0, 4.0)) == 1

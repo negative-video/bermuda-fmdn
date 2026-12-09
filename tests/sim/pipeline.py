@@ -37,9 +37,28 @@ from custom_components.bermuda.const import (
     MOBILITY_MOVING,
     UPDATE_INTERVAL,
 )
-from custom_components.bermuda.coordinator_map import FRESH_SECONDS, LOCATE_EVERY, proxy_reading
-from custom_components.bermuda.map_calibrate import MIN_READINGS, Observation, propose
-from custom_components.bermuda.position import RATIO_SIGMA, SCALE_SIGMA, Fix, PositionTracker, Reading
+from custom_components.bermuda.coordinator_map import (
+    FLOOR_DBM,
+    FRESH_SECONDS,
+    LOCATE_EVERY,
+    REACH_MAX,
+    REACH_MIN,
+    SILENT_LEAST,
+    proxy_reading,
+)
+from custom_components.bermuda.map_calibrate import MIN_READINGS, Observation, WallModel, propose, wall_model
+from custom_components.bermuda.position import (
+    RATIO_SIGMA,
+    SCALE_SIGMA,
+    SILENT_SURE,
+    Fix,
+    PositionTracker,
+    Reading,
+    Silent,
+)
+from custom_components.bermuda.position_grid import Grid, Known, Placed, floor_grids
+from custom_components.bermuda.reception import ReceptionLog
+from custom_components.bermuda.util import rssi_to_metres
 
 from .world import FLOOR_HEIGHT, TYPICAL_POWER, House, Proxy
 
@@ -60,13 +79,21 @@ class Arm:
     level: bool = False  # distances from each advert's level over the last seconds, not its smoothed distance
     sigma: bool = False  # each reading says how far off it may be
     loudness: bool = False  # a device's loudness is carried from fix to fix
+    grid: bool = False  # every place on the scanned floor is weighed, instead of a best point searched for
+    walls: bool = False  # ...with the walls on the way counted, by the map's own wall model
+    # Not something Bermuda can do: every wall's real loss is known. It shows how much a wall model
+    # could give at best, to tell a poor model from a poor use of it.
+    oracle: bool = False
 
 
 BASELINE = Arm("baseline")
 LEVEL = Arm("1 level", level=True)
 SIGMA = Arm("2 sigma", level=True, sigma=True)
 LOUDNESS = Arm("3 loudness", level=True, sigma=True, loudness=True)
-ARMS = [BASELINE, LEVEL, SIGMA, LOUDNESS]  # each adds one change to the one before
+GRID = Arm("4a grid", level=True, sigma=True, loudness=True, grid=True)
+WALLS = Arm("4 walls", level=True, sigma=True, loudness=True, grid=True, walls=True)
+ARMS = [BASELINE, LEVEL, SIGMA, LOUDNESS, GRID, WALLS]  # each adds one change to the one before
+ORACLE = Arm("oracle walls", level=True, sigma=True, loudness=True, grid=True, walls=True, oracle=True)
 
 
 @dataclass
@@ -77,6 +104,8 @@ class Settings:
     ref_power: float = DEFAULT_REF_POWER
     offsets: dict[str, float] = field(default_factory=dict)  # proxy -> correction, dB
     powers: dict[str, float] = field(default_factory=dict)  # device -> its own strength at 1 m
+    walls: WallModel | None = None  # the map's own model, with the walls counted
+    known: list[Known] = field(default_factory=list)  # what the settings were worked out from
 
     def options(self) -> dict:
         return {
@@ -180,6 +209,7 @@ class Bermuda:
         self.devices: dict[str, _DeviceStub] = {}
         self.trackers: dict[str, PositionTracker] = {}
         self.located: dict[str, float] = {}
+        self.reception = ReceptionLog()
 
     def device(self, address: str) -> _DeviceStub:
         if address not in self.devices:
@@ -199,8 +229,17 @@ class Bermuda:
     def end_cycle(self) -> None:
         """The end of an update cycle: every advert works out its distance."""
         for device in self.devices.values():
-            for advert in device.adverts.values():
+            for proxy, advert in device.adverts.items():
                 advert.calculate_data()
+                if advert.stamp:
+                    self.reception.note(device.address, proxy, advert.stamp, advert.rssi)
+
+    def louder_db(self, address: str) -> float:
+        """How much louder the map's wall model has a device than the setting in use, when this arm uses one."""
+        model = self.settings.walls
+        if not self.arm.walls or model is None or address not in model.ref_powers:
+            return 0.0
+        return model.ref_powers[address] - (self.devices[address].ref_power or self.settings.ref_power)
 
     def readings(self, address: str, level: int) -> list[Reading]:
         """What the proxies measure to a device, as ``coordinator_map._map_readings`` puts it together."""
@@ -213,11 +252,34 @@ class Bermuda:
             other_floor = proxy.level != level
             rise = FLOOR_HEIGHT * abs(proxy.level - level) if other_floor else 0.0
             if self.arm.level:
-                reading = proxy_reading(advert, (proxy.x, proxy.y), rise, now, other_floor=other_floor)
+                reading = proxy_reading(
+                    advert,
+                    (proxy.x, proxy.y),
+                    rise,
+                    now,
+                    other_floor=other_floor,
+                    louder_db=self.louder_db(address),
+                )
                 readings.append(reading if self.arm.sigma else replace(reading, sigma=RATIO_SIGMA))
             else:
-                readings.append(Reading(proxy.x, proxy.y, advert.rssi_distance, rise, other_floor))
+                readings.append(Reading(proxy.x, proxy.y, advert.rssi_distance, rise, other_floor, proxy=proxy.address))
         return readings
+
+    def silent(self, address: str, level: int, heard: set[str]) -> list[Silent]:
+        """The proxies that listen and do not hear a device, as ``coordinator_map._map_silent`` puts them together."""
+        now = self.clock.now
+        silent = []
+        for proxy in self.house.proxies:
+            if proxy.address in heard or proxy.level != level or not heard:
+                continue
+            sure = min(self.reception.chance_heard(address, proxy.address, now), SILENT_SURE)
+            if sure < SILENT_LEAST:
+                continue
+            power = (self.devices[address].ref_power or self.settings.ref_power) + self.louder_db(address)
+            offset = self.settings.offsets.get(proxy.address, 0.0)
+            reach = rssi_to_metres(FLOOR_DBM + offset, power, self.settings.attenuation)
+            silent.append(Silent(proxy.x, proxy.y, min(max(reach, REACH_MIN), REACH_MAX), sure, proxy=proxy.address))
+        return silent
 
     def locate(self, address: str, level: int) -> Fix | None:
         """The device's position if it is due a new one (as ``_map_locate`` paces it), else the last."""
@@ -227,8 +289,52 @@ class Bermuda:
             self.located[address] = now
             if not self.arm.loudness:  # as it was: each fix works the loudness out afresh
                 tracker.loudness, tracker.loudness_sigma = 0.0, SCALE_SIGMA
-            tracker.update(self.readings(address, level), now)
+            # Built when the first position is asked for: while calibrating there are no settings to build from yet.
+            grid = _grids(self.house, self.settings, self.arm).get(level) if self.arm.grid else None
+            readings = self.readings(address, level)
+            silent = self.silent(address, level, {reading.proxy for reading in readings})
+            tracker.update(readings, now, silent, grid)
         return tracker.fix
+
+
+_GRIDS: dict[tuple[int, int, str], dict[int, Grid]] = {}
+
+
+def _grids(house: House, settings: Settings, arm: Arm) -> dict[int, Grid]:
+    """A grid for each floor of the house, as ``coordinator_map`` builds them (kept: they are the same every batch)."""
+    key = (house.seed, len(house.proxies), arm.name)
+    if key not in _GRIDS:
+        plans = {str(storey.level): storey.plan for storey in house.storeys}
+        proxies = [Placed(proxy.address, proxy.x, proxy.y, str(proxy.level), proxy.level) for proxy in house.proxies]
+        built = floor_grids(
+            plans,
+            {floor: int(floor) for floor in plans},
+            proxies,
+            settings.known if arm.walls and not arm.oracle else [],
+            height=FLOOR_HEIGHT,
+            rate=settings.attenuation,
+            offsets=settings.offsets,
+            typical=settings.ref_power,
+        )
+        if arm.oracle:
+            model = settings.walls
+            for floor, shape in built.shapes.items():
+                for proxy in house.proxies:
+                    shape.walls[proxy.address] = [
+                        house.walls_between(proxy, x, y, int(floor))[0] for x, y in zip(shape.xs, shape.ys, strict=True)
+                    ]
+                built.grids[floor] = Grid(
+                    shape,
+                    rate=settings.attenuation,
+                    open_rate=model.rate,
+                    wall_db=model.wall_db,
+                    floor_db=model.floor_db,
+                    offsets={p: offset - settings.offsets.get(p, 0.0) for p, offset in model.offsets.items()},
+                )
+        else:
+            settings.walls = built.model
+        _GRIDS[key] = {int(floor): grid for floor, grid in built.grids.items()}
+    return _GRIDS[key]
 
 
 def play(
@@ -278,7 +384,7 @@ def play(
 
 
 @dataclass
-class Known:
+class KnownPlace:
     """A device at a known place, for calibrating: a fixed device, or a phone set down on a spot."""
 
     address: str
@@ -289,23 +395,23 @@ class Known:
     level: int
 
 
-def known_places(house: House, rng: random.Random, fixed: int, spots: int) -> list[Known]:
+def known_places(house: House, rng: random.Random, fixed: int, spots: int) -> list[KnownPlace]:
     """Some devices that never move, and one phone set down on several spots."""
     from .world import random_place  # noqa: PLC0415
 
     known = [
-        Known(f"f0:00:00:00:00:{i:02x}", TYPICAL_POWER + rng.gauss(0, 3), 1.0, *random_place(house, rng))
+        KnownPlace(f"f0:00:00:00:00:{i:02x}", TYPICAL_POWER + rng.gauss(0, 3), 1.0, *random_place(house, rng))
         for i in range(fixed)
     ]
     phone_power = TYPICAL_POWER + rng.gauss(0, 3)
-    known += [Known(PHONE, phone_power, 0.5, *random_place(house, rng)) for _ in range(spots)]
+    known += [KnownPlace(PHONE, phone_power, 0.5, *random_place(house, rng)) for _ in range(spots)]
     return known
 
 
 PHONE = "c0:00:00:00:00:01"  # the phone that was set down on the spots: its strength is known afterwards
 
 
-def calibrate(house: House, known: list[Known], arm: Arm, rng: random.Random, seconds: float = 90.0) -> Settings:
+def calibrate(house: House, known: list[KnownPlace], arm: Arm, rng: random.Random, seconds: float = 90.0) -> Settings:
     """
     Listen to each known device where it is, then let ``map_calibrate.propose`` work the settings out.
 
@@ -314,6 +420,7 @@ def calibrate(house: House, known: list[Known], arm: Arm, rng: random.Random, se
     """
     start = Settings()
     observations = []
+    known_readings: list[Known] = []
     with simulated_time() as clock:
         for place in known:
             bermuda = Bermuda(house, start, arm, clock)
@@ -333,15 +440,18 @@ def calibrate(house: House, known: list[Known], arm: Arm, rng: random.Random, se
             for proxy in house.proxies:
                 readings = taken.get(proxy.address, [])
                 if len(readings) >= MIN_READINGS:
-                    observations.append(
-                        Observation(
-                            place.address,
-                            proxy.address,
-                            house.metres(proxy, place.x, place.y, place.level),
-                            statistics.median(readings),
-                            len(readings),
-                        )
+                    seen = Observation(
+                        place.address,
+                        proxy.address,
+                        house.metres(proxy, place.x, place.y, place.level),
+                        statistics.median(readings),
+                        len(readings),
+                        # Only the oracle knows the walls here; Bermuda counts them when it builds its grids.
+                        house.walls_between(proxy, place.x, place.y, place.level)[0] if arm.oracle else 0.0,
+                        abs(proxy.level - place.level),
                     )
+                    observations.append(seen)
+                    known_readings.append(Known(seen, place.x, place.y, str(place.level)))
     proposal = propose(
         observations,
         attenuation=start.attenuation,
@@ -356,4 +466,6 @@ def calibrate(house: House, known: list[Known], arm: Arm, rng: random.Random, se
         ref_power=start.ref_power,
         offsets=dict(proposal.offsets),
         powers=dict(proposal.ref_powers),
+        walls=wall_model(observations, offsets={}, typical=start.ref_power) if arm.oracle else None,
+        known=known_readings,
     )

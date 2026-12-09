@@ -17,6 +17,7 @@ from homeassistant.helpers import floor_registry as fr
 
 from custom_components.bermuda.bermuda_device import BermudaDevice
 from custom_components.bermuda.const import (
+    CONF_ATTENUATION,
     CONF_MAP_BACKGROUND,
     CONF_MAP_FLOOR_BACKGROUNDS,
     CONF_MAP_FLOOR_HEIGHT,
@@ -28,6 +29,8 @@ from custom_components.bermuda.const import (
 from custom_components.bermuda import coordinator_map
 from custom_components.bermuda.coordinator_map import (
     ALIVE_SECONDS,
+    GRID_EVERY,
+    MODEL_EVERY,
     BESIDE_METRES,
     FLOOR_DBM,
     FLOOR_HIGHEST,
@@ -45,7 +48,8 @@ from custom_components.bermuda.position import RATIO_SIGMA
 from custom_components.bermuda.map_walls import MAX_BYTES
 from custom_components.bermuda.position import SILENT_SURE
 from tests.test_map_background import png
-from custom_components.bermuda.map_walls import parse_fml
+from custom_components.bermuda.map_walls import parse_fml, solid_walls, walls_between
+from custom_components.bermuda.position_grid import Grid
 from tests.test_map_walls import _corners, fml_house, fml_text
 
 A, B, C = "11:11:11:11:11:11", "22:22:22:22:22:22", "33:33:33:33:33:33"
@@ -220,6 +224,8 @@ async def test_plan_positions_and_snapshot(hass, coordinator):
         "floor_height": 2.8,
         "walls_floors": 0,
         "walls_problem": None,
+        "grid_squares": {},
+        "wall_model": None,
     }
 
     response = await hass.services.async_call(DOMAIN, "map", {}, blocking=True, return_response=True)
@@ -848,6 +854,109 @@ async def test_a_scanned_floor_plan_is_drawn_on_each_floors_map(hass, setup_berm
     assert await _set_walls(hass, {}) == {"walls": None, "removed": True}
     assert entry.runtime_data.coordinator.map_walls == {}
     assert entry.runtime_data.coordinator.map_walls_setting() is None
+
+
+async def test_devices_on_a_scanned_floor_are_placed_on_its_grid(
+    hass, setup_bermuda_entry, coordinator, plans, home, monkeypatch
+):
+    monkeypatch.setattr(coordinator_map, "LOCATE_BUDGET", 60.0)  # every device is located, however slow the machine
+    await _set_walls(hass, {"path": home})
+    live = setup_bermuda_entry.runtime_data.coordinator
+    main = fr.async_get(hass).async_get_floor("main_floor")
+    pins = {A: (1.0, 1.0), B: (9.0, 1.0), C: (8.0, 5.0)}
+    proxies = [_proxy(live, A, "Kitchen"), _proxy(live, B, "Lounge"), _proxy(live, C, "Hall")]
+    for proxy in proxies:
+        _put_on(proxy, main)
+    live.options[CONF_MAP_PINS] = {address: list(place) for address, place in pins.items()}
+    live._map_draw_plan()
+
+    async def refresh(at: float) -> None:
+        live._map_grids_refresh(at)
+        live._map_grids_refresh(at)  # asked again at once: nothing more happens
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    # Each scanned floor is cut into squares in the background, once there are proxies to count the walls from.
+    now = 5000.0
+    live._map_grids_next = 0.0
+    await refresh(now)
+    assert set(live._map_grids.grids) == {"main_floor", "upstairs"}
+    assert live._map_grids.model is None  # nothing has been put down at a known place yet
+    squares = live.map_diagnostics()["grid_squares"]
+    assert len(squares) == 2
+    assert all(count > 100 for count in squares.values())
+    assert live.map_diagnostics()["wall_model"] is None
+
+    # A device on such a floor is placed by weighing its squares; one on no floor as before.
+    grid = live._map_grids.grids["main_floor"]
+    looks = []
+    monkeypatch.setattr(grid, "look", lambda *args, **kwargs: looks.append(args) or Grid.look(grid, *args, **kwargs))
+    keys, wallet = _device(live, "ec:00:00:00:00:01", "Keys"), _device(live, "ec:00:00:00:00:02", "Wallet")
+    for device in (keys, wallet):
+        for proxy in proxies:
+            _hear(device, proxy, math.hypot(pins[proxy.address][0] - 6.0, pins[proxy.address][1] - 2.0), now)
+    live._map_locate(now)
+    assert looks == []
+    assert math.hypot(live.map_fixes[wallet.address].x - 6.0, live.map_fixes[wallet.address].y - 2.0) < 1.0
+    _put_on(keys, main)
+    live._map_locate(now + 5)
+    assert len(looks) == 1
+    assert math.hypot(live.map_fixes[keys.address].x - 6.0, live.map_fixes[keys.address].y - 2.0) < 1.5
+
+    # A phone put down at known places says what the walls between cost, and how loud the phone is.
+    phone = _device(live, "aa:00:00:00:00:09", "Phone", tracked=False)
+    _put_on(phone, main)
+    solid = solid_walls(live.map_walls["main_floor"])
+    spots = []
+    for number, (x, y) in enumerate([(2, 2), (3, 1), (6, 1), (8, 3), (5, 2), (9, 5), (1, 2.5), (7, 4), (3, 2.5)]):
+        heard = {}
+        for address, place in pins.items():
+            metres = max(math.hypot(x - place[0], y - place[1]), 0.3)
+            heard[address] = (-50.0 - 22.0 * math.log10(metres) - 6.0 * walls_between(solid, place, (x, y)), 20)
+        spots.append(
+            {"id": str(number), "device": phone.address, "x": x, "y": y, "floor_id": "main_floor", "levels": True}
+            | {"heard": heard}
+        )
+    live.map_spots = spots
+    shape = live._map_grids.shapes["main_floor"]
+    await refresh(now + GRID_EVERY + 1)
+    assert live._map_grids.model is None  # nothing changed on the plan: the model is looked at again only now and then
+    await refresh(now + MODEL_EVERY + 1)
+    model = live._map_grids.model
+    assert model.rate == pytest.approx(2.2, abs=0.1)
+    assert 4.0 < model.wall_db < 6.5
+    assert live._map_grids.shapes["main_floor"] is shape  # the squares stand: only the model is new
+    assert live.map_diagnostics()["wall_model"] == {
+        "rate": model.rate,
+        "wall_db": model.wall_db,
+        "floor_db": model.floor_db,
+        "rms": model.rms,
+        "proxies": 3,
+        "devices": 1,
+    }
+    louder = live._map_louder(phone)
+    assert louder == pytest.approx(model.ref_powers[phone.address] - live._known_ref_power(phone.address))
+    assert louder > 2.0  # it was heard at -50 dBm from a metre, louder than devices are taken to be
+    assert live._map_louder(keys) == 0.0  # never put down anywhere: as loud as the settings say
+    _hear(phone, proxies[0], 3.0, now)
+    (reading,) = live._map_readings(phone, now)
+    assert reading.distance == pytest.approx(3.0 * 10 ** (louder / (10 * phone.get_scanner(A).conf_attenuation)))
+    assert reading.proxy == A
+
+    # Other settings: the model is worked out again at once, on the same squares. A pin moved: new squares.
+    live.options[CONF_ATTENUATION] = 2.5
+    at = now + MODEL_EVERY + GRID_EVERY + 2
+    await refresh(at)
+    assert live._map_grids.model is not model
+    assert live._map_grids.shapes["main_floor"] is shape
+    live.options[CONF_MAP_PINS][A] = [1.5, 1.0]
+    live._map_draw_plan()
+    await refresh(at + GRID_EVERY + 1)
+    assert live._map_grids.shapes["main_floor"] is not shape
+    # No scan any more: no grids.
+    live.map_walls = {}
+    await refresh(at + 2 * GRID_EVERY + 2)
+    assert live._map_grids.grids == {}
+    assert live._map_louder(phone) == 0.0
 
 
 async def test_scanned_floors_can_be_paired_and_moved_by_hand(hass, setup_bermuda_entry, coordinator, plans, home):
