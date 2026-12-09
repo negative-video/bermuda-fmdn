@@ -56,7 +56,7 @@ from custom_components.bermuda.map_walls import parse_fml, solid_walls, walls_be
 from custom_components.bermuda.position_grid import Grid
 from tests.test_map_walls import _corners, fml_house, fml_text
 
-A, B, C = "11:11:11:11:11:11", "22:22:22:22:22:22", "33:33:33:33:33:33"
+A, B, C, D = "11:11:11:11:11:11", "22:22:22:22:22:22", "33:33:33:33:33:33", "44:44:44:44:44:44"
 MAP_ENTITY = "image.bermuda_global_map"
 DOWN_ENTITY = "image.bermuda_global_map_downstairs"
 UP_ENTITY = "image.bermuda_global_map_upstairs"
@@ -290,18 +290,53 @@ def _row_with_one_aside(coordinator):
     return (a, b, c), tag, now
 
 
+def _study_listens(coordinator, kitchen, study, now):
+    """The Study hears a beacon as often as the Kitchen does: it is listening, and as well as any."""
+    beacon = _device(coordinator, "ec:00:00:00:00:09", "Beacon")
+    for step in range(40):
+        _hear(beacon, kitchen, 3.0, now - 78.0 + 2.0 * step)
+        _hear(beacon, study, 3.0, now - 78.0 + 2.0 * step)
+        coordinator._reception_note(now - 78.0 + 2.0 * step)
+
+
+async def test_a_guessed_place_is_not_used_once_three_proxies_are_pinned(coordinator):
+    (a, b, c), tag, now = _row_with_one_aside(coordinator)
+    _study_listens(coordinator, a, c, now)
+    hall = _proxy(coordinator, D, "Hall")
+    plan = {A: (0.0, 0.0), B: (4.0, 0.0), C: (2.0, -3.0), D: (9.0, 5.0)}
+    coordinator.map_plan = dict(plan)
+    _hear(tag, hall, 7.0, now)
+
+    def used() -> tuple[set[str], set[str]]:
+        return (
+            {reading.proxy for reading in coordinator._map_readings(tag, now)},
+            {silent.proxy for silent in coordinator._map_silent(tag, now)},
+        )
+
+    # No pins, or too few to go by: every proxy on the plan is used, wherever the distances put it.
+    assert coordinator._map_trusted() == plan
+    assert used() == ({A, B, D}, {C})
+    coordinator.options[CONF_MAP_PINS] = {A: [0.0, 0.0], B: [4.0, 0.0]}
+    assert coordinator._map_trusted() == plan
+    assert used() == ({A, B, D}, {C})
+    # Three pinned: the Hall's place is only a guess, and neither its reading nor its silence is used.
+    coordinator.options[CONF_MAP_PINS] = {A: [0.0, 0.0], B: [4.0, 0.0], C: [2.0, -3.0], "zz": [1.0, 1.0]}
+    assert coordinator._map_trusted() == {A: (0.0, 0.0), B: (4.0, 0.0), C: (2.0, -3.0)}
+    assert used() == ({A, B}, {C})
+    coordinator.options[CONF_MAP_PINS] = {A: [0.0, 0.0], B: [4.0, 0.0], D: [9.0, 5.0]}
+    assert used() == ({A, B, D}, set())
+    # The picture still shows every proxy where the plan has it.
+    assert [proxy["x"] for proxy in coordinator.map_snapshot()["proxies"]] == [0.0, 4.0, 2.0, 9.0]
+    assert [proxy["pinned"] for proxy in coordinator.map_snapshot()["proxies"]] == [True, True, False, True]
+
+
 async def test_a_listening_proxy_that_hears_nothing_says_where_the_device_is_not(coordinator):
     (_a, _b, c), tag, now = _row_with_one_aside(coordinator)
 
     # The Study has reported nothing at all yet, and shows nothing of how well it hears: no opinion.
     assert coordinator.reception.last_report(C) == -math.inf
     assert coordinator._map_silent(tag, now) == []
-    # It hears a beacon as often as the Kitchen does: it is listening, and as well as any.
-    beacon = _device(coordinator, "ec:00:00:00:00:09", "Beacon")
-    for step in range(40):
-        _hear(beacon, _a, 3.0, now - 78.0 + 2.0 * step)
-        _hear(beacon, c, 3.0, now - 78.0 + 2.0 * step)
-        coordinator._reception_note(now - 78.0 + 2.0 * step)
+    _study_listens(coordinator, _a, c, now)
     assert coordinator.reception.last_report(C) == now
 
     # The Study hears nothing of a tag the others hear every 2 s: it is as sure as it gets, and

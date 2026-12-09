@@ -118,6 +118,7 @@ RECEPTION_TRIM_EVERY = 60.0  # seconds between clearing old hearings out of the 
 GRID_EVERY = 30.0  # seconds between looking whether the scanned floors' grids still match the plan and the pins
 MODEL_EVERY = 600.0  # seconds between working the wall model out again from the known places
 GRID_STEP = 0.25  # meters: a proxy that moved on the plan by less than this keeps its floor's grid
+PINS_ENOUGH = 3  # with this many proxies pinned, devices are placed from the pinned ones alone
 
 
 def proxy_reading(
@@ -714,16 +715,31 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         pins = {address: place for address, place in self.map_pins().items() if address in by_address}
         self.map_plan = apply_pins(plan, pins, mirror=bool(self.options.get(CONF_MAP_MIRROR, False)))
 
+    def _map_trusted(self) -> dict[str, tuple[float, float]]:
+        """
+        The proxies a device is placed from, each with its place on the plan.
+
+        A proxy that is not pinned is only where the distances between the proxies make it out to
+        be, which can be meters off and wanders as more are collected. With PINS_ENOUGH proxies
+        pinned there is no need to lean on such a guess: only the pinned ones give readings and
+        count when they hear nothing. With fewer, every proxy on the plan is used, so a home with
+        no pins still has a map. (The picture draws them all either way.)
+        """
+        pins = self.map_pins()
+        pinned = {address: place for address, place in self.map_plan.items() if address in pins}
+        return pinned if len(pinned) >= PINS_ENOUGH else self.map_plan
+
     def _map_readings(self, device: BermudaDevice, now: float) -> list[Reading]:
-        """What the placed proxies currently measure to a device, as the solver wants it."""
+        """What the proxies a device is placed from (``_map_trusted``) measure to it now, as the solver wants it."""
         readings = []
+        places = self._map_trusted()
         floor_height = self.map_floor_height()
         louder = self._map_louder(device)
         steady = self._map_steady(device)
         tracker = self._map_trackers.get(device.address)
         stayed = tracker.stayed(now) if tracker is not None else 0.0
         for advert in self._map_heard(device, now):
-            place = self.map_plan.get(advert.scanner_address)
+            place = places.get(advert.scanner_address)
             if place is None:
                 continue
             proxy_level = advert.scanner_device.floor_level
@@ -889,7 +905,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
 
     def _map_silent(self, device: BermudaDevice, now: float) -> list[Silent]:
         """
-        The placed proxies that are listening and do not hear a device, as the solver wants them.
+        The proxies a device is placed from (``_map_trusted``) that listen and do not hear it, as the solver wants them.
 
         Left out: a proxy that has reported nothing at all, of any device, in the last
         LISTENING_SECONDS (it may be offline, or advertising without scanning), one on
@@ -909,8 +925,9 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         attenuation = self.options.get(CONF_ATTENUATION)
         offsets = self.options.get(CONF_RSSI_OFFSETS) or {}
         silent = []
+        places = self._map_trusted()
         for scanner in self._scanners:
-            place = self.map_plan.get(scanner.address)
+            place = places.get(scanner.address)
             if place is None or scanner.address in heard:
                 continue
             if now - self.reception.last_report(scanner.address) > LISTENING_SECONDS:
