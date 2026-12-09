@@ -1,4 +1,4 @@
-"""Tests for the map position solver (pure maths, no Home Assistant)."""
+"""Tests for the map position solver (pure math, no Home Assistant)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from custom_components.bermuda.position import (
     FORGET_SECONDS,
     LOUDNESS_SECONDS,
     MAX_ERROR,
-    NEW_PLACE_METRES,
+    NEW_PLACE_METERS,
     SILENT_MISFIT_FINE,
     SILENT_MISFIT_MOST,
     SILENT_SURE,
@@ -69,7 +69,7 @@ def test_noisy_distances_stay_within_the_reported_error_most_of_the_time():
         off = math.hypot(fix.x - point[0], fix.y - point[1])
         errors.append(off)
         inside += off <= 2 * fix.error
-    # Typical indoor noise (a factor of ~1.5 either way per proxy): a couple of metres off, and
+    # Typical indoor noise (a factor of ~1.5 either way per proxy): a couple of meters off, and
     # the reported radius is honest about it.
     assert sorted(errors)[trials // 2] < 2.0
     assert inside / trials > 0.85
@@ -239,7 +239,7 @@ def test_tracker_keeps_a_side_it_learned_from_better_placed_proxies():
     first = tracker.update(_readings(truth, anchors=[*row, (5.0, 6.0)]), 0.0)
     assert not first.ambiguous
     assert first.y == pytest.approx(3.0, abs=0.3)
-    # ...and is kept when only the row hears it afterwards.
+    # ...and is kept when only the row hears it afterward.
     for second in range(1, 30):
         fix = tracker.update(_readings(truth, anchors=row), float(second))
     assert not fix.ambiguous
@@ -405,12 +405,12 @@ def test_a_few_db_are_a_ratio_in_distance():
     assert reading_sigma(6.5, 3.0) == pytest.approx(RATIO_SIGMA, abs=0.002)
     assert (
         reading_sigma(6.5, 2.0) > reading_sigma(6.5, 3.0) > reading_sigma(6.5, 4.0)
-    )  # a low fade rate: more metres per dB
+    )  # a low fade rate: more meters per dB
     assert reading_sigma(6.5, 0.0) == reading_sigma(6.5, 1.0)  # no fade rate at all is not believed
     # An old reading is out by however far the device has moved since, which matters most close to a proxy.
-    fresh = reading_sigma(6.5, 3.0, age=0.0, metres=2.0)
-    old_near = reading_sigma(6.5, 3.0, age=6.0, metres=2.0)
-    old_far = reading_sigma(6.5, 3.0, age=6.0, metres=12.0)
+    fresh = reading_sigma(6.5, 3.0, age=0.0, meters=2.0)
+    old_near = reading_sigma(6.5, 3.0, age=6.0, meters=2.0)
+    old_far = reading_sigma(6.5, 3.0, age=6.0, meters=12.0)
     assert old_near == pytest.approx(math.hypot(fresh, DRIFT_SPEED * 6.0 / 2.0))
     assert old_near > old_far > fresh
     assert reading_sigma(6.5, 3.0, age=-1.0) == fresh
@@ -441,7 +441,7 @@ def _quiet(point, anchors=CORNERS, factor=1.3):
 def test_a_fix_says_how_loud_the_device_seems():
     assert solve_position(_readings((4.0, 3.0))).loudness == pytest.approx(0.0, abs=0.02)
     quiet = solve_position(_quiet((4.0, 3.0)))
-    assert 0.1 < quiet.loudness < math.log(1.3)  # quieter than its settings say, held back towards "as they say"
+    assert 0.1 < quiet.loudness < math.log(1.3)  # quieter than its settings say, held back toward "as they say"
     loud = solve_position(_quiet((4.0, 3.0), factor=0.7))
     assert loud.loudness < -0.1
     # What is known already is taken out first, and fewer than three proxies leave it as it was.
@@ -470,28 +470,28 @@ def test_tracker_learns_a_devices_loudness_and_keeps_it_when_few_proxies_hear():
     assert tracker.loudness == pytest.approx(first, abs=0.02)
     assert SCALE_SIGMA / 3 < tracker.loudness_sigma < SCALE_SIGMA
     assert math.hypot(fix.x - truth[0], fix.y - truth[1]) < 0.2
-    assert tracker.elsewhere == (0.0, SCALE_SIGMA)  # nothing learnt anywhere else yet
+    assert tracker.elsewhere == (0.0, SCALE_SIGMA)  # nothing learned anywhere else yet
     # It is carried across the room. The readings there are new evidence, on top of what the first
     # place said: nearer the truth, and surer.
     truth = (2.0, 4.5)
     for second in range(60, 90, 2):
         fix = tracker.update(_quiet(truth), float(second))
     assert tracker.place is not None
-    assert math.hypot(tracker.place[0] - 5.0, tracker.place[1] - 2.0) > NEW_PLACE_METRES
+    assert math.hypot(tracker.place[0] - 5.0, tracker.place[1] - 2.0) > NEW_PLACE_METERS
     assert tracker.elsewhere[0] == pytest.approx(first, abs=0.03)
     assert tracker.elsewhere[1] < SCALE_SIGMA
     assert first < tracker.loudness < math.log(1.3) + 0.02
     assert tracker.loudness_sigma < tracker.elsewhere[1]
     assert math.hypot(fix.x - truth[0], fix.y - truth[1]) < 0.2
-    # Now only two proxies hear it. What was learnt of its loudness is still taken out, and two
+    # Now only two proxies hear it. What was learned of its loudness is still taken out, and two
     # proxies cannot say more about it.
-    learnt = tracker.loudness * math.exp(-4.0 / LOUDNESS_SECONDS)  # four seconds on, it has faded a touch
+    learned = tracker.loudness * math.exp(-4.0 / LOUDNESS_SECONDS)  # four seconds on, it has faded a touch
     fix = tracker.update(_quiet(truth, anchors=CORNERS[:2]), 92.0)
-    assert fix.loudness == pytest.approx(learnt, abs=1e-3)
-    assert tracker.loudness == pytest.approx(learnt, abs=1e-3)
+    assert fix.loudness == pytest.approx(learned, abs=1e-3)
+    assert tracker.loudness == pytest.approx(learned, abs=1e-3)
     assert math.hypot(fix.x - truth[0], fix.y - truth[1]) < 0.3
 
-    # Unheard for a long while, what was learnt fades: the phone may be out of the pocket by now.
+    # Unheard for a long while, what was learned fades: the phone may be out of the pocket by now.
     tracker.update(_readings(truth, anchors=CORNERS[:2]), 92.0 + 4 * LOUDNESS_SECONDS)
     assert abs(tracker.loudness) < 0.05
     assert tracker.loudness_sigma == pytest.approx(SCALE_SIGMA, rel=0.01)

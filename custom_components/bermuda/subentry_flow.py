@@ -160,7 +160,7 @@ class BermudaDeviceSubentryFlow(ConfigSubentryFlow):
         }
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        """Enrol a discovered device that is not yet enrolled."""
+        """Enroll a discovered device that is not yet enrolled."""
         entry = self._get_entry()
         coordinator = entry.runtime_data.coordinator
 

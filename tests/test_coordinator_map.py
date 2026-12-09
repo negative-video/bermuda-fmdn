@@ -32,7 +32,7 @@ from custom_components.bermuda.coordinator_map import (
     ALIVE_SECONDS,
     GRID_EVERY,
     MODEL_EVERY,
-    BESIDE_METRES,
+    BESIDE_METERS,
     FLOOR_DBM,
     FLOOR_HIGHEST,
     FRESH_SECONDS,
@@ -105,13 +105,13 @@ def _put_on(device: BermudaDevice, floor: fr.FloorEntry) -> None:
     device.floor_level = floor.level
 
 
-def _hear(device: BermudaDevice, proxy: BermudaDevice, metres: float, stamp: float) -> None:
-    """Make ``proxy`` measure ``device`` at ``metres``, heard at ``stamp``."""
+def _hear(device: BermudaDevice, proxy: BermudaDevice, meters: float, stamp: float) -> None:
+    """Make ``proxy`` measure ``device`` at ``meters``, heard at ``stamp``."""
     advert = device.get_scanner(proxy.address)
     if advert is None:
         device.process_advertisement(proxy, _ad())
         advert = device.get_scanner(proxy.address)
-    advert.rssi_distance = metres
+    advert.rssi_distance = meters
     advert.stamp = stamp
     # The distance is given here outright: no readings for the map to take a level (and a distance) from.
     advert.window_stamp.clear()
@@ -126,7 +126,7 @@ async def coordinator(hass, setup_bermuda_entry):
     return coordinator
 
 
-def _walk_between(coordinator, proxies, metres, start=1000.0):
+def _walk_between(coordinator, proxies, meters, start=1000.0):
     """A phone set down beside each proxy in turn, long enough for every pair to be believed."""
     phone = _device(coordinator, "aa:00:00:00:00:01", "Phone", tracked=False)
     now = start
@@ -134,7 +134,7 @@ def _walk_between(coordinator, proxies, metres, start=1000.0):
         for _ in range(MIN_SAMPLES):
             now += 3 * SAMPLE_SLOWEST  # long enough apart that each visit counts as new
             for other in proxies:
-                _hear(phone, other, 0.4 if other is beside else metres[frozenset((beside.address, other.address))], now)
+                _hear(phone, other, 0.4 if other is beside else meters[frozenset((beside.address, other.address))], now)
             assert coordinator._map_collect(now)
     return now
 
@@ -143,7 +143,7 @@ async def test_distances_come_from_devices_beside_a_proxy(coordinator):
     a, b = _proxy(coordinator, A, "Kitchen"), _proxy(coordinator, B, "Lounge")
     phone = _device(coordinator, "aa:00:00:00:00:01", "Phone", tracked=False)
 
-    _hear(phone, a, BESIDE_METRES + 1.0, 100.0)
+    _hear(phone, a, BESIDE_METERS + 1.0, 100.0)
     _hear(phone, b, 5.0, 100.0)
     assert not coordinator._map_collect(100.0)  # not beside either proxy: says nothing about them
 
@@ -184,8 +184,8 @@ async def test_old_sample_times_are_forgotten(coordinator):
 
 async def test_plan_positions_and_snapshot(hass, coordinator):
     a, b, c = _proxy(coordinator, A, "Kitchen"), _proxy(coordinator, B, "Lounge"), _proxy(coordinator, C, "Study")
-    metres = {frozenset((A, B)): 4.0, frozenset((A, C)): 3.0, frozenset((B, C)): 5.0}
-    now = _walk_between(coordinator, [a, b, c], metres)
+    meters = {frozenset((A, B)): 4.0, frozenset((A, C)): 3.0, frozenset((B, C)): 5.0}
+    now = _walk_between(coordinator, [a, b, c], meters)
 
     coordinator._map_draw_plan()
     plan = coordinator.map_plan
@@ -214,7 +214,7 @@ async def test_plan_positions_and_snapshot(hass, coordinator):
     assert [proxy["area"] for proxy in snapshot["proxies"]] == ["Kitchen", "Lounge", "Study"]
     assert snapshot["devices"][0]["name"] == "Keys"
     assert snapshot["devices"][0]["slot"] == 0
-    assert {pair["metres"] for pair in snapshot["pairs"]} == {3.0, 4.0, 5.0}
+    assert {pair["meters"] for pair in snapshot["pairs"]} == {3.0, 4.0, 5.0}
     assert coordinator.map_diagnostics() == {
         "proxies_placed": 3,
         "proxies_pinned": 0,
@@ -424,9 +424,9 @@ async def test_no_plan_until_something_is_measured(coordinator):
 
 async def test_floors_are_taken_out_of_distances(coordinator):
     a, b = _proxy(coordinator, A, "Kitchen", level=0), _proxy(coordinator, B, "Bedroom", level=1)
-    assert coordinator._map_pair_metres(a, b) is None
+    assert coordinator._map_pair_meters(a, b) is None
     now = _walk_between(coordinator, [a, b], {frozenset((A, B)): 5.0})
-    assert coordinator._map_pair_metres(a, b) == pytest.approx(math.sqrt(5.0**2 - 2.8**2))
+    assert coordinator._map_pair_meters(a, b) == pytest.approx(math.sqrt(5.0**2 - 2.8**2))
 
     coordinator._map_draw_plan()
     keys = _device(coordinator, "ec:00:00:00:00:01", "Keys")
@@ -517,7 +517,7 @@ async def test_the_height_between_floors_is_a_setting(hass, setup_bermuda_entry,
 
     a, b = _proxy(live, A, "Kitchen", level=0), _proxy(live, B, "Attic", level=2)
     now = _walk_between(live, [a, b], {frozenset((A, B)): 9.0})
-    assert live._map_pair_metres(a, b) == pytest.approx(math.sqrt(9.0**2 - (2 * 3.46) ** 2))
+    assert live._map_pair_meters(a, b) == pytest.approx(math.sqrt(9.0**2 - (2 * 3.46) ** 2))
     live._map_draw_plan()
     keys = _device(live, "ec:00:00:00:00:01", "Keys")
     keys.floor_level = 0
@@ -579,7 +579,7 @@ async def test_refresh_runs_the_whole_cycle_and_saves(hass, coordinator):
     assert keys.address in coordinator.map_fixes
     assert coordinator.map_pairs.count(A, B) == 1
 
-    coordinator._map_ready = False  # an uninitialised coordinator stays inert
+    coordinator._map_ready = False  # an uninitialized coordinator stays inert
     coordinator.map_fixes = {}
     coordinator._refresh_map()
     assert coordinator.map_fixes == {}
@@ -933,8 +933,8 @@ async def test_devices_on_a_scanned_floor_are_placed_on_its_grid(
     for number, (x, y) in enumerate([(2, 2), (3, 1), (6, 1), (8, 3), (5, 2), (9, 5), (1, 2.5), (7, 4), (3, 2.5)]):
         heard = {}
         for address, place in pins.items():
-            metres = max(math.hypot(x - place[0], y - place[1]), 0.3)
-            heard[address] = (-50.0 - 22.0 * math.log10(metres) - 6.0 * walls_between(solid, place, (x, y)), 20)
+            meters = max(math.hypot(x - place[0], y - place[1]), 0.3)
+            heard[address] = (-50.0 - 22.0 * math.log10(meters) - 6.0 * walls_between(solid, place, (x, y)), 20)
         spots.append(
             {"id": str(number), "device": phone.address, "x": x, "y": y, "floor_id": "main_floor", "levels": True}
             | {"heard": heard}
@@ -959,7 +959,7 @@ async def test_devices_on_a_scanned_floor_are_placed_on_its_grid(
     }
     louder = live._map_louder(phone)
     assert louder == pytest.approx(model.ref_powers[phone.address] - live._known_ref_power(phone.address))
-    assert louder > 2.0  # it was heard at -50 dBm from a metre, louder than devices are taken to be
+    assert louder > 2.0  # it was heard at -50 dBm from a meter, louder than devices are taken to be
     assert live._map_louder(keys) == 0.0  # never put down anywhere: as loud as the settings say
     # How far off a level stays is what this home's known places measured, on a floor that has a grid.
     assert live._map_steady(phone) == steady_db(model.unseen_rms) < STEADY_DB
@@ -1014,7 +1014,7 @@ async def test_scanned_floors_can_be_paired_and_moved_by_hand(hass, setup_bermud
     assert live.map_walls["attic"].bounds() == (1.23, -2.0, 5.23, 1.0)
     assert [floor.name for floor in live.map_walls_scan] == ["Ground", "First"]
 
-    # The same file again (more rooms scanned, say): what was settled stays; a floor left out is paired afresh.
+    # The same file again (more rooms scanned, say): what was settled stays; a floor left out is paired again.
     assert placed(await _set_walls(hass, {"path": home})) == [
         ("Ground", "Main Floor", 0.0, 0.0),
         ("First", "Attic", 1.23, -2.0),
@@ -1042,7 +1042,7 @@ async def test_a_scan_that_grew_is_still_drawn_where_it_was(hass, setup_bermuda_
     Path(home).write_text(json.dumps(house))
     assert parse_fml(json.dumps(house))[0].rooms[0].outline[0] == (2.0, 2.0)  # where the kitchen would be drawn
 
-    # Bermuda starting again (nobody imported anything): every wall is where it was, the porch left of and above nought.
+    # Bermuda starting again (nobody imported anything): every wall is where it was, the porch left of and above zero.
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     live = entry.runtime_data.coordinator

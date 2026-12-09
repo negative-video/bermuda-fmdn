@@ -5,7 +5,7 @@ The map picture is an SVG shown through an ``<img>`` tag, and a browser will not
 picture fetch other files, so the floor plan is read once and placed *inside* the SVG (as a
 ``data:`` address). That makes every redraw carry the whole image, hence the size limit.
 
-The user says how wide the image is in real life (metres) and, optionally, where its top-left
+The user says how wide the image is in real life (meters) and, optionally, where its top-left
 corner is on the plan; the height follows from the image's own shape.
 
 No Home Assistant imports: the caller checks that the path may be read.
@@ -20,8 +20,8 @@ from pathlib import Path
 from typing import Any
 
 MAX_BYTES = 1_500_000  # the image rides along with every redraw of the map
-MIN_WIDTH_METRES = 1.0
-MAX_WIDTH_METRES = 500.0
+MIN_WIDTH_METERS = 1.0
+MAX_WIDTH_METERS = 500.0
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PNG_HEADER_BYTES = 24
 JPEG_SIGNATURE = b"\xff\xd8"
@@ -39,9 +39,9 @@ class Background:
     """A floor plan image, placed on the plan."""
 
     href: str  # the image as a data: address
-    x: float  # metres: the plan position of its top-left corner
+    x: float  # meters: the plan position of its top-left corner
     y: float
-    width: float  # metres
+    width: float  # meters
     height: float
 
     def geometry(self) -> dict[str, float]:
@@ -81,9 +81,9 @@ def image_size(data: bytes) -> tuple[str, int, int]:
 
 
 def load_background(path: str | Path, width: float, x: float = 0.0, y: float = 0.0) -> Background:
-    """Read an image file and place it: ``width`` metres wide, top-left corner at ``(x, y)``. Blocking."""
-    if not MIN_WIDTH_METRES <= width <= MAX_WIDTH_METRES:
-        msg = f"The floor plan's width must be between {MIN_WIDTH_METRES:.0f} and {MAX_WIDTH_METRES:.0f} metres."
+    """Read an image file and place it: ``width`` meters wide, top-left corner at ``(x, y)``. Blocking."""
+    if not MIN_WIDTH_METERS <= width <= MAX_WIDTH_METERS:
+        msg = f"The floor plan's width must be between {MIN_WIDTH_METERS:.0f} and {MAX_WIDTH_METERS:.0f} meters."
         raise BackgroundError(msg)
     file = Path(path)
     try:

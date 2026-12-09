@@ -80,7 +80,7 @@ class BermudaFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         cls,
         config_entry: config_entries.ConfigEntry,  # noqa: ARG003
     ) -> dict[str, type[config_entries.ConfigSubentryFlow]]:
-        """Per-scanner calibration and per-device enrolment are managed as config subentries."""
+        """Per-scanner calibration and per-device enrollment are managed as config subentries."""
         return {
             SUBENTRY_TYPE_CALIBRATION: BermudaCalibrationSubentryFlow,
             SUBENTRY_TYPE_DEVICE: BermudaDeviceSubentryFlow,

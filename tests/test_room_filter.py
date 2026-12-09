@@ -114,7 +114,7 @@ def test_an_unheard_gap_spreads_the_belief_through_the_doors():
     assert f.last_update == 160.0
 
 
-def test_proxy_less_room_follows_its_loudest_door_neighbour():
+def test_proxy_less_room_follows_its_loudest_door_neighbor():
     live = {"bed": -80.0, "lr": -82.0, "bath": -81.0, "din": -95.0, "kit": -97.0}
     cands = CANDIDATES | {"hallway"}
     ev = room_evidence(live, AREAS, {"hallway": 0.5}, cands, doors=DOORS)
@@ -332,7 +332,7 @@ def test_usual_loudness_rolls_into_hours_and_forgets_after_a_week():
 
 
 def test_a_proxy_calibrated_from_known_places_is_heard_as_it_should_be():
-    # The kitchen proxy is shut in a cupboard and hears everything about 20 dB too quietly.
+    # The kitchen proxy is shut in a closet and hears everything about 20 dB too quietly.
     by_the_cooker = {"lr": -70.0, "kit": -84.0}
     raw = room_evidence(by_the_cooker, AREAS, {}, CANDIDATES)
     assert raw["living_room"] > raw["kitchen"]  # in raw dBm the kitchen can never win

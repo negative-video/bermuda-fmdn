@@ -1,5 +1,5 @@
 """
-Tests for the guided calibration wizard and its maths.
+Tests for the guided calibration wizard and its math.
 
 The measurement itself (listening to a phone for up to ~60 s) is replaced by canned readings for the
 flow tests, and exercised separately against a fake advert feed with a short listening time.
@@ -22,7 +22,7 @@ from custom_components.bermuda.calibration import (
     is_plausible_attenuation,
     is_stable,
     offset_for,
-    summarise,
+    summarize,
 )
 from custom_components.bermuda.const import CONF_ATTENUATION, CONF_REF_POWER, SUBENTRY_TYPE_CALIBRATION
 from custom_components.bermuda.device_kind import distance_text, where_text
@@ -30,13 +30,13 @@ from custom_components.bermuda.options_calibration import CalibrationFlowMixin
 from tests.test_device_picker import _hear, _scanner, _submit
 
 # ---------------------------------------------------------------------------
-# the maths
+# the math
 # ---------------------------------------------------------------------------
 
 
-def test_summarise_needs_enough_readings_and_uses_the_median():
-    assert summarise([-60.0] * 2) is None
-    result = summarise([-60, -61, -60, -59, -60, -90])  # one wild outlier doesn't drag the median
+def test_summarize_needs_enough_readings_and_uses_the_median():
+    assert summarize([-60.0] * 2) is None
+    result = summarize([-60, -61, -60, -59, -60, -90])  # one wild outlier doesn't drag the median
     assert result == Measurement(-60.0, result.spread, 6)
     assert result.count == 6
 
@@ -68,11 +68,11 @@ def test_offset_lines_the_proxy_up_with_the_reference_and_stays_in_range():
 
 
 @pytest.mark.parametrize(
-    ("metres", "text"),
+    ("meters", "text"),
     [(0.04, "10 cm"), (0.7, "70 cm"), (0.96, "1.0 m"), (3.24, "3.2 m"), (9.96, "10.0 m"), (14.2, "14 m")],
 )
-def test_distance_text_is_human_sized(metres, text):
-    assert distance_text(metres) == text
+def test_distance_text_is_human_sized(meters, text):
+    assert distance_text(meters) == text
 
 
 # ---------------------------------------------------------------------------
@@ -108,8 +108,8 @@ async def test_labels_use_estimated_distance_when_known(hass, setup_bermuda_entr
     scanner = _scanner(coordinator, "11:11:11:11:11:11", "study", "Study")
     device = _hear(coordinator, "AA:BB:CC:DD:EE:50", rssi=-50, scanner=scanner)
     advert = next(iter(device.adverts.values()))
-    for metres, expected in ((0.7, "~70 cm from Study"), (3.2, "~3.2 m from Study"), (14.0, "far from everywhere")):
-        advert.rssi_distance = metres
+    for meters, expected in ((0.7, "~70 cm from Study"), (3.2, "~3.2 m from Study"), (14.0, "far from everywhere")):
+        advert.rssi_distance = meters
         assert where_text(device) == expected
     advert.area_name = None
     advert.rssi_distance = 2.0

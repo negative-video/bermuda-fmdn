@@ -37,9 +37,9 @@ def test_mac_redact():
     assert util.mac_redact("howdy::doody::friend", "PLEASENOE") == "ho::PLEASENOE::nd"
 
 
-def test_rssi_to_metres():
-    assert floor(util.rssi_to_metres(-50, -20, 2)) == 31
-    assert floor(util.rssi_to_metres(-80, -20, 2)) == 1000
+def test_rssi_to_meters():
+    assert floor(util.rssi_to_meters(-50, -20, 2)) == 31
+    assert floor(util.rssi_to_meters(-80, -20, 2)) == 1000
 
 
 def test_clean_charbuf():

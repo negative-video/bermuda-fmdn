@@ -370,7 +370,7 @@ async def test_scanned_floor_plan_from_the_screen(hass, setup_bermuda_entry, coo
     fields = {str(key): key for key in result["data_schema"].schema}
     assert fields["First"].default() == "upstairs"
     assert fields["First: move by x, y"].description == {"suggested_value": "1.5, -2"}
-    assert fields["Ground"].default() == "main_floor"  # a floor that was left out is paired afresh
+    assert fields["Ground"].default() == "main_floor"  # a floor that was left out is paired again
 
     # Emptying the box removes the scanned plan.
     flows, result = await _open_map(hass, entry, "map_walls")

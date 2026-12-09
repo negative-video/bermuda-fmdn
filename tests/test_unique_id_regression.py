@@ -9,7 +9,7 @@ automations break. These tests pin, byte-for-byte:
   ``_range``, ``_range_raw``, ``_area_switch_reason``, ``_area_last_seen``,
   ``_ref_power``) including the per-scanner ``wifi_mac or address`` fallback,
 * the fixed global sensor ids,
-* the base ``BermudaDevice.unique_id`` derivation (normalised MAC, iBeacon
+* the base ``BermudaDevice.unique_id`` derivation (normalized MAC, iBeacon
   ``uuid_major_minor`` and IRK 32-char forms),
 * the ``device_info`` identifiers / connections per device type,
 * the ``translation_key`` ↔ ``unique_id`` 1:1 contract with strings.json,
@@ -249,7 +249,7 @@ def mock_coordinator():
     return coordinator
 
 
-def test_base_unique_id_is_normalised_mac(mock_coordinator):
+def test_base_unique_id_is_normalized_mac(mock_coordinator):
     """A MAC device's unique_id is the lower-cased colon-form address."""
     device = BermudaDevice("AA:BB:CC:DD:EE:FF", mock_coordinator)
     assert device.address == BASE

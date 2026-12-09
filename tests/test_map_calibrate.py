@@ -1,4 +1,4 @@
-"""Tests for calibrating distances from devices at known places (the pure maths)."""
+"""Tests for calibrating distances from devices at known places (the pure math)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from custom_components.bermuda.map_calibrate import (
     MIN_OFFSET,
     MIN_READINGS,
     Observation,
-    metres_from,
+    meters_from,
     propose,
     WallModel,
     wall_model,
@@ -38,9 +38,9 @@ def _house(rate: float = 2.7, noise: float = 0.0, places=PLACES) -> list[Observa
     seen = []
     for device, power, (x, y) in places:
         for proxy, (px, py) in PROXIES.items():
-            metres = math.hypot(x - px, y - py)
-            rssi = power - HEARS[proxy] - 10 * rate * math.log10(metres) + (rng.gauss(0, noise) if noise else 0.0)
-            seen.append(Observation(device, proxy, metres, rssi, 20))
+            meters = math.hypot(x - px, y - py)
+            rssi = power - HEARS[proxy] - 10 * rate * math.log10(meters) + (rng.gauss(0, noise) if noise else 0.0)
+            seen.append(Observation(device, proxy, meters, rssi, 20))
     return seen
 
 
@@ -58,29 +58,29 @@ def test_known_places_give_back_the_homes_real_settings():
     assert found.offsets == pytest.approx(HEARS, abs=0.5)
     assert found.ref_powers == pytest.approx({"tv": -48, "relay": -60, "base": -52, "phone": -58}, abs=1)
     assert found.rms < 0.5
-    assert found.metres_off_after < 0.3 < found.metres_off_before
+    assert found.meters_off_after < 0.3 < found.meters_off_before
     assert len(found.rows) == len(seen)
     assert found.rows[0]["device"] == "tv"
-    assert found.rows[0]["metres"] == pytest.approx(found.rows[0]["after"], abs=0.6)
+    assert found.rows[0]["meters"] == pytest.approx(found.rows[0]["after"], abs=0.6)
 
 
 def test_noisy_readings_still_improve_the_distances():
     seen = _house(noise=2.0)
     found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
     assert found.attenuation == pytest.approx(2.7, abs=0.4)
-    assert found.metres_off_after < found.metres_off_before
+    assert found.meters_off_after < found.meters_off_before
     assert 0.5 < found.rms < 4
 
 
 def test_a_reading_through_a_thick_wall_does_not_spoil_the_rest():
     seen = _house()
     walled = [
-        Observation(o.device, o.proxy, o.metres, o.rssi - (25 if i == 4 else 0), o.count) for i, o in enumerate(seen)
+        Observation(o.device, o.proxy, o.meters, o.rssi - (25 if i == 4 else 0), o.count) for i, o in enumerate(seen)
     ]
     found = propose(walled, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
     assert found.attenuation == pytest.approx(2.7, abs=0.3)
-    assert abs(found.rows[4]["after"] - found.rows[4]["metres"]) > 3  # that one stays wrong: nothing can fix a wall
-    assert found.metres_off_after < 0.8
+    assert abs(found.rows[4]["after"] - found.rows[4]["meters"]) > 3  # that one stays wrong: nothing can fix a wall
+    assert found.meters_off_after < 0.8
 
 
 def test_one_device_heard_by_one_proxy_only_settles_its_own_strength():
@@ -90,23 +90,23 @@ def test_one_device_heard_by_one_proxy_only_settles_its_own_strength():
     assert found.attenuation == 3.0
     assert found.offsets == {"kitchen": 2.0}
     assert found.ref_powers == {"tv": pytest.approx(-43.0, abs=1)}
-    assert found.metres_off_after < 0.5 < found.metres_off_before
+    assert found.meters_off_after < 0.5 < found.meters_off_before
 
 
-def _cupboard() -> list[Observation]:
-    """Two proxies, one of them in a cupboard and 20 dB hard of hearing, and three devices of ordinary strength."""
+def _closet() -> list[Observation]:
+    """Two proxies, one of them in a closet and 20 dB hard of hearing, and three devices of ordinary strength."""
     proxies = {"media": ((5.9, 8.0), 0.0), "kitchen": ((7.1, 5.3), 20.0)}
     devices = {"speaker": (-47.0, (9.3, 0.9)), "relay": (-55.0, (6.4, 4.6)), "tv": (-58.0, (3.8, 3.3))}
     seen = []
     for device, (power, (x, y)) in devices.items():
         for proxy, ((px, py), deaf) in proxies.items():
-            metres = math.hypot(x - px, y - py)
-            seen.append(Observation(device, proxy, metres, power - deaf - 30 * math.log10(metres), 30))
+            meters = math.hypot(x - px, y - py)
+            seen.append(Observation(device, proxy, meters, power - deaf - 30 * math.log10(meters), 30))
     return seen
 
 
-def test_a_proxy_in_a_cupboard_takes_the_whole_correction_not_half_of_it():
-    seen = _cupboard()
+def test_a_proxy_in_a_closet_takes_the_whole_correction_not_half_of_it():
+    seen = _closet()
     found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
     # Splitting 20 dB evenly would call the good proxy 10 dB too keen and every device 10 dB quiet.
     # The devices are of ordinary strength, so the good proxy is the normal one.
@@ -117,16 +117,16 @@ def test_a_proxy_in_a_cupboard_takes_the_whole_correction_not_half_of_it():
 
 
 def test_settings_already_in_use_are_not_moved_again():
-    seen = _cupboard()
+    seen = _closet()
     right = {"speaker": -47.0, "relay": -55.0, "tv": -58.0}
     found = propose(seen, attenuation=3.0, offsets={"media": 0.0, "kitchen": 20.0}, ref_powers=right, typical=-55.0)
     assert found.offsets == pytest.approx({"media": 0.0, "kitchen": 20.0}, abs=0.1)
     assert found.ref_powers == right
-    assert found.metres_off_after == found.metres_off_before < 0.05
+    assert found.meters_off_after == found.meters_off_before < 0.05
 
 
 def test_an_even_split_made_earlier_is_put_right():
-    seen = _cupboard()
+    seen = _closet()
     found = propose(
         seen,
         attenuation=3.0,
@@ -136,14 +136,14 @@ def test_an_even_split_made_earlier_is_put_right():
     )
     assert found.offsets == pytest.approx({"media": 0.0, "kitchen": 20.0}, abs=0.5)
     assert found.ref_powers == pytest.approx({"speaker": -47, "relay": -55, "tv": -58}, abs=1)
-    assert found.metres_off_after == pytest.approx(found.metres_off_before, abs=0.05)  # the same distances
+    assert found.meters_off_after == pytest.approx(found.meters_off_before, abs=0.05)  # the same distances
 
 
 def test_quiet_devices_do_not_make_two_good_proxies_look_deaf():
     # Three weak beacons heard alike by two proxies: the proxies agree, so neither is corrected.
     seen = [
-        Observation(device, proxy, metres, -75.0 - 30 * math.log10(metres), 30)
-        for device, metres in (("a", 2.0), ("b", 4.0), ("c", 6.0))
+        Observation(device, proxy, meters, -75.0 - 30 * math.log10(meters), 30)
+        for device, meters in (("a", 2.0), ("b", 4.0), ("c", 6.0))
         for proxy in ("media", "kitchen")
     ]
     found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
@@ -159,7 +159,7 @@ def test_places_all_alike_in_distance_leave_the_fade_rate_alone():
     found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
     assert not found.attenuation_fitted
     assert found.attenuation == 3.0
-    assert found.metres_off_after < 0.3
+    assert found.meters_off_after < 0.3
 
 
 def test_barely_more_readings_than_unknowns_do_not_settle_the_fade_rate():
@@ -178,9 +178,9 @@ def test_barely_more_readings_than_unknowns_do_not_settle_the_fade_rate():
     assert found.offsets["kitchen"] - found.offsets["media"] == pytest.approx(20.0, abs=3.0)
     # A phone set down in four more places is enough to go on.
     more = [
-        Observation("phone", proxy, metres, -58.0 - hears - 27 * math.log10(metres), 12)
+        Observation("phone", proxy, meters, -58.0 - hears - 27 * math.log10(meters), 12)
         for place in ((1.0, 6.0), (2.5, 2.0), (7.0, 9.0), (3.0, 12.0))
-        for proxy, metres, hears in (("kitchen", place[0], 20.0), ("media", place[1], 0.0))
+        for proxy, meters, hears in (("kitchen", place[0], 20.0), ("media", place[1], 0.0))
     ]
     assert propose(
         seen + more, attenuation=3.0, offsets={}, ref_powers=_now(seen + more), typical=-55.0
@@ -190,7 +190,7 @@ def test_barely_more_readings_than_unknowns_do_not_settle_the_fade_rate():
 def test_a_fade_rate_that_follows_the_readings_better_but_gives_worse_distances_is_not_taken():
     # Four fixed devices and a phone set down in seven places, heard by four proxies, as read in a real home.
     # A fade rate of 2.1 fits these a little more closely in dB (4.5 against 4.9) and puts the middle
-    # distance 0.4 m further off than the 3.0 in use: at a low rate every dB of wander is more metres.
+    # distance 0.4 m further off than the 3.0 in use: at a low rate every dB of wander is more meters.
     heard = {
         "speaker": [(4.89, -83), (8.01, -76), (7.86, -71), (13.38, -95)],
         "relay": [(0.93, -89), (4.15, -81), (3.43, -75), (8.86, -99)],
@@ -208,9 +208,9 @@ def test_a_fade_rate_that_follows_the_readings_better_but_gives_worse_distances_
     }  # fmt: skip
     proxies = ("kitchen", "bath", "media", "bedroom")
     seen = [
-        Observation(device, proxies[i % 4], metres, rssi, 30)
+        Observation(device, proxies[i % 4], meters, rssi, 30)
         for device, readings in heard.items()
-        for i, (metres, rssi) in enumerate(readings)
+        for i, (meters, rssi) in enumerate(readings)
     ]
     found = propose(
         seen,
@@ -222,7 +222,7 @@ def test_a_fade_rate_that_follows_the_readings_better_but_gives_worse_distances_
     assert not found.attenuation_fitted
     assert found.attenuation == 3.0
     # The settings in use already fit these places about as well as any: nothing here moves far.
-    assert abs(found.metres_off_after - found.metres_off_before) < 0.2
+    assert abs(found.meters_off_after - found.meters_off_before) < 0.2
     assert all(abs(found.offsets[proxy] - now) < 4 for proxy, now in (("media", -6.9), ("kitchen", 11.6)))
 
 
@@ -260,22 +260,22 @@ def test_right_beside_a_proxy_counts_as_a_hand_away():
 
 
 def test_the_distance_bermuda_gives_a_reading():
-    assert metres_from(-55.0, -55.0, 0.0, 3.0) == pytest.approx(1.0)
-    assert metres_from(-85.0, -55.0, 0.0, 3.0) == pytest.approx(10.0)
-    assert metres_from(-85.0, -55.0, 30.0, 3.0) == pytest.approx(1.0)
+    assert meters_from(-55.0, -55.0, 0.0, 3.0) == pytest.approx(1.0)
+    assert meters_from(-85.0, -55.0, 0.0, 3.0) == pytest.approx(10.0)
+    assert meters_from(-85.0, -55.0, 30.0, 3.0) == pytest.approx(1.0)
 
 
 def _walled(wall_db: float = 6.0, floor_db: float = 10.0, rate: float = 2.2, noise: float = 0.0) -> list[Observation]:
-    """What three proxies hear in a home where every wall and every storey between costs so many dB."""
+    """What three proxies hear in a home where every wall and every story between costs so many dB."""
     rng = random.Random(7)
     seen = []
     for number, (device, power) in enumerate([("tv", -50.0), ("relay", -60.0), ("phone", -57.0)] * 4):
         for proxy, hears in HEARS.items():
-            metres = rng.uniform(1.0, 12.0)
+            meters = rng.uniform(1.0, 12.0)
             walls, floors = float(rng.randrange(4)), rng.randrange(2)
-            rssi = power - hears - 10 * rate * math.log10(metres) - wall_db * walls - floor_db * floors
+            rssi = power - hears - 10 * rate * math.log10(meters) - wall_db * walls - floor_db * floors
             seen.append(
-                Observation(device, proxy, metres, rssi + (rng.gauss(0, noise) if noise else 0.0), 20, walls, floors)
+                Observation(device, proxy, meters, rssi + (rng.gauss(0, noise) if noise else 0.0), 20, walls, floors)
             )
         if number == 0:
             seen.append(
@@ -284,7 +284,7 @@ def _walled(wall_db: float = 6.0, floor_db: float = 10.0, rate: float = 2.2, noi
     return seen
 
 
-def test_walls_and_storeys_get_their_own_loss():
+def test_walls_and_stories_get_their_own_loss():
     found = wall_model(_walled(), offsets={}, typical=-57.0)
     assert isinstance(found, WallModel)
     assert found.rate == pytest.approx(2.2, abs=0.05)
@@ -311,8 +311,8 @@ def test_a_wall_model_stays_within_what_walls_can_be():
     assert odd.wall_db == 0.0
     thick = wall_model(_walled(wall_db=20.0, floor_db=40.0), offsets={}, typical=-57.0)
     assert (thick.wall_db, thick.floor_db) == (12.0, 25.0)
-    # With no wall and no storey between anything, there is nothing to tell their loss from: what homes usually have.
-    open_plan = [Observation(o.device, o.proxy, o.metres, o.rssi, o.count) for o in _house(rate=2.2)]
+    # With no wall and no story between anything, there is nothing to tell their loss from: what homes usually have.
+    open_plan = [Observation(o.device, o.proxy, o.meters, o.rssi, o.count) for o in _house(rate=2.2)]
     found = wall_model(open_plan * 3, offsets={}, typical=-55.0)
     assert (found.wall_db, found.floor_db) == (4.0, 8.0)
 

@@ -17,14 +17,14 @@ from .util import mac_explode_formats
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
-# Generic fallback: redact the centre octets of any remaining xx:xx:xx:xx:xx:xx
+# Generic fallback: redact the center octets of any remaining xx:xx:xx:xx:xx:xx
 # (with :, _ or - separators) that the substitution table did not catch.
 REDACT_GENERIC_RE = re.compile(r"(?P<start>[0-9A-Fa-f]{2})[:_-]([0-9A-Fa-f]{2}[:_-]){4}(?P<end>[0-9A-Fa-f]{2})")
 REDACT_GENERIC_SUB = r"\g<start>:xx:xx:xx:xx:\g<end>"
 
 # Second fallback: a bare 32-hex run (an IRK key or an iBeacon UUID) carries no
 # separators and so slips past REDACT_GENERIC_RE. An IRK is cryptographically
-# sensitive — it permanently de-anonymises a device across every MAC rotation — so
+# sensitive — it permanently de-anonymizes a device across every MAC rotation — so
 # mask any standalone 32-hex run, keeping only the first 4 chars for correlation.
 REDACT_HEX32_RE = re.compile(r"(?<![0-9A-Fa-f])(?P<start>[0-9A-Fa-f]{4})[0-9A-Fa-f]{28}(?![0-9A-Fa-f])")
 REDACT_HEX32_SUB = r"\g<start>::redacted_hex32::"
@@ -105,7 +105,7 @@ def update_redaction_list(
             else:
                 # Don't know what it is.
                 redactions[address] = f"OTHER_{i}_{address}"
-        # Names live on the device object regardless of how its address was labelled,
+        # Names live on the device object regardless of how its address was labeled,
         # so register them on every pass (not just when the address is new).
         i = _register_device_names(device, redactions, i)
 

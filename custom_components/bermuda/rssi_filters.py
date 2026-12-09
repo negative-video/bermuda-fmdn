@@ -2,7 +2,7 @@
 Pure RSSI filtering helpers for Bermuda.
 
 Extracted from ``BermudaAdvert`` so the robust outlier-clamping and EMA
-smoothing maths can be unit-tested in isolation. These functions are pure:
+smoothing math can be unit-tested in isolation. These functions are pure:
 samples and history in, filtered values out, no side effects on the advert
 object (history mutation stays with the advert).
 

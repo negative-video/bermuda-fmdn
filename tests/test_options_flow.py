@@ -1,4 +1,4 @@
-"""Behaviour tests for Bermuda config flow and options flow.
+"""Behavior tests for Bermuda config flow and options flow.
 
 These exercise the *real* flow API (via the conftest fixtures) so we cover
 ``custom_components/bermuda/config_flow.py`` end-to-end rather than poking at
@@ -161,7 +161,7 @@ async def test_options_globalopts_schema_rejects_out_of_range(
     """The globalopts schema rejects zero/negative values and out-of-range ref_power.
 
     These bounds stop a user from setting attenuation=0 (division by zero in
-    rssi_to_metres) or smoothing/interval/velocity<=0 (which break the smoothing
+    rssi_to_meters) or smoothing/interval/velocity<=0 (which break the smoothing
     and timing loops).
     """
     result = await hass.config_entries.options.async_init(setup_bermuda_entry.entry_id)
@@ -358,18 +358,18 @@ async def test_get_options_translation_suppresses_format_errors(
 
 
 # --------------------------------------------------------------------------- #
-# Options flow: enrol_private                                                 #
+# Options flow: enroll_private                                                 #
 # --------------------------------------------------------------------------- #
 
 
-async def test_options_enrol_private_shows_form_with_expected_schema(
+async def test_options_enroll_private_shows_form_with_expected_schema(
     hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry
 ):
-    """The enrol_private step (first render) shows the IRK/name form."""
+    """The enroll_private step (first render) shows the IRK/name form."""
     result = await hass.config_entries.options.async_init(setup_bermuda_entry.entry_id)
-    result = await goto_setting(hass, result, "enrol_private")
+    result = await goto_setting(hass, result, "enroll_private")
     assert result["type"] == FlowResultType.FORM
-    assert result["step_id"] == "enrol_private"
+    assert result["step_id"] == "enroll_private"
     schema = result["data_schema"].schema
     schema_keys = {str(k.schema): k for k in schema}
     assert {CONF_IRK, CONF_NAME} <= set(schema_keys)
@@ -377,32 +377,32 @@ async def test_options_enrol_private_shows_form_with_expected_schema(
     assert schema_keys[CONF_NAME].__class__.__name__ == "Optional"
 
 
-async def test_options_enrol_private_success_creates_entry(hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry):
-    """A successful enrolment refreshes the coordinator and persists options."""
+async def test_options_enroll_private_success_creates_entry(hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry):
+    """A successful enrollment refreshes the coordinator and persists options."""
     result = await hass.config_entries.options.async_init(setup_bermuda_entry.entry_id)
-    result = await goto_setting(hass, result, "enrol_private")
-    assert result["step_id"] == "enrol_private"
+    result = await goto_setting(hass, result, "enroll_private")
+    assert result["step_id"] == "enroll_private"
 
     with patch(
-        "custom_components.bermuda.options_flow.async_enrol_private_device",
+        "custom_components.bermuda.options_flow.async_enroll_private_device",
         AsyncMock(return_value=""),
-    ) as mock_enrol:
+    ) as mock_enroll:
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
             user_input={CONF_IRK: "0123456789abcdef0123456789abcdef", CONF_NAME: "My Phone"},
         )
-    mock_enrol.assert_awaited_once()
+    mock_enroll.assert_awaited_once()
     assert result["type"] == FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
 
 
-async def test_options_enrol_private_irk_error_reshows_form(hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry):
+async def test_options_enroll_private_irk_error_reshows_form(hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry):
     """An invalid-IRK error re-shows the form with the error keyed under CONF_IRK."""
     result = await hass.config_entries.options.async_init(setup_bermuda_entry.entry_id)
-    result = await goto_setting(hass, result, "enrol_private")
+    result = await goto_setting(hass, result, "enroll_private")
 
     with patch(
-        "custom_components.bermuda.options_flow.async_enrol_private_device",
+        "custom_components.bermuda.options_flow.async_enroll_private_device",
         AsyncMock(return_value="irk_not_valid"),
     ):
         result = await hass.config_entries.options.async_configure(
@@ -411,19 +411,19 @@ async def test_options_enrol_private_irk_error_reshows_form(hass: HomeAssistant,
         )
 
     assert result["type"] == FlowResultType.FORM
-    assert result["step_id"] == "enrol_private"
+    assert result["step_id"] == "enroll_private"
     assert result["errors"] == {CONF_IRK: "irk_not_valid"}
 
 
-async def test_options_enrol_private_bluetooth_unavailable_error_is_base(
+async def test_options_enroll_private_bluetooth_unavailable_error_is_base(
     hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry
 ):
     """A bluetooth-not-available error is keyed under 'base' instead of CONF_IRK."""
     result = await hass.config_entries.options.async_init(setup_bermuda_entry.entry_id)
-    result = await goto_setting(hass, result, "enrol_private")
+    result = await goto_setting(hass, result, "enroll_private")
 
     with patch(
-        "custom_components.bermuda.options_flow.async_enrol_private_device",
+        "custom_components.bermuda.options_flow.async_enroll_private_device",
         AsyncMock(return_value="bluetooth_not_available"),
     ):
         result = await hass.config_entries.options.async_configure(
@@ -432,5 +432,5 @@ async def test_options_enrol_private_bluetooth_unavailable_error_is_base(
         )
 
     assert result["type"] == FlowResultType.FORM
-    assert result["step_id"] == "enrol_private"
+    assert result["step_id"] == "enroll_private"
     assert result["errors"] == {"base": "bluetooth_not_available"}

@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
 
 class BermudaScannerDeviceMixin:
-    """Scanner-device behaviour, mixed into BermudaDevice."""
+    """Scanner-device behavior, mixed into BermudaDevice."""
 
     if TYPE_CHECKING:
         # Attributes/methods provided by BermudaDevice, the concrete class this
@@ -103,7 +103,7 @@ class BermudaScannerDeviceMixin:
             return
 
         # If we don't already have a self._hascanner, then this must be our
-        # first initialisation. Otherwise we're just updating with a (potentially) new
+        # first initialization. Otherwise we're just updating with a (potentially) new
         # hascanner.
         _first_init = self._hascanner is None
 
@@ -209,7 +209,7 @@ class BermudaScannerDeviceMixin:
 
         # We found the device entry and have created our scannerdevice,
         # now update any fields that might be new from the device reg.
-        # First clear the existing to make prioritising the bt/mac matches
+        # First clear the existing to make prioritizing the bt/mac matches
         # easier (feel free to refactor, bear in mind we prefer bt first)
         _area_id = None
 
@@ -363,7 +363,7 @@ class BermudaScannerDeviceMixin:
             self.last_seen = scannerstamp
         elif self.last_seen - scannerstamp > 0.8:  # For some reason small future-offsets are common.
             _LOGGER.debug(
-                "Scanner stamp for %s went backwards %.2fs. new %f < last %f",
+                "Scanner stamp for %s went backward %.2fs. new %f < last %f",
                 self.name,
                 self.last_seen - scannerstamp,
                 scannerstamp,

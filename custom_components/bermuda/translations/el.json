@@ -222,7 +222,7 @@
         "description": "Ορίστε μια εικονική απόσταση (μέτρα) ανά οντότητα — μικρότερη νικά το BLE πιο εύκολα. Ομαδοποιημένα ανά περιοχή:\n\n{area_summary}",
         "title": "Εικονική απόσταση ανά οντότητα"
       },
-      "enrol_private": {
+      "enroll_private": {
         "data": {
           "irk": "IRK",
           "name": "Όνομα (προαιρετικό)"
@@ -282,7 +282,7 @@
         "description": "Το Bermuda βλέπει επί του παρόντος:\n- {device_counter_active} ενεργή στις {device_counter_devices} συσκευές Bluetooth.\n- {scanner_counter_active} ενεργή στις {scanner_counter_scanners} συσκευές ανιχνευτή Bluetooth.\n\n{status}",
         "menu_options": {
           "area_entities": "Οντότητες παρουσίας περιοχής",
-          "enrol_private": "Καταχώρηση ιδιωτικής συσκευής (IRK)",
+          "enroll_private": "Καταχώρηση ιδιωτικής συσκευής (IRK)",
           "globalopts": "Γενικές επιλογές",
           "scan": "Σάρωση για νέες συσκευές",
           "selectdevices": "Επιλογή συσκευών προς παρακολούθηση"
@@ -371,7 +371,7 @@
       },
       "name": "Εξαγωγή Συσκευών"
     },
-    "enrol_private_device": {
+    "enroll_private_device": {
       "description": "Παρακολουθήστε μια συσκευή απορρήτου (iPhone, Apple Watch, …) μέσω του IRK της. Παραδίδει το κλειδί στην ενσωμάτωση Private BLE Device του Home Assistant, η οποία επιλύει την εναλλασσόμενη MAC· το Bermuda την παρακολουθεί έπειτα αυτόματα. Η συσκευή πρέπει να είναι κοντά και να εκπέμπει για να γίνει αποδεκτό το κλειδί.",
       "fields": {
         "irk": {

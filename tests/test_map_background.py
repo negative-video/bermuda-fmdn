@@ -83,7 +83,7 @@ def test_loading_says_what_is_wrong(tmp_path):
     small = tmp_path / "small.png"
     small.write_bytes(png(10, 10))
     for width in (0.0, -3.0, 5000.0):
-        with pytest.raises(BackgroundError, match="between 1 and 500 metres"):
+        with pytest.raises(BackgroundError, match="between 1 and 500 meters"):
             load_background(small, width)
     text = tmp_path / "notes.txt"
     text.write_text("not a picture")

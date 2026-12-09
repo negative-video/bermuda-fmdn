@@ -61,8 +61,8 @@ SERVICE_DUMP_DEVICES_SCHEMA = vol.Schema(
     }
 )
 
-SERVICE_ENROL_PRIVATE_DEVICE = "enrol_private_device"
-SERVICE_ENROL_PRIVATE_DEVICE_SCHEMA = vol.Schema(
+SERVICE_ENROLL_PRIVATE_DEVICE = "enroll_private_device"
+SERVICE_ENROLL_PRIVATE_DEVICE_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_IRK): cv.string,
         vol.Optional(CONF_NAME, default=""): cv.string,
@@ -85,11 +85,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         entry = cast("BermudaConfigEntry", loaded_entries[0])
         return await entry.runtime_data.coordinator.service_dump_devices(call)
 
-    async def async_enrol_private(call: ServiceCall) -> None:
+    async def async_enroll_private(call: ServiceCall) -> None:
         """Create a private_ble_device entry from an IRK so Bermuda tracks it."""
-        from .private_enrol import async_enrol_private_device  # noqa: PLC0415
+        from .private_enroll import async_enroll_private_device  # noqa: PLC0415
 
-        error = await async_enrol_private_device(hass, call.data[CONF_IRK], call.data.get(CONF_NAME, ""))
+        error = await async_enroll_private_device(hass, call.data[CONF_IRK], call.data.get(CONF_NAME, ""))
         if error:
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key=error)
 
@@ -102,9 +102,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     )
     hass.services.async_register(
         DOMAIN,
-        SERVICE_ENROL_PRIVATE_DEVICE,
-        async_enrol_private,
-        SERVICE_ENROL_PRIVATE_DEVICE_SCHEMA,
+        SERVICE_ENROLL_PRIVATE_DEVICE,
+        async_enroll_private,
+        SERVICE_ENROLL_PRIVATE_DEVICE_SCHEMA,
     )
     return True
 

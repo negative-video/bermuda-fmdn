@@ -1,5 +1,5 @@
 """
-Enrol a privacy device (iPhone, Apple Watch, …) by its IRK.
+Enroll a privacy device (iPhone, Apple Watch, …) by its IRK.
 
 Bermuda cannot pair the way ESPresense's firmware does: its scanners are HA
 Bluetooth proxies, which only *listen*. The Home Assistant native equivalent is
@@ -8,8 +8,8 @@ Resolving Key (IRK) and it resolves the rotating MAC. Bermuda then tracks that
 private-BLE metadevice automatically.
 
 This module is the thin front-end that turns an IRK into a private_ble_device
-config entry, shared by the options flow ("Enrol a private device") and the
-``bermuda.enrol_private_device`` service.
+config entry, shared by the options flow ("Enroll a private device") and the
+``bermuda.enroll_private_device`` service.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ def parse_irk(irk: str) -> bytes | None:
     return raw if len(raw) == 16 else None
 
 
-async def async_enrol_private_device(hass: HomeAssistant, irk: str, name: str = "") -> str:
+async def async_enroll_private_device(hass: HomeAssistant, irk: str, name: str = "") -> str:
     """
     Create a private_ble_device entry for ``irk`` so Bermuda tracks it.
 

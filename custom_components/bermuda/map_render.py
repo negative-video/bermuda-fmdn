@@ -3,19 +3,19 @@ The map as a picture: the coordinator's map snapshot drawn as an SVG.
 
 Proxies are neutral squares (filled when pinned by the user, hollow when placed automatically),
 joined by the proxy-to-proxy distances the plan was drawn from (unless a floor plan is shown). Each tracked device is a
-coloured dot inside a circle showing how far off its position may be, with its name, that error
-and its room written beside it, so nothing depends on telling colours apart. A device keeps its
-colour for as long as Bermuda runs; past the eighth colour, devices are drawn in grey.
+colored dot inside a circle showing how far off its position may be, with its name, that error
+and its room written beside it, so nothing depends on telling colors apart. A device keeps its
+color for as long as Bermuda runs; past the eighth color, devices are drawn in gray.
 
 x runs to the right and y runs *down* the picture, the same way pixel positions run on a floor
-plan image. The metre marks along the top and left edges are there to read coordinates off, for
+plan image. The meter marks along the top and left edges are there to read coordinates off, for
 pinning proxies.
 
-With a floor plan image behind it, the picture always uses its light colours (floor plans are
+With a floor plan image behind it, the picture always uses its light colors (floor plans are
 drawn on white) and is framed around the whole image.
 
-A scanned floor plan (the snapshot's ``walls``: rooms, walls, doors and windows in metres, see
-``map_walls``) is drawn as lines in the picture's own colours, so it works in light and dark, with
+A scanned floor plan (the snapshot's ``walls``: rooms, walls, doors and windows in meters, see
+``map_walls``) is drawn as lines in the picture's own colors, so it works in light and dark, with
 each room's name in it unless a proxy there already says it.
 
 A snapshot of one floor (it carries the floor's name as ``floor``) is drawn with that name in the
@@ -37,24 +37,24 @@ if TYPE_CHECKING:
 WIDTH = 800.0  # px
 MIN_HEIGHT = 420.0
 MAX_HEIGHT = 1000.0
-MARGIN_METRES = 1.0  # room left around everything drawn
-IMAGE_MARGIN_METRES = 0.3  # ...and around a floor plan image, which brings its own margins
-MIN_SPAN_METRES = 6.0  # never zoom in closer than this
+MARGIN_METERS = 1.0  # room left around everything drawn
+IMAGE_MARGIN_METERS = 0.3  # ...and around a floor plan image, which brings its own margins
+MIN_SPAN_METERS = 6.0  # never zoom in closer than this
 ERROR_IN_VIEW = 3.0  # m: an error circle makes room for itself up to this radius
 PAD = 28.0  # px kept clear at the picture's edges
 FOOTER = 44.0  # px kept for the scale bar and the key
 NOTE_ROW = 20.0  # px more when there is something to tell the user
 LABEL_ROW = 34.0  # px a device label is moved by when it would sit on top of another
-LINE_METRES = 0.3  # proxies all within this of one straight line count as "in a line"
+LINE_METERS = 0.3  # proxies all within this of one straight line count as "in a line"
 PINS_FOR_SHAPE = 3
 FLIP_LABEL_AT = 0.72  # labels right of this share of the width are written to the left first
-SERIES = 8  # colours available; later devices are grey
+SERIES = 8  # colors available; later devices are gray
 IMAGE_OPACITY = 0.7  # the floor plan is drawn faint, so what is on it stands out
-TICK_GAP = 34.0  # px: metre marks closer together than this are thinned out
+TICK_GAP = 34.0  # px: meter marks closer together than this are thinned out
 OTHER_FLOOR_OPACITY = 0.45  # a proxy on another floor, on one floor's map
 MIN_WALL = 2.0  # px: a wall is never drawn thinner than this
 
-# A validated colour-blind-safe order (light surface, dark surface). Text never wears these.
+# A validated color-blind-safe order (light surface, dark surface). Text never wears these.
 _LIGHT = """
 .bg{fill:#ffffff}.grid{stroke:#e7e7e7}.axis{stroke:#c2c2c2}.ink{fill:#191919}.ink2{fill:#666666}
 .proxy{fill:#191919;stroke:#ffffff}.proxy-auto{fill:#ffffff;stroke:#191919}.ring{stroke:#ffffff}
@@ -78,14 +78,14 @@ _STYLE = _LIGHT + _DARK
 
 
 def _grid_step(span: float) -> float:
-    """Metres between grid lines: 1 m in a normal home, coarser when the plan is large."""
+    """Meters between grid lines: 1 m in a normal home, coarser when the plan is large."""
     for step, limit in ((1.0, 20.0), (2.0, 40.0), (5.0, 100.0)):
         if span <= limit:
             return step
     return 10.0
 
 
-def _metres(value: float) -> str:
+def _meters(value: float) -> str:
     return f"{value:.1f} m"
 
 
@@ -94,7 +94,7 @@ def _empty(snapshot: dict[str, Any]) -> str:
     proxies = len(snapshot.get("proxies", ()))
     floor = snapshot.get("floor")
     possible = proxies * (proxies - 1) // 2
-    measured = sum(1 for pair in snapshot.get("pairs", ()) if pair.get("metres") is not None)
+    measured = sum(1 for pair in snapshot.get("pairs", ()) if pair.get("meters") is not None)
     if proxies == 0:
         lines = ["No Bluetooth proxies found yet."]
     else:
@@ -125,9 +125,9 @@ def _in_a_line(points: list[tuple[float, float]]) -> bool:
         key=lambda pair: math.hypot(pair[1][0] - pair[0][0], pair[1][1] - pair[0][1]),
     )
     length = math.hypot(bx - ax, by - ay)
-    if length < LINE_METRES:
+    if length < LINE_METERS:
         return True
-    return all(abs((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / length <= LINE_METRES for x, y in points)
+    return all(abs((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / length <= LINE_METERS for x, y in points)
 
 
 def _overlaps(box: tuple[float, float, float, float], others: list[tuple[float, float, float, float]]) -> bool:
@@ -265,26 +265,26 @@ def render_svg(snapshot: dict[str, Any], background_href: str | None = None) -> 
     footer = FOOTER + (NOTE_ROW if notes else 0.0)
 
     # --- what has to fit ----------------------------------------------------
-    xs = [p["x"] + side * MARGIN_METRES for p in placed for side in (-1, 1)]
-    ys = [p["y"] + side * MARGIN_METRES for p in placed for side in (-1, 1)]
+    xs = [p["x"] + side * MARGIN_METERS for p in placed for side in (-1, 1)]
+    ys = [p["y"] + side * MARGIN_METERS for p in placed for side in (-1, 1)]
     for device in devices:
-        reach = min(device["error"], ERROR_IN_VIEW) + MARGIN_METRES
+        reach = min(device["error"], ERROR_IN_VIEW) + MARGIN_METERS
         xs += [device["x"] - reach, device["x"] + reach]
         ys += [device["y"] - reach, device["y"] + reach]
     if image:
-        xs += [image["x"] - IMAGE_MARGIN_METRES, image["x"] + image["width"] + IMAGE_MARGIN_METRES]
-        ys += [image["y"] - IMAGE_MARGIN_METRES, image["y"] + image["height"] + IMAGE_MARGIN_METRES]
+        xs += [image["x"] - IMAGE_MARGIN_METERS, image["x"] + image["width"] + IMAGE_MARGIN_METERS]
+        ys += [image["y"] - IMAGE_MARGIN_METERS, image["y"] + image["height"] + IMAGE_MARGIN_METERS]
     if walls:
-        xs += [walls["bounds"][0] - IMAGE_MARGIN_METRES, walls["bounds"][2] + IMAGE_MARGIN_METRES]
-        ys += [walls["bounds"][1] - IMAGE_MARGIN_METRES, walls["bounds"][3] + IMAGE_MARGIN_METRES]
-    span_x = max(max(xs) - min(xs), MIN_SPAN_METRES)
-    span_y = max(max(ys) - min(ys), MIN_SPAN_METRES)
+        xs += [walls["bounds"][0] - IMAGE_MARGIN_METERS, walls["bounds"][2] + IMAGE_MARGIN_METERS]
+        ys += [walls["bounds"][1] - IMAGE_MARGIN_METERS, walls["bounds"][3] + IMAGE_MARGIN_METERS]
+    span_x = max(max(xs) - min(xs), MIN_SPAN_METERS)
+    span_y = max(max(ys) - min(ys), MIN_SPAN_METERS)
     mid_x, mid_y = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
 
     inner_width = WIDTH - 2 * PAD
     height = min(max(inner_width * span_y / span_x + 2 * PAD + footer, MIN_HEIGHT), MAX_HEIGHT)
     inner_height = height - 2 * PAD - footer
-    scale = min(inner_width / span_x, inner_height / span_y)  # px per metre
+    scale = min(inner_width / span_x, inner_height / span_y)  # px per meter
     plot_bottom = height - footer
 
     def px(x: float, y: float) -> tuple[float, float]:
@@ -297,7 +297,7 @@ def render_svg(snapshot: dict[str, Any], background_href: str | None = None) -> 
             f'height="{height:.0f}" role="img" aria-label="Bermuda map{which}: '
             f'{len(placed)} proxies, {len(devices)} devices">'
         ),
-        # A floor plan is drawn on white: over one, the picture keeps its light colours.
+        # A floor plan is drawn on white: over one, the picture keeps its light colors.
         f"<style>{_LIGHT if image else _STYLE}</style>",
         f'<defs><clipPath id="plot"><rect width="{WIDTH:.0f}" height="{plot_bottom:.1f}" rx="12"/></clipPath></defs>',
         '<rect class="bg" width="100%" height="100%" rx="12"/>',
@@ -313,7 +313,7 @@ def render_svg(snapshot: dict[str, Any], background_href: str | None = None) -> 
     if walls:
         out += _draw_rooms(walls, px, clear=bool(image))
 
-    # --- grid (recessive), with metre marks along the top and left edges ------
+    # --- grid (recessive), with meter marks along the top and left edges ------
     step = _grid_step(max(span_x, span_y))
     left, right = mid_x - WIDTH / 2 / scale, mid_x + WIDTH / 2 / scale
     top, bottom = mid_y - (PAD + inner_height / 2) / scale, mid_y + (inner_height / 2 + PAD) / scale
@@ -342,7 +342,7 @@ def render_svg(snapshot: dict[str, Any], background_href: str | None = None) -> 
     # (Left out over a floor plan, where they would only be lines across the rooms.)
     for pair in () if image or walls else snapshot.get("pairs", ()):
         a, b = where.get(pair.get("a_address")), where.get(pair.get("b_address"))
-        if a is None or b is None or pair.get("metres") is None:
+        if a is None or b is None or pair.get("meters") is None:
             continue
         out.append(
             f'<line class="axis" x1="{a[0]:.1f}" y1="{a[1]:.1f}" x2="{b[0]:.1f}" y2="{b[1]:.1f}" '
@@ -363,7 +363,7 @@ def render_svg(snapshot: dict[str, Any], background_href: str | None = None) -> 
         )
 
     # --- proxies ------------------------------------------------------------
-    # Boxes no device label may cover: the metre marks, then each proxy and its name.
+    # Boxes no device label may cover: the meter marks, then each proxy and its name.
     taken: list[tuple[float, float, float, float]] = [(0, 0, WIDTH, 13), (0, 0, 24, plot_bottom)]
     if floor:
         title = str(floor)
@@ -396,7 +396,7 @@ def render_svg(snapshot: dict[str, Any], background_href: str | None = None) -> 
     for device, cx, cy, slot in spots:
         name = str(device.get("name") or device["address"])
         # a device the user put at its place is there, not "within" anything
-        detail = "fixed in place" if device.get("placed") else f"within {_metres(device['error'])}"
+        detail = "fixed in place" if device.get("placed") else f"within {_meters(device['error'])}"
         if device.get("area"):
             detail += f" · {device['area']}"
         tx, row, anchor = _place_label(cx, cy, max(len(name) * 7.6, len(detail) * 6.0) + 4, taken, plot_bottom)

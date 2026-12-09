@@ -15,7 +15,7 @@ Design notes
   different transmitters radiate differently, so a spot calibrated with your
   keys is only ever matched against your keys. This keeps matching accurate and
   matches the "where are my keys" mental model.
-- The maths in this module is deliberately free of Home Assistant imports so it
+- The math in this module is deliberately free of Home Assistant imports so it
   can be unit-tested in isolation. The only HA touch-point is
   :class:`FingerprintStore`, which persists data via HA's ``Store`` helper and
   imports it lazily so that the rest of the module remains importable without a
@@ -43,7 +43,7 @@ STORAGE_KEY = "bermuda_locations"
 SAVE_DELAY = 10  # seconds to debounce writes to disk
 
 # Matcher tuning defaults ----------------------------------------------------
-# All distances are in metres, matching Bermuda's smoothed ``rssi_distance``.
+# All distances are in meters, matching Bermuda's smoothed ``rssi_distance``.
 DEFAULT_ACCEPT_DISTANCE = 2.5  # at/below this weighted error, a match is solid
 DEFAULT_REJECT_DISTANCE = 5.0  # at/above this weighted error, reject outright
 DEFAULT_MIN_MARGIN = 0.4  # best must beat runner-up by this to be "confident"
@@ -81,7 +81,7 @@ class Fingerprint:
     updated: float = field(default_factory=time.time)
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialise to a JSON-friendly dict for the Store."""
+        """Serialize to a JSON-friendly dict for the Store."""
         return {
             "id": self.id,
             "name": self.name,
@@ -239,7 +239,7 @@ class FingerprintMatcher:
         Compare live raw RSSI with each place, ignoring how loud the device is.
 
         Same idea as room learning: one fitted offset absorbs the device's transmit power and only the
-        differences between proxies are compared, so a place is recognised by its *pattern*, not by
+        differences between proxies are compared, so a place is recognized by its *pattern*, not by
         distances (which depend on the distance calibration). A place with no usable overlap scores as
         rejected. Returns ``None`` when there is nothing to go on.
 
@@ -346,7 +346,7 @@ class FingerprintStore:
         self._by_device = index
 
     def _data_to_save(self) -> dict[str, Any]:
-        """Build the JSON-serialisable payload for the Store."""
+        """Build the JSON-serializable payload for the Store."""
         return {"fingerprints": [fp.to_dict() for fp in self._items.values()]}
 
     def _schedule_save(self) -> None:

@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermuda-fmdn)) numbers its own releases
-from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
+from 0.1. The sections from 0.14.3 downward are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
 ## [0.7.5] (2026-12-08)
@@ -37,7 +37,7 @@ which the fork was taken from.
 - **A device its proxies hear only now and then is placed by all of them again.** A reading counted for less
   the longer ago it was taken, as if the device had been walking away ever since, and most of all at the proxy
   nearest to it. A thermometer that every proxy hears about every ten seconds had all its readings taken for
-  stale nearly all the time; the proxy half a metre from it counted for next to nothing, and the far ones drew
+  stale nearly all the time; the proxy half a meter from it counted for next to nothing, and the far ones drew
   it 3 m off. A reading's age is now counted from the moment the device was last heard by any proxy: readings
   taken together agree with each other however long ago that was. A proxy that missed the last advert the
   others heard still counts for less, as before. The position's error grows a little with the time since the
@@ -56,7 +56,7 @@ which the fork was taken from.
   seconds, and each fix took its own last answer as something already known, so the device came out a little
   quieter, and so a little further away, every time. On the same real house a relay 1 m from a proxy was drawn
   3 m from it within a minute. Readings now count as new evidence of a device's loudness only once it has
-  moved (2 m or more); at one place they count once, however often they come round. What was learnt, there
+  moved (2 m or more); at one place they count once, however often they come round. What was learned, there
   too, is still what is used when fewer than three proxies hear the device.
 
   Replayed on the house's 11 known places, each fixed again and again for five minutes from the readings taken
@@ -76,7 +76,7 @@ that every place on a floor is weighed.
 
 - **A proxy between two hearings is no longer taken to be silent.** A thermometer that every proxy hears about
   every ten seconds goes unheard for a quarter of a minute all the time. After 15 seconds its proxies stopped
-  counting as hearing it and began to count as *not* hearing it, the one half a metre away included, and the
+  counting as hearing it and began to count as *not* hearing it, the one half a meter away included, and the
   thermometer was drawn up to 4.6 m from where it stands. A proxy's silence now counts only once it has heard
   nothing of the device for three times as long as it usually goes between two hearings of it.
 - **A proxy whose floor Bermuda does not know no longer says where a device is not.** Its silence was used as
@@ -86,16 +86,16 @@ that every place on a floor is weighed.
 
 ## [0.7.1] (2026-12-08)
 
-0.7.0 was tried on a real house the day it came out: two storeys, five pinned proxies, and eleven known places
+0.7.0 was tried on a real house the day it came out: two stories, five pinned proxies, and eleven known places
 (four fixed devices and a phone put down at seven spots). Each place was left out in turn, the map was taught
 from the other ten, and the device was then placed from what the proxies had heard of it there.
 
 ### Fixed
 
-- **On a scanned floor, a device near the edge of the home was drawn metres towards the middle.** 0.7.0 took a
+- **On a scanned floor, a device near the edge of the home was drawn meters toward the middle.** 0.7.0 took a
   proxy's level to be off by about 8 dB however long it listened, a cautious guess for any home. With so loose a
   figure no place on the floor is ruled out firmly, and the middle of everything left over is the middle of the
-  home: a speaker in a corner of the kitchen was drawn 4 m inwards, and the typical miss over the eleven places
+  home: a speaker in a corner of the kitchen was drawn 4 m inward, and the typical miss over the eleven places
   was 2.1 m, where 0.6.10 had 1.4 m. A home with known places has that figure measured: how far the map's wall
   model is off at a place it was not taught from (5.4 dB in this house). The map now uses it wherever it has a
   wall model, never less than 3 dB and never more than the guess. Over the same eleven places: typical miss
@@ -107,7 +107,7 @@ from the other ten, and the device was then placed from what the proxies had hea
 - The gains listed under 0.7.0 are from a simulated house and did not show up at that size. On the real one,
   with this fix, the new map is about as accurate as 0.6.10 in the typical case, better in the worst cases and
   at saying which room, and its circles are honest far more often. Before the fix it was worse.
-- Walls cost much less there than the usual figure: 0.8 dB a wall and about 4.5 dB a storey, against the 4 dB
+- Walls cost much less there than the usual figure: 0.8 dB a wall and about 4.5 dB a story, against the 4 dB
   and 8 dB Bermuda starts from. Eleven places are few, and other homes will differ.
 - In the simulated house the measured figure does slightly worse than the guess (typical miss 2.5 m against
   2.4 m with three proxies, 1.7 m against 1.6 m with six). The real house was taken over the made-up one.
@@ -116,13 +116,13 @@ from the other ten, and the device was then placed from what the proxies had hea
 
 All of this is about where the map puts a device. Rooms, the distance sensors and the settings you have are
 untouched, there are no new entities, and nothing new is written to the recorder. The figures are from a
-simulated two-storey house (a made-up radio, not a measured home), so read them as "which way and roughly how
+simulated two-story house (a made-up radio, not a measured home), so read them as "which way and roughly how
 much", not as a promise.
 
 ### Changed
 
 - **On a scanned floor plan, the walls now count.** Until now the walls from a room-scanning app were only drawn.
-  A wall between a device and a proxy weakens the signal as a few more metres of open room would, so a device
+  A wall between a device and a proxy weakens the signal as a few more meters of open room would, so a device
   behind two walls was placed too far away. A device on a scanned floor is now placed by weighing every spot on
   that floor against what each proxy hears, with the walls on the straight line to each proxy counted in (doors
   and windows do not count; a floor between counts too). It no longer depends on a lucky starting point, and two
@@ -134,10 +134,10 @@ much", not as a promise.
   themselves add the last part, mostly where there are many proxies. A floor without a scan is placed as before.
   - Bermuda takes a device on a scanned floor to be on that floor or within 2 m of it. One that is really down
     the garden is drawn at the edge of the scan, with a circle that does not reach it.
-- **Known places teach the map what your walls cost.** How many dB one wall and one storey take is worked out
+- **Known places teach the map what your walls cost.** How many dB one wall and one story take is worked out
   from the devices you put at [known places](README.md#known-places) on a scanned floor, and kept near usual
-  figures (about 4 dB a wall, 8 dB a storey) so a handful of spots cannot run off with it. What the proxies hear
-  at each known place beyond that (a fridge in the way, a proxy behind a cupboard) also corrects the map around
+  figures (about 4 dB a wall, 8 dB a story) so a handful of spots cannot run off with it. What the proxies hear
+  at each known place beyond that (a fridge in the way, a proxy behind a closet) also corrects the map around
   that place, less and less with distance. Spots spread through the rooms, some of them behind a wall from the
   nearest proxy, help most. Until there are enough, the walls are left out and only the shape of the home is
   used. These figures are the map's own: **Distances from known places** shows and changes what it always did.
@@ -150,7 +150,7 @@ much", not as a promise.
     If you take up a new suggestion from **Distances from known places**, expect the distance sensors to read
     somewhat farther than before (roughly a sixth). Spots you made earlier are kept and adjusted.
 - **Each proxy counts for as much as its reading is worth.** A proxy that heard a device ten times in the last
-  few seconds says more than one that heard it once a quarter of a minute ago, and a few dB mean more metres far
+  few seconds says more than one that heard it once a quarter of a minute ago, and a few dB mean more meters far
   away than close by. Every reading now comes with how far off it may be, and the position leans on the good
   ones. Positions barely move; the circle around a device is what improves: with six proxies the device was
   really inside its circle 73 % of the time instead of 53 % (standing still), and 55 % instead of 38 % (walking).
@@ -163,7 +163,7 @@ much", not as a promise.
 
 - **Diagnostics say what the map learned.** The diagnostics download now has, under the map, how many squares
   each scanned floor was cut into and the wall figures in use (fade rate in the open, dB per wall, dB per
-  storey, how well they fit). They are in the download only: no entity and no attribute carries them.
+  story, how well they fit). They are in the download only: no entity and no attribute carries them.
 ## [0.6.10] (2026-12-08)
 
 ### Changed
@@ -246,7 +246,7 @@ much", not as a promise.
 ### Fixed
 
 - **A phone enrolled by its key shows up at once.** Bermuda only looked for phones set up with Private BLE Device
-  when it started, so a phone enrolled while it was running (from **Enrol a phone by key**, the action, or Home
+  when it started, so a phone enrolled while it was running (from **Enroll a phone by key**, the action, or Home
   Assistant's own screen) did not appear until Bermuda was reloaded. Renaming such a phone's device is noticed the
   same way.
 
@@ -272,7 +272,7 @@ much", not as a promise.
 ### Fixed
 
 - **The map page no longer asks for a calibration again right after one was saved.** Saving starts Bermuda again,
-  it listens to the fixed devices afresh, and the first few readings wander by several dB, enough to look like
+  it listens to the fixed devices again, and the first few readings wander by several dB, enough to look like
   different settings were wanted. The page now waits until every known place has 30 readings and a setting
   differs by 4 dB or more before it says anything.
 - Saving settings no longer logs three "Intent ... is being overwritten" warnings each time Bermuda starts again.
@@ -291,13 +291,13 @@ much", not as a promise.
 ### Fixed
 
 - **A room whose proxy hears poorly could never win.** The room estimate compares rooms by raw signal, on
-  purpose, so a proxy shut in a cupboard (20 dB down on everything) lost its room to the next one even with the
+  purpose, so a proxy shut in a closet (20 dB down on everything) lost its room to the next one even with the
   device right beside it, and calibrating did not help. Proxies whose correction was worked out from devices at
   known places on the map now count with that correction when rooms are compared. Corrections from the guided
   calibration by hand are still left out, as before.
 - **Calibration from known places no longer splits a correction evenly between proxies.** Only the difference
   between proxies can be measured; the rest was shared out so that the corrections averaged zero, which called a
-  good proxy 10 dB too keen when its neighbour was 20 dB hard of hearing, and made every device without its own
+  good proxy 10 dB too keen when its neighbor was 20 dB hard of hearing, and made every device without its own
   strength read too far away from it. Now the proxy in the middle is taken as hearing normally, and between two
   proxies the one that leaves the placed devices at an ordinary strength. Settings saved the old way are put
   right by pressing **Use these settings** once more; the top of the map page's list says when there is such a
@@ -322,12 +322,12 @@ much", not as a promise.
 
 * **A map page to drag the proxies into place.** **Bermuda Map** in the sidebar shows each floor's scanned plan to
   scale, with the located devices on it, live. Drag a proxy from the list onto the plan to pin it where it really
-  is, drag it again or type its metres to adjust, unpin it to hand it back to Bermuda. **Line up floors** draws
+  is, drag it again or type its meters to adjust, unpin it to hand it back to Bermuda. **Line up floors** draws
   the floor below in outline so that a scanned floor can be dragged over it; the proxies pinned on that floor move
   along. Drops are saved at once and the map entities follow without Bermuda restarting. Anyone can look; only an
   administrator can move things. The page is one plain JavaScript file, with no build step and no libraries.
-* **A grid true to the scan's scale** on that page: a line every metre with half metres between, rulers along the
-  top and left edges and a scale bar, in metres or feet (it starts out as Home Assistant's unit system).
+* **A grid true to the scan's scale** on that page: a line every meter with half meters between, rulers along the
+  top and left edges and a scale bar, in meters or feet (it starts out as Home Assistant's unit system).
 * **Devices at known places calibrate the distances.** Drag a tracked device onto the plan where it really is. *It
   stays here* (a TV, a relay, a base station) draws it there on every map and collects what the pinned proxies hear
   of it; *It is here now* (a phone you have just set down) listens for 40 seconds, keeps the spot, and teaches the
@@ -405,9 +405,9 @@ much", not as a promise.
   image, or `bermuda.set_map_background`) and the map is drawn on it.
 * **Configure → Map**: see what has been measured, pin proxies by typing `x, y` for each, mirror the plan, add a
   floor plan, and forget distances after moving a proxy, all without writing YAML.
-* Metre marks along the top and left edges of the map picture, to read places off when pinning.
-* Proxies are labelled with their floor when the plan spans more than one.
-* `bermuda.where_is` includes the device's position on the map (`position`: x, y and error, in metres).
+* Meter marks along the top and left edges of the map picture, to read places off when pinning.
+* Proxies are labeled with their floor when the plan spans more than one.
+* `bermuda.where_is` includes the device's position on the map (`position`: x, y and error, in meters).
 
 ### Changed
 
@@ -448,7 +448,7 @@ much", not as a promise.
 * Google Find Hub tags followed as one device across address changes (needs GoogleFindMy-HA).
 * The room estimate: every proxy at once, evidence built up over time, doors between rooms, rooms without a
   proxy, door sensors, empty-room evidence from presence sensors, each device's usual loudness per room.
-* Room learning for the whole house, with named spots and a Repairs prompt for poorly recognised devices.
+* Room learning for the whole house, with named spots and a Repairs prompt for poorly recognized devices.
 * Places (micro-locations) matched for every tracked device.
 * Guided distance calibration, and the reworked device picker (add, hide by kind, identify).
 
@@ -491,7 +491,7 @@ much", not as a promise.
 
 ### Features
 
-* recognise BLE item-trackers by signature + scan refresh button ([#88](https://github.com/foXaCe/bermuda/issues/88)) ([de5d5d4](https://github.com/foXaCe/bermuda/commit/de5d5d4f13de1673d024ea3e0be4197f56bfa28b))
+* recognize BLE item-trackers by signature + scan refresh button ([#88](https://github.com/foXaCe/bermuda/issues/88)) ([de5d5d4](https://github.com/foXaCe/bermuda/commit/de5d5d4f13de1673d024ea3e0be4197f56bfa28b))
 
 ## [0.12.0](https://github.com/foXaCe/bermuda/compare/v0.11.1...v0.12.0) (2026-07-05)
 
@@ -506,7 +506,7 @@ much", not as a promise.
 ### Bug Fixes
 
 * **ci:** build and attach the HACS zip asset from the release-please run ([c6d6828](https://github.com/foXaCe/bermuda/commit/c6d6828fa110cdef12ae169eb85ccee24b8fa445))
-* debounce weak-signal 'Unknown' area and localise it ([#82](https://github.com/foXaCe/bermuda/issues/82)) ([d96107a](https://github.com/foXaCe/bermuda/commit/d96107a1421c65a22e523706c6de2a2e67908aae))
+* debounce weak-signal 'Unknown' area and localize it ([#82](https://github.com/foXaCe/bermuda/issues/82)) ([d96107a](https://github.com/foXaCe/bermuda/commit/d96107a1421c65a22e523706c6de2a2e67908aae))
 
 ## [0.11.0](https://github.com/foXaCe/bermuda/compare/v0.10.0...v0.11.0) (2026-07-02)
 
@@ -544,8 +544,8 @@ much", not as a promise.
 - A centralized logging filter now masks any standalone 32-hex secret (e.g. a full IRK) in *every* log record — a safety net behind the targeted truncations above (ported from philbert/ble-trilateration)
 
 ### Added
-- **Enrol a private device by IRK.** A guided front-end to Home Assistant's `private_ble_device` integration so an iPhone, Apple Watch or other privacy device can be tracked by its Identity Resolving Key — exposed both as an options-menu step (**Configure → Enrol a private device (IRK)**, with an in-form guide on extracting the IRK from the iOS Keychain "Remote IRK" field or Android `bt_config.conf`) and a `bermuda.enrol_private_device` service (`irk` + optional `name`). The pasted key (hex or iOS base64) is validated and handed to `private_ble_device`, which stays the single source of truth for the 16-byte / in-range checks; Bermuda then tracks the resulting metadevice automatically. This is the architecturally honest analogue of ESPresense's pairing-based enrolment: Bermuda's Bluetooth proxies are passive scanners and cannot bond to harvest an IRK the way ESPresense firmware does, so the HA-native path (resolve a known IRK) is used instead. New `private_enrol.py`.
-- **ESPresense-style device tracking.** Every device now carries a `category` fingerprint (iBeacon / IRK / vendor — Apple, Garmin, Samsung, Google, Amazfit, Microsoft / named / random / public), so you can **track whole categories at once** ("track all iBeacons", "track all named devices") via a multi-select in the device step, plus an **exclusion denylist** — instead of ticking each address (a device is tracked if explicitly selected *or* its category is selected, *and* it is not excluded). Per-device **enrolment** is a new config subentry: pick a discovered device and give it its own name, reference power (rssi@1m) and away timeout — the subentry is authoritative at startup (the per-device `ref_power` number entity stays for live, in-session tweaks), the name slots into `make_name` below an explicit Home Assistant rename, and the timeout overrides the global one per device. New `BermudaDevice.category` + curated `VENDOR_CATEGORIES`; `CONF_TRACK_CATEGORIES` / `CONF_EXCLUDE_DEVICES`; a `device` config subentry flow. Inspired by ESPresense.
+- **Enroll a private device by IRK.** A guided front-end to Home Assistant's `private_ble_device` integration so an iPhone, Apple Watch or other privacy device can be tracked by its Identity Resolving Key — exposed both as an options-menu step (**Configure → Enroll a private device (IRK)**, with an in-form guide on extracting the IRK from the iOS Keychain "Remote IRK" field or Android `bt_config.conf`) and a `bermuda.enroll_private_device` service (`irk` + optional `name`). The pasted key (hex or iOS base64) is validated and handed to `private_ble_device`, which stays the single source of truth for the 16-byte / in-range checks; Bermuda then tracks the resulting metadevice automatically. This is the architecturally honest analogue of ESPresense's pairing-based enrollment: Bermuda's Bluetooth proxies are passive scanners and cannot bond to harvest an IRK the way ESPresense firmware does, so the HA-native path (resolve a known IRK) is used instead. New `private_enroll.py`.
+- **ESPresense-style device tracking.** Every device now carries a `category` fingerprint (iBeacon / IRK / vendor — Apple, Garmin, Samsung, Google, Amazfit, Microsoft / named / random / public), so you can **track whole categories at once** ("track all iBeacons", "track all named devices") via a multi-select in the device step, plus an **exclusion denylist** — instead of ticking each address (a device is tracked if explicitly selected *or* its category is selected, *and* it is not excluded). Per-device **enrollment** is a new config subentry: pick a discovered device and give it its own name, reference power (rssi@1m) and away timeout — the subentry is authoritative at startup (the per-device `ref_power` number entity stays for live, in-session tweaks), the name slots into `make_name` below an explicit Home Assistant rename, and the timeout overrides the global one per device. New `BermudaDevice.category` + curated `VENDOR_CATEGORIES`; `CONF_TRACK_CATEGORIES` / `CONF_EXCLUDE_DEVICES`; a `device` config subentry flow. Inspired by ESPresense.
 - **Mobility-aware area resolution** (ported/adapted from philbert/ble-trilateration): each tracked device gets a `Mobility Type` select (moving/stationary) that tunes the RSSI conditioning and area-switch hysteresis. RSSI is now robustly conditioned (MAD outlier clamp + mobility-aware EMA) before distance is computed, area arbitration is score-based with an adaptive fast/slow-lane hysteresis (a clear winner switches at once; a marginal one must persist via dwell or a recent majority), and when the evidence is weak or sustained-ambiguous the area is reported as the explicit **`Unknown`** (distinct from `not_home`). New `select.py` platform; the area-selection internals moved to a stateful, fully-tested rewrite of `trilateration.py` (`distance_filter.median_abs_deviation` extracted as a pure helper). Thanks @philbert.
 - **Micro-locations (sub-area RF fingerprinting) + an MCP-friendly service/intent API** (ported and adapted from belikh/bermuda2): name and calibrate spots by example ("my keys are on the key hook") and Bermuda reports `Key hook` vs `Sidetable drawer` as a `Micro-location` sensor and an attribute on the Area sensor — finer than the nearest-scanner Area, and purely additive (the Area logic is unchanged). Reachable without the options menu via services (`bermuda.calibrate_location`, `where_is`, `list_locations`, `remove_location`, `rename_location`, `track_device`, `untrack_device`, `set_global_calibration`, `set_scanner_offset`, `get_config`) and voice/Assist intents (`BermudaCalibrateLocation`, `BermudaWhereIs`, `BermudaListLocations`), so MCP clients, automations and the conversation agent can configure and query it. New `location_fingerprints.py` (pure engine + `Store`-backed persistence), `coordinator_microlocation.py` (coordinator mixin), `intents.py`; full FR translations. Thanks @belikh and @agittins.
 - **Area presence-entity overrides** (ported/adapted from knoop7/bermuda-intent): configure Home Assistant entities (motion, occupancy, contact, ...) whose area, while the entity is *on*, competes with BLE at a per-entity "virtual distance" — a triggered presence sensor can reinforce or override the BLE-derived area (smaller distance = stronger override), and can also resolve an otherwise `Unknown`/`not_home` device. Configured via a new two-step **Area Presence Entities** options wizard (entities + global default, then per-entity distances grouped by area); applied as a post-pass over the score-based area result, so it composes with the mobility-aware arbitration. New `area_entity.py` manager + `device.apply_area_override()`. Thanks @knoop7. (knoop7's AI intents — including an arbitrary-code-execution `BermudaExecute` — were deliberately **not** ported, on security grounds.)
@@ -560,7 +560,7 @@ much", not as a promise.
 - Demoting a scanner that is not in the roster can no longer raise `KeyError` and abort the scanner rebuild (`set.discard` instead of `set.remove`)
 - Stale-device pruning subtracts metadevice "keepers" *before* computing the quota shortfall, so the over-quota backstop prunes enough instead of silently under-pruning exactly when it matters (busy area / BLE-MAC churn)
 - BLE address-type classification uses the correct top-two-bits test (`>> 2 == 0b01`), shared between the IRK manager and the device model; static-random addresses (first nibble C–F) are no longer misclassified as resolvable-format
-- Global options are bounds-checked (`vol.Range`): attenuation can no longer be 0 (division by zero in the distance model), and update interval / smoothing samples / velocity / radius can no longer be zero or negative and destabilise the loops
+- Global options are bounds-checked (`vol.Range`): attenuation can no longer be 0 (division by zero in the distance model), and update interval / smoothing samples / velocity / radius can no longer be zero or negative and destabilize the loops
 - The options device selector tolerates a malformed (hand-edited) config carrying a non-string entry instead of crashing the flow
 - A single not-yet-ready Bluetooth proxy no longer blocks per-scanner distance entities for every other proxy — only that proxy is skipped until it reports its wifi MAC (unique_ids unchanged)
 - Corrected a copy-pasted log message in `device_tracker_created` and several `%2f` → `%.2f` format strings
@@ -585,28 +585,28 @@ much", not as a promise.
 - Per-call rate-limit interval no longer mutates the entity's configured default (a one-off interval used to persist for every later read)
 - Remove a dead OUI→manufacturer lookup that could never match (the Bluetooth SIG tables are keyed by 16-bit company IDs, not 24-bit OUI prefixes)
 - **Security:** IRK cryptographic key material no longer leaks into diagnostics — keys are shown as stable labels (`IRK_0`…) instead of their raw hex value (the MAC-only redactor never washed them)
-- Update bookkeeping stamps now advance even if an update cycle raises, so a failed cycle no longer makes every incoming advert spawn a redundant background update or defeat the skip-already-processed optimisation; the advert-triggered path now records `last_update_success` too
+- Update bookkeeping stamps now advance even if an update cycle raises, so a failed cycle no longer makes every incoming advert spawn a redundant background update or defeat the skip-already-processed optimization; the advert-triggered path now records `last_update_success` too
 - Options-flow scanner calibration no longer crashes the flow when the free-form scanner-info editor has a missing key or a non-numeric value (defaults safely)
 - Stale-device pruning no longer drops a user-tracked device or a scanner just because it is a stale, non-most-recent metadevice source, nor a source that another metadevice still keeps as its most-recent
 - Parse the large (~192KB) manufacturer YAML off the event loop (`async_add_executor_job`) instead of blocking it
 - Restored `area_last_seen` no longer turns a `None` into the literal string `"None"`
 - `peak_retreat_velocity` guards against `None` entries in the distance/stamp history (consistent with the rest of the smoothing module)
 - `get_scanner` picks the most-recent matching advert deterministically even when a matched advert has a zero/None stamp
-- Options flow: a configured device that is no longer being discovered is now still offered (labelled "(saved)") in the device selector, instead of silently disappearing — saving the form previously dropped it from the tracked devices
+- Options flow: a configured device that is no longer being discovered is now still offered (labeled "(saved)") in the device selector, instead of silently disappearing — saving the form previously dropped it from the tracked devices
 - IRK: a non-resolvable-format address is now classified `NOT_RESOLVABLE_ADDRESS` instead of being masked as `NO_KNOWN_IRK_MATCH` by the post-loop fallback (avoids needlessly re-testing it)
 - Remove an unused `_timestamp_cutoff` variable in the advert-gather path
 
 ### Changed
 - Type the coordinator as `DataUpdateCoordinator[None]`
 - Isolate the private bluetooth-manager API behind a single guarded method and switch scanner enumeration to the public `bluetooth.async_current_scanners()` API, so a future Home Assistant change degrades diagnostics gracefully instead of breaking integration load
-- Extract the distance-smoothing maths into a pure, unit-tested `distance_filter` module
+- Extract the distance-smoothing math into a pure, unit-tested `distance_filter` module
 - Extract the area-selection (trilateration) race into a dedicated `trilateration` module
 - Extract Bluetooth manufacturer-id loading/lookup into a `manufacturers` module
 - Extract MAC redaction into a `redaction` module and stale-device pruning into a `pruning` module
 - Move the options/calibration flow into `options_flow.py` (config_flow.py 792 → 83 lines)
 - Split `sensor.py` (580 → 171 lines) into `sensor_entities.py` (per-device) and `sensor_global.py` (hub-wide), keeping `sensor.py` as the platform entry point
 - Decompose the coordinator god-object from ~1684 to ~1230 lines across the above modules
-- Centralise experience-tuned constants (area hysteresis thresholds, distance-smoothing timing) in `const.py`
+- Centralize experience-tuned constants (area hysteresis thresholds, distance-smoothing timing) in `const.py`
 - Fix the diagnostics module docstring (was "WLED")
 - French translations: typographic polish (non-breaking spaces before units and double punctuation, em dashes), reference the submit button as « Valider » (its actual HA French label), `AREA`→`ZONE` wording consistency, and a faux-ami fix (`retourner`→`renvoyer`)
 - Log the startup banner once per Home Assistant process instead of on every entry setup/reload
@@ -616,7 +616,7 @@ much", not as a promise.
 
 ### Tests
 - Add a `unique_id` regression snapshot pinning every entity `unique_id`, device-registry identity, translation-key mapping and the device-removal suffix handling
-- Add characterization tests for distance smoothing and area selection (behaviour frozen before refactor)
+- Add characterization tests for distance smoothing and area selection (behavior frozen before refactor)
 - Add a comprehensive test suite across coordinator, config flow, devices, IRK, entities, redaction, manufacturers and helpers — raising coverage from 48% to 93% (29 → 325 tests)
 
 ### Docs
@@ -644,7 +644,7 @@ much", not as a promise.
 - `redact_data` fully redacts strings containing multiple addresses, and keeps the original casing when nothing is redacted
 - Guard against a missing RSSI value in the advert raw-distance calculation
 - Add the missing `not_loaded` translation raised by the `dump_devices` service when no entry is loaded
-- Advert-triggered updates now run as a config-entry-bound background task, cancelled cleanly on unload
+- Advert-triggered updates now run as a config-entry-bound background task, canceled cleanly on unload
 - Align the `services.yaml` `configured_devices` default with the code
 
 ### Changed

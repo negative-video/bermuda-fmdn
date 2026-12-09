@@ -1,4 +1,4 @@
-"""Behavioural tests for BermudaNumber (the per-device ref_power number entity).
+"""Behavioral tests for BermudaNumber (the per-device ref_power number entity).
 
 These build a real ``BermudaNumber`` against a live coordinator (via
 ``setup_bermuda_entry``) and a real ``BermudaDevice``, so ``set_ref_power``'s

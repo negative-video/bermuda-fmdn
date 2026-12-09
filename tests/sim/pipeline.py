@@ -60,7 +60,7 @@ from custom_components.bermuda.position import (
 from custom_components.bermuda.position_grid import Grid, Known, Placed, floor_grids
 from custom_components.bermuda.reception import ReceptionLog
 from custom_components.bermuda.rssi_window import steady_db
-from custom_components.bermuda.util import rssi_to_metres
+from custom_components.bermuda.util import rssi_to_meters
 
 from .world import FLOOR_HEIGHT, TYPICAL_POWER, House, Proxy
 
@@ -75,7 +75,7 @@ for _name, _value in json.loads(os.environ.get("BERMUDA_SIM_TUNE", "{}")).items(
 
 @dataclass(frozen=True)
 class Arm:
-    """Which of the map maths a run uses: each switch is one change, so each can be scored on its own."""
+    """Which of the map math a run uses: each switch is one change, so each can be scored on its own."""
 
     name: str
     level: bool = False  # distances from each advert's level over the last seconds, not its smoothed distance
@@ -311,7 +311,7 @@ class Bermuda:
                 continue
             power = (self.devices[address].ref_power or self.settings.ref_power) + self.louder_db(address)
             offset = self.settings.offsets.get(proxy.address, 0.0)
-            reach = rssi_to_metres(FLOOR_DBM + offset, power, self.settings.attenuation)
+            reach = rssi_to_meters(FLOOR_DBM + offset, power, self.settings.attenuation)
             silent.append(Silent(proxy.x, proxy.y, min(max(reach, REACH_MIN), REACH_MAX), sure, proxy=proxy.address))
         return silent
 
@@ -321,7 +321,7 @@ class Bermuda:
         tracker = self.trackers[address]
         if now - self.located.get(address, -math.inf) >= LOCATE_EVERY:
             self.located[address] = now
-            if not self.arm.loudness:  # as it was: each fix works the loudness out afresh
+            if not self.arm.loudness:  # as it was: each fix works the loudness out again
                 tracker.loudness, tracker.loudness_sigma, tracker.elsewhere = 0.0, SCALE_SIGMA, (0.0, SCALE_SIGMA)
             # Built when the first position is asked for: while calibrating there are no settings to build from yet.
             grid = _grids(self.house, self.settings, self.arm).get(level) if self.arm.grid else None
@@ -338,7 +338,7 @@ def _grids(house: House, settings: Settings, arm: Arm) -> dict[int, Grid]:
     """A grid for each floor of the house, as ``coordinator_map`` builds them (kept: they are the same every batch)."""
     key = (house.seed, len(house.proxies), arm.name)
     if key not in _GRIDS:
-        plans = {str(storey.level): storey.plan for storey in house.storeys}
+        plans = {str(story.level): story.plan for story in house.stories}
         proxies = [Placed(proxy.address, proxy.x, proxy.y, str(proxy.level), proxy.level) for proxy in house.proxies]
         built = floor_grids(
             plans,
@@ -443,7 +443,7 @@ def known_places(house: House, rng: random.Random, fixed: int, spots: int) -> li
     return known
 
 
-PHONE = "c0:00:00:00:00:01"  # the phone that was set down on the spots: its strength is known afterwards
+PHONE = "c0:00:00:00:00:01"  # the phone that was set down on the spots: its strength is known afterward
 
 
 def calibrate(house: House, known: list[KnownPlace], arm: Arm, rng: random.Random, seconds: float = 90.0) -> Settings:
@@ -478,7 +478,7 @@ def calibrate(house: House, known: list[KnownPlace], arm: Arm, rng: random.Rando
                     seen = Observation(
                         place.address,
                         proxy.address,
-                        house.metres(proxy, place.x, place.y, place.level),
+                        house.meters(proxy, place.x, place.y, place.level),
                         statistics.median(readings),
                         len(readings),
                         # Only the oracle knows the walls here; Bermuda counts them when it builds its grids.

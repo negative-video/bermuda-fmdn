@@ -78,7 +78,7 @@ def mac_explode_formats(mac: str) -> set[str]:
 
 
 def mac_redact(mac: str, tag: str | None = None) -> str:
-    """Remove the centre octets of a MAC and optionally replace with a tag."""
+    """Remove the center octets of a MAC and optionally replace with a tag."""
     if tag is None:
         tag = ":"
     return f"{mac[:2]}::{tag}::{mac[-2:]}"
@@ -98,9 +98,9 @@ def address_is_resolvable(address: str) -> bool:
 
 
 @lru_cache(1024)
-def rssi_to_metres(rssi: float, ref_power: float | None = None, attenuation: float | None = None) -> float | None:
+def rssi_to_meters(rssi: float, ref_power: float | None = None, attenuation: float | None = None) -> float | None:
     """
-    Convert instant rssi value to a distance in metres.
+    Convert instant rssi value to a distance in meters.
 
     Based on the information from
     https://mdpi-res.com/d_attachment/applsci/applsci-10-02003/article_deploy/applsci-10-02003.pdf?version=1584265508
@@ -124,7 +124,7 @@ def clean_charbuf(instring: str | None) -> str:
     """
     Some people writing C on bluetooth devices seem to
     get confused between char arrays, strings and such. This
-    function takes a potentially dodgy charbuf from a bluetooth
+    function takes a potentially sketchy charbuf from a bluetooth
     device and cleans it of leading/trailing cruft
     and returns what's left, up to the first null, if any.
 

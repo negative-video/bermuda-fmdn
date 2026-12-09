@@ -7,7 +7,7 @@ our own internal thing. They directly correspond to the entries you will
 see when calling the dump_devices service call.
 
 Even devices which are not configured/tracked will get entries created
-for them, so we can use them to contribute towards measurements.
+for them, so we can use them to contribute toward measurements.
 """
 
 from __future__ import annotations
@@ -109,7 +109,7 @@ class BermudaDevice(BermudaScannerDeviceMixin):
         self.name_by_user: str | None = None  # Any user-defined (in the HA UI) name discovered for a device.
         # Not annotated Final: BermudaScannerDeviceMixin (a base class, mixed in below)
         # also declares this attribute, and mypy disallows a subclass narrowing an
-        # inherited attribute to Final. Runtime behaviour is unaffected either way, as
+        # inherited attribute to Final. Runtime behavior is unaffected either way, as
         # CPython does not enforce `Final`.
         self.address: str = _address
         self.address_ble_mac: str = _address
@@ -119,7 +119,7 @@ class BermudaDevice(BermudaScannerDeviceMixin):
         self.ref_power: float = 0  # If non-zero, use in place of global ref_power.
         self.ref_power_changed: float = 0  # Stamp for last change to ref_power, for cache zapping.
         self.options = self._coordinator.options
-        # Per-device enrolment from a "device" subentry (authoritative at setup; the
+        # Per-device enrollment from a "device" subentry (authoritative at setup; the
         # ref_power number entity may still tweak it live within the session).
         self.name_subentry: str | None = None
         _device_cfg = self._coordinator.device_config.get(_address.upper())
@@ -171,8 +171,8 @@ class BermudaDevice(BermudaScannerDeviceMixin):
 
         self.zone: str = STATE_NOT_HOME  # STATE_HOME or STATE_NOT_HOME
         self.manufacturer: str | None = None
-        self.manufacturer_id: int | None = None  # Bluetooth SIG company id, for vendor categorisation
-        self.tracker_type: str | None = None  # recognised item-tracker brand/network, if any
+        self.manufacturer_id: int | None = None  # Bluetooth SIG company id, for vendor categorization
+        self.tracker_type: str | None = None  # recognized item-tracker brand/network, if any
         # InPlay IN100 / DFRobot Fermion telemetry (manufacturer data 0x0505).
         self.in100_detected: bool = False
         self.in100_vcc: float | None = None
@@ -288,7 +288,7 @@ class BermudaDevice(BermudaScannerDeviceMixin):
         """
         _newname = (
             self.name_by_user  # an explicit Home Assistant rename always wins
-            or self.name_subentry  # then a per-device enrolment subentry name
+            or self.name_subentry  # then a per-device enrollment subentry name
             or self.name_devreg
             or self.name_bt_local_name
             or self.name_bt_serviceinfo
@@ -458,7 +458,7 @@ class BermudaDevice(BermudaScannerDeviceMixin):
                 )
 
         # Update whether this device has been seen recently, for device_tracker.
-        # A "device" enrolment subentry may override the global away timeout per-device.
+        # A "device" enrollment subentry may override the global away timeout per-device.
         _dev_cfg = self._coordinator.device_config.get(self.address.upper(), {})
         _timeout = _dev_cfg.get(CONF_DEVTRACK_TIMEOUT) or self.options.get(
             CONF_DEVTRACK_TIMEOUT, DEFAULT_DEVTRACK_TIMEOUT
@@ -635,7 +635,7 @@ class BermudaDevice(BermudaScannerDeviceMixin):
             self.make_name()
 
     def to_dict(self) -> dict[str, Any]:
-        """Convert class to serialisable dict for dump_devices."""
+        """Convert class to serializable dict for dump_devices."""
         out: dict[str, Any] = {}
         for var, val in vars(self).items():
             if val is None:

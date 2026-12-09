@@ -1,7 +1,7 @@
 """
 Which rooms are empty right now, according to the house's own presence sensors.
 
-Signal strength cannot tell the two sides of a thin wall apart (a toilet one plasterboard sheet
+Signal strength cannot tell the two sides of a thin wall apart (a toilet one drywall sheet
 behind the sofa looks the same to every proxy). A room's occupancy sensor can: when every
 occupancy/presence sensor in a room reports nobody there, nothing tracked is in that room either,
 and the room filter treats that as strong evidence against it.

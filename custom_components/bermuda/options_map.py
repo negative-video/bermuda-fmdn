@@ -4,7 +4,7 @@ The map's settings as screens in the options flow (Configure, Map).
 Everything here can also be done with the ``bermuda.*`` map actions; these screens are the same
 things without writing YAML:
 
-* **Pin proxies**: type where each proxy really is (``x, y`` in metres, read off the metre marks
+* **Pin proxies**: type where each proxy really is (``x, y`` in meters, read off the meter marks
   on the map picture) and the plan is moved, turned and scaled to match.
 * **Floor plan**: an image to draw the map on, and how wide it is in real life: one for the
   whole-house map, and one for each floor's own map.
@@ -43,7 +43,7 @@ from .const import (
     CONF_MAP_WALLS,
 )
 from .coordinator_map import MAX_FLOOR_HEIGHT, MIN_FLOOR_HEIGHT
-from .map_background import MAX_WIDTH_METRES, MIN_WIDTH_METRES, BackgroundError, background_setting
+from .map_background import MAX_WIDTH_METERS, MIN_WIDTH_METERS, BackgroundError, background_setting
 from .map_walls import ScannedFloor, WallsError, check_size
 
 if TYPE_CHECKING:
@@ -59,7 +59,7 @@ _PLACE = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*$")
 
 
 def parse_place(text: str) -> tuple[float, float] | None:
-    """``"3.2, 4"`` (or ``3.2 4``) as a pair of metres; None when it is not two numbers."""
+    """``"3.2, 4"`` (or ``3.2 4``) as a pair of meters; None when it is not two numbers."""
     match = _PLACE.match(text)
     return (round(float(match[1]), 2), round(float(match[2]), 2)) if match else None
 
@@ -98,13 +98,13 @@ class MapFlowMixin(OptionsFlow):
 
     def _map_proxies(self) -> list[tuple[str, BermudaDevice]]:
         """Every proxy with the label it is shown under, in label order."""
-        labelled: dict[str, BermudaDevice] = {}
+        labeled: dict[str, BermudaDevice] = {}
         for proxy in sorted(self._map_coordinator.get_scanners, key=lambda p: p.address):
             label = f"{proxy.area_name} ({proxy.name})" if proxy.area_name else str(proxy.name)
-            if label in labelled:  # two proxies with one name in one room: tell them apart by address
+            if label in labeled:  # two proxies with one name in one room: tell them apart by address
                 label = f"{label} {proxy.address}"
-            labelled[label] = proxy
-        return sorted(labelled.items(), key=lambda item: item[0].casefold())
+            labeled[label] = proxy
+        return sorted(labeled.items(), key=lambda item: item[0].casefold())
 
     def _map_status_text(self) -> str:
         """What the map has to go on, for the menu's description."""
@@ -124,7 +124,7 @@ class MapFlowMixin(OptionsFlow):
             lines.append("- none found yet")
         lines.append("\n**Distances between proxies**")
         for pair in snapshot["pairs"]:
-            measured = f"{pair['metres']:.1f} m" if pair["metres"] is not None else "still measuring"
+            measured = f"{pair['meters']:.1f} m" if pair["meters"] is not None else "still measuring"
             lines.append(f"- {pair['a']} to {pair['b']}: {measured} ({pair['samples']} samples)")
         if not snapshot["pairs"]:
             lines.append("- none yet: they fill in as Bluetooth devices pass close to each proxy")
@@ -305,7 +305,7 @@ class MapFlowMixin(OptionsFlow):
         )
         shown = user_input or (dict(zip(("path", "width", "x", "y"), saved, strict=True)) if saved else {})
 
-        def metres(lowest: float, highest: float) -> NumberSelector:
+        def meters(lowest: float, highest: float) -> NumberSelector:
             return NumberSelector(
                 NumberSelectorConfig(
                     min=lowest, max=highest, step="any", mode=NumberSelectorMode.BOX, unit_of_measurement="m"
@@ -318,11 +318,11 @@ class MapFlowMixin(OptionsFlow):
             data_schema=vol.Schema(
                 {
                     vol.Optional("path", description={"suggested_value": shown.get("path")}): TextSelector(),
-                    vol.Optional("width", description={"suggested_value": shown.get("width")}): metres(
-                        MIN_WIDTH_METRES, MAX_WIDTH_METRES
+                    vol.Optional("width", description={"suggested_value": shown.get("width")}): meters(
+                        MIN_WIDTH_METERS, MAX_WIDTH_METERS
                     ),
-                    vol.Optional("x", default=shown.get("x") or 0.0): metres(-MAX_WIDTH_METRES, MAX_WIDTH_METRES),
-                    vol.Optional("y", default=shown.get("y") or 0.0): metres(-MAX_WIDTH_METRES, MAX_WIDTH_METRES),
+                    vol.Optional("x", default=shown.get("x") or 0.0): meters(-MAX_WIDTH_METERS, MAX_WIDTH_METERS),
+                    vol.Optional("y", default=shown.get("y") or 0.0): meters(-MAX_WIDTH_METERS, MAX_WIDTH_METERS),
                 }
             ),
             description_placeholders={"problem": problem, "floor": floor.name if floor else ""},

@@ -42,7 +42,7 @@ COMPANY_AMAZON: Final = 0x0171
 
 RSSI_RIGHT_BY: Final = -55  # dBm: stronger than this and the device is right next to a proxy
 RSSI_CLOSE: Final = -75  # dBm: weaker than this and it is not meaningfully near any proxy
-MAX_LABEL_DISTANCE: Final = 10.0  # metres: beyond this a device is "far from everywhere"
+MAX_LABEL_DISTANCE: Final = 10.0  # meters: beyond this a device is "far from everywhere"
 
 # Apple "Continuity" message type (first byte of Apple manufacturer data) -> what is advertising.
 _APPLE_TYPES: Final[dict[int, str]] = {
@@ -93,7 +93,7 @@ def describe_kind(  # noqa: PLR0911 - one early return per kind of evidence read
     """
     Best honest description of a device from what its adverts carry.
 
-    Order: a recognised item-tracker, then vendor-specific payloads (Apple Continuity,
+    Order: a recognized item-tracker, then vendor-specific payloads (Apple Continuity,
     Microsoft, Samsung...), then well-known services, then hints in the name, then just
     the company name. ``service_uuids`` holds 16-bit upper-case short forms.
     """
@@ -182,20 +182,20 @@ def signal_phrase(rssi: float | None, room: str | None) -> str:
     return "far from everywhere"
 
 
-def distance_text(metres: float) -> str:
+def distance_text(meters: float) -> str:
     """A distance a person can use: 70 cm, 3.2 m, 8 m."""
-    if metres < 0.95:
-        return f"{max(10, round(metres * 100, -1)):.0f} cm"
-    return f"{metres:.1f} m" if metres < 10 else f"{metres:.0f} m"
+    if meters < 0.95:
+        return f"{max(10, round(meters * 100, -1)):.0f} cm"
+    return f"{meters:.1f} m" if meters < 10 else f"{meters:.0f} m"
 
 
 def nearest_estimate(device: BermudaDevice) -> tuple[float, str | None] | None:
     """
-    Estimated distance (metres) to the nearest proxy, with that proxy's room.
+    Estimated distance (meters) to the nearest proxy, with that proxy's room.
 
     Uses Bermuda's own smoothed, calibrated distances, so it is only as good as the calibration
     (see the Calibrate screen). A distance is a better clue than "near" or "far": 70 cm is
-    probably your phone; 3 m from the living room might be a neighbour a floor up.
+    probably your phone; 3 m from the living room might be a neighbor a floor up.
     """
     estimates = [(a.rssi_distance, a.area_name) for a in device.adverts.values() if a.rssi_distance is not None]
     return min(estimates, key=lambda e: e[0]) if estimates else None
@@ -205,10 +205,10 @@ def where_text(device: BermudaDevice) -> str:
     """Where a device is, in words: "~70 cm from Study", or "far from everywhere"."""
     estimate = nearest_estimate(device)
     if estimate is not None:
-        metres, room = estimate
-        if metres > MAX_LABEL_DISTANCE:
+        meters, room = estimate
+        if meters > MAX_LABEL_DISTANCE:
             return "far from everywhere"
-        return f"~{distance_text(metres)} from {room}" if room else f"~{distance_text(metres)} from a proxy"
+        return f"~{distance_text(meters)} from {room}" if room else f"~{distance_text(meters)} from a proxy"
     room_info = device_room(device)
     return signal_phrase(strongest_rssi(device), room_info[1] if room_info else None)
 

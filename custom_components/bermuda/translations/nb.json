@@ -222,7 +222,7 @@
         "description": "Angi en virtuell avstand (meter) per entitet — mindre vinner lettere over BLE. Gruppert etter område:\n\n{area_summary}",
         "title": "Virtuell avstand per entitet"
       },
-      "enrol_private": {
+      "enroll_private": {
         "data": {
           "irk": "IRK",
           "name": "Navn (valgfritt)"
@@ -282,7 +282,7 @@
         "description": "Bermuda kan for øyeblikket se:\n- {device_counter_active} aktive av {device_counter_devices} Bluetooth-enheter.\n- {scanner_counter_active} aktive av {scanner_counter_scanners} Bluetooth-skannerenheter.\n\n{status}",
         "menu_options": {
           "area_entities": "Tilstedeværelsesentiteter for område",
-          "enrol_private": "Registrer en privat enhet (IRK)",
+          "enroll_private": "Registrer en privat enhet (IRK)",
           "globalopts": "Globale alternativer",
           "scan": "Søk etter nye enheter",
           "selectdevices": "Velg enheter å spore"
@@ -371,7 +371,7 @@
       },
       "name": "Eksporter enheter"
     },
-    "enrol_private_device": {
+    "enroll_private_device": {
       "description": "Spor en personvernenhet (iPhone, Apple Watch, …) via dens IRK. Overleverer nøkkelen til Home Assistants Private BLE Device-integrasjon, som løser opp den roterende MAC-adressen; Bermuda sporer den deretter automatisk. Enheten må være i nærheten og kringkaste for at nøkkelen skal godtas.",
       "fields": {
         "irk": {

@@ -178,7 +178,7 @@ def test_async_as_scanner_update_replacement_scanner_reinits(mock_coordinator):
 
 
 def test_async_as_scanner_update_stamp_backwards_logs_debug_and_keeps_last_seen(mock_coordinator):
-    """A stamp that goes backwards by > 0.8s only logs; last_seen is left untouched."""
+    """A stamp that goes backward by > 0.8s only logs; last_seen is left untouched."""
     dev = BermudaDevice(address="aa:bb:cc:dd:ee:ff", coordinator=mock_coordinator)
     ha_scanner = _fake_ha_scanner("aa:bb:cc:dd:ee:ff", seconds_ago=0.0)
 
@@ -192,7 +192,7 @@ def test_async_as_scanner_update_stamp_backwards_logs_debug_and_keeps_last_seen(
     with patch("custom_components.bermuda.bermuda_device_scanner.monotonic_time_coarse", return_value=1000.0):
         dev.async_as_scanner_update(ha_scanner)
 
-    # The branch only logs a debug message; last_seen is not reset backwards.
+    # The branch only logs a debug message; last_seen is not reset backward.
     assert dev.last_seen == 1000.0
 
 

@@ -2,7 +2,7 @@
 Pure distance-smoothing helpers for Bermuda.
 
 Extracted from ``BermudaAdvert.calculate_data`` so the experience-tuned
-smoothing maths can be unit-tested in isolation. These functions are pure:
+smoothing math can be unit-tested in isolation. These functions are pure:
 they take history / configuration inputs and return values, with no side
 effects on the advert object.
 

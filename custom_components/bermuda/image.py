@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 PARALLEL_UPDATES = 0
 
 REDRAW_EVERY = 5.0  # seconds: the picture is never redrawn more often than this
-REDRAW_METRES = 0.4  # a device has to move this far (or its error change this much) to be worth a redraw
+REDRAW_METERS = 0.4  # a device has to move this far (or its error change this much) to be worth a redraw
 MAP_UNIQUE_ID = "BERMUDA_GLOBAL_MAP"
 FLOOR_MAP_UNIQUE_ID = "BERMUDA_GLOBAL_MAP_FLOOR_"  # followed by the floor's id
 
@@ -75,8 +75,8 @@ def _moved(before: dict[str, Any], after: dict[str, Any]) -> bool:
     if was.keys() != now.keys():
         return True
     return any(
-        math.hypot(device["x"] - was[address]["x"], device["y"] - was[address]["y"]) >= REDRAW_METRES
-        or abs(device["error"] - was[address]["error"]) >= REDRAW_METRES
+        math.hypot(device["x"] - was[address]["x"], device["y"] - was[address]["y"]) >= REDRAW_METERS
+        or abs(device["error"] - was[address]["error"]) >= REDRAW_METERS
         or device.get("area") != was[address].get("area")
         or device.get("name") != was[address].get("name")
         for address, device in now.items()

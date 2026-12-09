@@ -1,7 +1,7 @@
 """
 Tests for the micro-location RF fingerprinting engine and store.
 
-The engine maths (Fingerprint, FingerprintMatcher) is pure Python and tested
+The engine math (Fingerprint, FingerprintMatcher) is pure Python and tested
 directly. FingerprintStore is exercised against Home Assistant's Store via the
 ``hass`` fixture from pytest-homeassistant-custom-component.
 """
@@ -17,7 +17,7 @@ from custom_components.bermuda.location_fingerprints import (
 )
 
 # ---------------------------------------------------------------------------
-# Fingerprint (de)serialisation
+# Fingerprint (de)serialization
 # ---------------------------------------------------------------------------
 
 
@@ -223,7 +223,7 @@ def _place(name: str, readings: dict[str, float], std: float | None = 2.0) -> Fi
     )
 
 
-def test_a_place_is_recognised_by_its_pattern():
+def test_a_place_is_recognized_by_its_pattern():
     desk = _place("Desk", DESK)
     result = FingerprintMatcher().match_rssi({s: v + 1.0 for s, v in DESK.items()}, [desk])
     assert result.accepted

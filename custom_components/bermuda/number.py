@@ -80,7 +80,7 @@ class BermudaNumber(BermudaEntity, RestoreNumber):
         entry: BermudaConfigEntry,
         address: str,
     ) -> None:
-        """Initialise the number entity."""
+        """Initialize the number entity."""
         self.restored_data: NumberExtraStoredData | None = None
         super().__init__(coordinator, entry, address)
 

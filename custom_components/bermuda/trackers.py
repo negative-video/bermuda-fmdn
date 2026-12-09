@@ -1,8 +1,8 @@
 """
-Recognise consumer BLE item-trackers by their advertisement signature.
+Recognize consumer BLE item-trackers by their advertisement signature.
 
 Trackers (AirTag, Tile, Samsung SmartTag, Chipolo, Pebblebee, ...) each leave a
-recognisable fingerprint in their BLE advertisement: a brand-specific service
+recognizable fingerprint in their BLE advertisement: a brand-specific service
 UUID, a company id, or membership of a finder network (Apple Find My, Google
 Find My Device Network). This module maps those fingerprints to a human label.
 
@@ -41,7 +41,7 @@ FINDMY_TYPE_BYTE: Final = 0x12
 # key material). Frame prefix confirmed as ``1E FF 4C 00 12 19`` (Adam Catley /
 # OpenHaystack reverse engineering).
 FINDMY_PAYLOAD_LEN: Final = 27
-# The status byte (payload offset 2) categorises the emitter via its bits 2-3,
+# The status byte (payload offset 2) categorizes the emitter via its bits 2-3,
 # per the SEEMOO/AirGuard reverse engineering (arXiv 2202.11813): this is what
 # separates a genuine tracker from a plain offline iPhone/Mac, which broadcasts
 # the SAME 0x004C+0x12 frame. Documented but not guaranteed by Apple and
@@ -116,7 +116,7 @@ class _Advert(NamedTuple):
 
 
 class _Signature(NamedTuple):
-    """A recognised-tracker rule: a label and a predicate over the advert."""
+    """A recognized-tracker rule: a label and a predicate over the advert."""
 
     label: str
     matches: Callable[[_Advert], bool]
@@ -163,7 +163,7 @@ def _apple_findmy(manufacturer_data: dict[int, bytes]) -> str | None:
 
     The same 0x004C + type 0x12 frame is emitted by AirTags, third-party
     accessories, AirPods AND plain offline iPhones/Macs, so the status byte's
-    bits 2-3 are what avoid labelling the user's own phone as a tracker.
+    bits 2-3 are what avoid labeling the user's own phone as a tracker.
     """
     apple = manufacturer_data.get(APPLE_COMPANY_ID)
     if not (apple and apple[:1] == bytes([FINDMY_TYPE_BYTE]) and len(apple) == FINDMY_PAYLOAD_LEN):
@@ -179,7 +179,7 @@ def identify_tracker(
     name: str | None,
 ) -> str | None:
     """
-    Return a human label for a recognised item-tracker, or ``None``.
+    Return a human label for a recognized item-tracker, or ``None``.
 
     ``service_uuids`` and the keys of ``service_data`` are expected as 16-bit
     short upper-case forms (see :func:`short_uuid`). ``manufacturer_data`` maps a

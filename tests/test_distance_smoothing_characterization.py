@@ -1,8 +1,8 @@
 """Characterization tests for BermudaAdvert distance smoothing.
 
-These pin the *current behaviour* of ``BermudaAdvert.calculate_data`` so that
+These pin the *current behavior* of ``BermudaAdvert.calculate_data`` so that
 the planned extraction of a pure ``distance_filter`` module can be proven
-behaviour-preserving. The two core, experience-tuned behaviours are:
+behavior-preserving. The two core, experience-tuned behaviors are:
 
 * the velocity / anti-teleport filter (a reading that implies the device moved
   away faster than ``max_velocity`` is discarded by duplicating the previous

@@ -65,7 +65,7 @@ class BermudaDeviceTracker(BermudaEntity, BaseScannerEntity):
 
     BaseScannerEntity (HA 2026.6+) is the base HA recommends for BLE beacon
     trackers: the default state stays home/not_home (identical to the previous
-    BaseTrackerEntity behaviour), and users gain the in_zones attribute plus
+    BaseTrackerEntity behavior), and users gain the in_zones attribute plus
     the ability to associate the tracker with any zone, not just home.
     """
 

@@ -163,7 +163,7 @@ def test_other_device_other_branch():
 
 
 def test_configured_takes_priority_over_device_entry():
-    """A configured device is labelled CFG_* and the device loop skips it."""
+    """A configured device is labeled CFG_* and the device loop skips it."""
     mac = "ab:cd:ef:01:23:45"
     coord = _make_coordinator(configured=[mac], devices={mac: _device()})
     coord.redaction_list_update()

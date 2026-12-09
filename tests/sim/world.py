@@ -1,16 +1,16 @@
 """
-The simulated world: a two-storey house, its proxies, and what the radio does between them.
+The simulated world: a two-story house, its proxies, and what the radio does between them.
 
 **The house** is drawn with the same shapes a scanned floor plan gives (``map_walls``), so the
 code that reads walls from a scan can be run on it as it is.
 
-**The radio** is the textbook indoor model, with every effect the map maths has to cope with:
+**The radio** is the textbook indoor model, with every effect the map math has to cope with:
 
 * path loss that falls with distance at an open-air rate, *plus* a loss for every wall the straight
-  line crosses (walls differ: one downstairs is brick) and for the floor between storeys;
+  line crosses (walls differ: one downstairs is brick) and for the floor between stories;
 * **shadowing**: a few dB that depend on where the device is (furniture, pipes, the fridge), the
-  same every time it is there, smooth over a couple of metres, different for every proxy;
-* **fast fading**: reflections add up or cancel within centimetres, differently on each of the
+  same every time it is there, smooth over a couple of meters, different for every proxy;
+* **fast fading**: reflections add up or cancel within centimeters, differently on each of the
   three advertising channels. In dB this is lopsided: deep dips, shallow peaks. For a device lying
   still it barely changes with time, so each channel keeps its own level;
 * a proxy listens to one channel at a time and only part of the time, and cannot decode what
@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 
 from custom_components.bermuda.map_walls import Opening, Room, ScannedFloor, Wall
 
-WAVELENGTH = 0.125  # metres, 2.4 GHz
+WAVELENGTH = 0.125  # meters, 2.4 GHz
 FLOOR_HEIGHT = 2.8
 OPEN_AIR_RATE = 2.1  # the fade rate with nothing in the way
 DRYWALL_DB = 3.0
@@ -37,7 +37,7 @@ BRICK_DB = 8.0
 OUTSIDE_WALL_DB = 10.0
 FLOOR_DB = 9.0  # a timber floor and the ceiling under it
 SHADOW_DB = 3.5  # how much a place's own surroundings shift a reading (standard deviation)
-SHADOW_METRES = 2.0  # ...and over what distance that changes
+SHADOW_METERS = 2.0  # ...and over what distance that changes
 TYPICAL_POWER = -59.0  # dBm at 1 m from a device of ordinary loudness, heard by an ordinary proxy
 SCAN_SECONDS = 0.32  # a proxy listens on one advertising channel for this long, then the next
 
@@ -57,7 +57,7 @@ class Door:
 
 
 @dataclass
-class Storey:
+class Story:
     """One floor of the house: its plan, how lossy each wall is, and its doors."""
 
     level: int
@@ -70,9 +70,9 @@ class Storey:
         return room.name if room else None
 
 
-def _storey(level: int, name: str, rooms: list[Room], walls: list[tuple], doors: list[tuple]) -> Storey:
+def _story(level: int, name: str, rooms: list[Room], walls: list[tuple], doors: list[tuple]) -> Story:
     """``walls``: (x1, y1, x2, y2, dB); ``doors``: (room a, room b, x1, y1, x2, y2) along a wall."""
-    return Storey(
+    return Story(
         level,
         ScannedFloor(
             name,
@@ -85,11 +85,11 @@ def _storey(level: int, name: str, rooms: list[Room], walls: list[tuple], doors:
     )
 
 
-def build_storeys() -> list[Storey]:
+def build_stories() -> list[Story]:
     """A 12 m x 9 m house: six rooms downstairs, five upstairs."""
     out = OUTSIDE_WALL_DB
     edge = [(0, 0, 12, 0, out), (12, 0, 12, 9, out), (12, 9, 0, 9, out), (0, 9, 0, 0, out)]
-    down = _storey(
+    down = _story(
         0,
         "Downstairs",
         [
@@ -117,7 +117,7 @@ def build_storeys() -> list[Storey]:
             ("Hall", "", 12, 4.3, 12, 5.2),  # the front door
         ],
     )
-    up = _storey(
+    up = _story(
         1,
         "Upstairs",
         [
@@ -156,10 +156,10 @@ def _crosses(ax: float, ay: float, bx: float, by: float, cx: float, cy: float, d
     return u if 0.0 <= t <= 1.0 and 0.0 <= u <= 1.0 else None
 
 
-def wall_loss(storey: Storey, ax: float, ay: float, bx: float, by: float) -> tuple[float, int]:
+def wall_loss(story: Story, ax: float, ay: float, bx: float, by: float) -> tuple[float, int]:
     """The dB lost to the walls between two places on one floor, and how many walls that is (doorways are free)."""
     total, count = 0.0, 0
-    for wall, db in zip(storey.plan.walls, storey.wall_db, strict=True):
+    for wall, db in zip(story.plan.walls, story.wall_db, strict=True):
         along = _crosses(ax, ay, bx, by, wall.x1, wall.y1, wall.x2, wall.y2)
         if along is None:
             continue
@@ -167,7 +167,7 @@ def wall_loss(storey: Storey, ax: float, ay: float, bx: float, by: float) -> tup
         in_doorway = any(
             min(o.x1, o.x2) - 1e-6 <= px <= max(o.x1, o.x2) + 1e-6
             and min(o.y1, o.y2) - 1e-6 <= py <= max(o.y1, o.y2) + 1e-6
-            for o in storey.plan.openings
+            for o in story.plan.openings
         )
         if not in_doorway:
             total += db
@@ -201,14 +201,14 @@ class _Field:
         return self.scale * sum(math.cos(kx * x + ky * y + phase) for kx, ky, phase in self.waves)
 
 
-def _smooth_field(rng: random.Random, sigma: float, metres: float, count: int = 48) -> _Field:
-    waves = [(rng.gauss(0, 1 / metres), rng.gauss(0, 1 / metres), rng.uniform(0, 2 * math.pi)) for _ in range(count)]
+def _smooth_field(rng: random.Random, sigma: float, meters: float, count: int = 48) -> _Field:
+    waves = [(rng.gauss(0, 1 / meters), rng.gauss(0, 1 / meters), rng.uniform(0, 2 * math.pi)) for _ in range(count)]
     return _Field(waves, sigma * math.sqrt(2.0 / count))
 
 
 @dataclass
 class _Ripple:
-    """Reflections adding up: a complex number for every place, changing within centimetres."""
+    """Reflections adding up: a complex number for every place, changing within centimeters."""
 
     waves: list[tuple[float, float, float]]
 
@@ -231,30 +231,30 @@ def _ripple(rng: random.Random, count: int = 16) -> _Ripple:
 class House:
     """The house with its proxies and its radio. Build with ``make_house``."""
 
-    storeys: list[Storey]
+    stories: list[Story]
     proxies: list[Proxy]
     seed: int
     shadow: dict[tuple[str, int], _Field] = field(default_factory=dict)
     ripple: dict[tuple[str, int, int], _Ripple] = field(default_factory=dict)
 
-    def storey(self, level: int) -> Storey:
-        return self.storeys[level]
+    def story(self, level: int) -> Story:
+        return self.stories[level]
 
-    def metres(self, proxy: Proxy, x: float, y: float, level: int) -> float:
+    def meters(self, proxy: Proxy, x: float, y: float, level: int) -> float:
         """The straight-line distance from a proxy to a place."""
         return math.sqrt((x - proxy.x) ** 2 + (y - proxy.y) ** 2 + (FLOOR_HEIGHT * (level - proxy.level)) ** 2)
 
     def walls_between(self, proxy: Proxy, x: float, y: float, level: int) -> tuple[float, int]:
         """Wall loss (dB) and wall count from a proxy to a place; between floors each floor's walls count half."""
         if proxy.level == level:
-            return wall_loss(self.storey(level), proxy.x, proxy.y, x, y)
-        near = wall_loss(self.storey(level), proxy.x, proxy.y, x, y)
-        far = wall_loss(self.storey(proxy.level), proxy.x, proxy.y, x, y)
+            return wall_loss(self.story(level), proxy.x, proxy.y, x, y)
+        near = wall_loss(self.story(level), proxy.x, proxy.y, x, y)
+        far = wall_loss(self.story(proxy.level), proxy.x, proxy.y, x, y)
         return (near[0] + far[0]) / 2, round((near[1] + far[1]) / 2)
 
     def mean_dbm(self, proxy: Proxy, x: float, y: float, level: int, power: float) -> float:
         """What a proxy hears of a device at a place, averaged over the fast fading: the place's own level."""
-        loss = 10 * OPEN_AIR_RATE * math.log10(max(self.metres(proxy, x, y, level), 0.3))
+        loss = 10 * OPEN_AIR_RATE * math.log10(max(self.meters(proxy, x, y, level), 0.3))
         walls, _count = self.walls_between(proxy, x, y, level)
         floors = FLOOR_DB * abs(level - proxy.level)
         return power + proxy.gain - loss - walls - floors + self.shadow[(proxy.address, level)].at(x, y)
@@ -328,24 +328,24 @@ def make_house(proxies: int, seed: int) -> House:
                 phase=rng.uniform(0, 3 * SCAN_SECONDS),
             )
         )
-    house = House(build_storeys(), placed, seed)
+    house = House(build_stories(), placed, seed)
     for proxy in placed:
-        for storey in house.storeys:
-            house.shadow[(proxy.address, storey.level)] = _smooth_field(rng, SHADOW_DB, SHADOW_METRES)
+        for story in house.stories:
+            house.shadow[(proxy.address, story.level)] = _smooth_field(rng, SHADOW_DB, SHADOW_METERS)
             for channel in range(3):
-                house.ripple[(proxy.address, storey.level, channel)] = _ripple(rng)
+                house.ripple[(proxy.address, story.level, channel)] = _ripple(rng)
     return house
 
 
 def random_place(house: House, rng: random.Random, level: int | None = None) -> tuple[float, float, int]:
     """Somewhere inside a room, not right against a wall."""
-    storey = house.storey(rng.randrange(len(house.storeys)) if level is None else level)
-    room = rng.choice(storey.plan.rooms)
+    story = house.story(rng.randrange(len(house.stories)) if level is None else level)
+    room = rng.choice(story.plan.rooms)
     xs, ys = zip(*room.outline, strict=True)
     return (
         rng.uniform(min(xs) + 0.4, max(xs) - 0.4),
         rng.uniform(min(ys) + 0.4, max(ys) - 0.4),
-        storey.level,
+        story.level,
     )
 
 
@@ -355,10 +355,10 @@ def walk(house: House, rng: random.Random, level: int, seconds: float, step: flo
 
     About 1.1 m/s while moving, and a stop of some seconds in most rooms.
     """
-    storey = house.storey(level)
-    centres = {room.name: room.label for room in storey.plan.rooms}
-    room = rng.choice(list(centres))
-    at = centres[room]
+    story = house.story(level)
+    centers = {room.name: room.label for room in story.plan.rooms}
+    room = rng.choice(list(centers))
+    at = centers[room]
     path: list[tuple[float, float]] = []
 
     def go(to: tuple[float, float]) -> None:
@@ -369,11 +369,11 @@ def walk(house: House, rng: random.Random, level: int, seconds: float, step: flo
         at = to
 
     while len(path) * step < seconds:
-        ways = [door for door in storey.doors if room in (door.a, door.b)]
+        ways = [door for door in story.doors if room in (door.a, door.b)]
         door = rng.choice(ways)
         room = door.b if door.a == room else door.a
         go((door.x, door.y))
-        xs, ys = zip(*next(r for r in storey.plan.rooms if r.name == room).outline, strict=True)
+        xs, ys = zip(*next(r for r in story.plan.rooms if r.name == room).outline, strict=True)
         go((rng.uniform(min(xs) + 0.6, max(xs) - 0.6), rng.uniform(min(ys) + 0.6, max(ys) - 0.6)))
         path.extend([at] * round(rng.choice([0, 6, 12, 20]) / step))
     return path[: round(seconds / step)]

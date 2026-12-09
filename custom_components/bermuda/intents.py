@@ -7,7 +7,7 @@ the keys are on the key hook" work from Assist *and* from any MCP client,
 without the user needing to touch Bermuda's options menu.
 
 Each handler is a thin wrapper over the coordinator helpers that also back the
-services, so behaviour stays consistent between the two surfaces.
+services, so behavior stays consistent between the two surfaces.
 """
 
 from __future__ import annotations

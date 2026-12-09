@@ -122,7 +122,7 @@ class BermudaMapKnownMixin:
     # --- where things are -----------------------------------------------------
 
     def map_placed(self) -> dict[str, tuple[float, float, str | None]]:
-        """Devices that stay where they are (address -> x, y in metres and the floor they are on)."""
+        """Devices that stay where they are (address -> x, y in meters and the floor they are on)."""
         placed: dict[str, tuple[float, float, str | None]] = {}
         for address, place in (self.options.get(CONF_MAP_PLACED) or {}).items():
             try:
@@ -290,7 +290,7 @@ class BermudaMapKnownMixin:
         proxies = {scanner.address: scanner for scanner in self._scanners if scanner.address in pins}
         height = self.map_floor_height()
 
-        def metres(x: float, y: float, floor_id: str | None, proxy: BermudaDevice) -> float:
+        def meters(x: float, y: float, floor_id: str | None, proxy: BermudaDevice) -> float:
             floor = self.fr.async_get_floor(floor_id) if floor_id else None
             level = floor.level if floor is not None else None
             apart = level is not None and proxy.floor_level is not None
@@ -303,14 +303,14 @@ class BermudaMapKnownMixin:
             for proxy in proxies.values():
                 readings = self._known_heard.get((address, proxy.address), ())
                 if len(readings) >= MIN_READINGS:
-                    distance = metres(x, y, floor_id, proxy)
+                    distance = meters(x, y, floor_id, proxy)
                     heard = Observation(address, proxy.address, distance, statistics.median(readings), len(readings))
                     seen.append(Known(heard, x, y, floor_id))
         for spot in self.map_spots:
             raise_by = 0.0 if spot.get("levels") else OLD_SPOT_DB
             for proxy_address, (rssi, count) in spot["heard"].items():
                 if (pinned := proxies.get(proxy_address)) is not None:
-                    distance = metres(spot["x"], spot["y"], spot.get("floor_id"), pinned)
+                    distance = meters(spot["x"], spot["y"], spot.get("floor_id"), pinned)
                     heard = Observation(spot["device"], proxy_address, distance, float(rssi) + raise_by, int(count))
                     seen.append(Known(heard, spot["x"], spot["y"], spot.get("floor_id")))
         return seen
@@ -365,8 +365,8 @@ class BermudaMapKnownMixin:
                 for a, then in proposal.ref_powers.items()
             ],
             "spread": proposal.rms,
-            "metres_off_before": proposal.metres_off_before,
-            "metres_off_after": proposal.metres_off_after,
+            "meters_off_before": proposal.meters_off_before,
+            "meters_off_after": proposal.meters_off_after,
             "rows": [
                 {**row, "device": self._known_name(str(row["device"])), "proxy": self._known_name(str(row["proxy"]))}
                 for row in proposal.rows

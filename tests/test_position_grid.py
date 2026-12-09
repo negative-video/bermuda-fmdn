@@ -10,7 +10,7 @@ from custom_components.bermuda import position_grid
 from custom_components.bermuda.map_calibrate import Observation
 from custom_components.bermuda.map_walls import Opening, Room, ScannedFloor, Wall, solid_walls, walls_between
 from custom_components.bermuda.position import (
-    CORE_METRES,
+    CORE_METERS,
     OTHER_FLOOR_SIGMA,
     Fix,
     PositionTracker,
@@ -66,10 +66,10 @@ def _heard(
     readings = []
     for key in keys or grid.expected:
         # The model's figure for the square the point is in, moved from the square's middle to the point itself.
-        middle = math.hypot(shape.xs[square] - PROXIES[key][0], shape.ys[square] - PROXIES[key][1], CORE_METRES)
-        here = math.hypot(point[0] - PROXIES[key][0], point[1] - PROXIES[key][1], CORE_METRES)
-        metres = math.exp(grid.expected[key][square]) * (here / middle) ** grid.slope
-        readings.append(Reading(*PROXIES[key], metres * factor, sigma=sigma, proxy=key))
+        middle = math.hypot(shape.xs[square] - PROXIES[key][0], shape.ys[square] - PROXIES[key][1], CORE_METERS)
+        here = math.hypot(point[0] - PROXIES[key][0], point[1] - PROXIES[key][1], CORE_METERS)
+        meters = math.exp(grid.expected[key][square]) * (here / middle) ** grid.slope
+        readings.append(Reading(*PROXIES[key], meters * factor, sigma=sigma, proxy=key))
     return readings
 
 
@@ -84,7 +84,7 @@ def test_a_floor_is_cut_into_squares_with_the_walls_to_each_counted():
     assert shape.cell_at(-2.5, 0.0) is None
     assert shape.cell_at(0.0, 9.0) is None
     assert shape.log_range["a"][square] == pytest.approx(
-        math.log(math.hypot(shape.xs[square] - 0.5, shape.ys[square] - 0.6, CORE_METRES))
+        math.log(math.hypot(shape.xs[square] - 0.5, shape.ys[square] - 0.6, CORE_METERS))
     )
     # Counting from a proxy to every square at once gives what counting one line at a time gives.
     solid = solid_walls(_floor())
@@ -95,7 +95,7 @@ def test_a_floor_is_cut_into_squares_with_the_walls_to_each_counted():
     assert shape.walls["a"][square] == 1.0  # through the wall between the rooms
     assert shape.walls["a"][shape.cell_at(*BY_DOOR)] == 0.0  # through its door
     assert shape.walls["d"][square] == 0.0
-    assert shape.walls["a"][shape.cell_at(9.5, 5.0)] == 2.0  # out on the pavement: the outside wall as well
+    assert shape.walls["a"][shape.cell_at(9.5, 5.0)] == 2.0  # out on the sidewalk: the outside wall as well
     assert shape.floors == dict.fromkeys(PROXIES, 0)
 
 
@@ -164,7 +164,7 @@ def test_walls_on_the_way_make_a_reading_mean_less_distance():
     assert math.hypot(without.x - point[0], without.y - point[1]) > 0.8
 
 
-def test_a_storey_between_and_what_is_left_over_shift_what_a_square_reads():
+def test_a_story_between_and_what_is_left_over_shift_what_a_square_reads():
     shape = build_shape(_floor(), [GridProxy("up", 0.5, 0.5, 2.8, 1), GridProxy("a", 0.5, 0.5)])
     square = shape.cell_at(2.0, 2.0)
     louder = [0.0] * len(shape.xs)
@@ -188,7 +188,7 @@ def _row() -> Grid:
 
 def _row_heard(point: tuple[float, float], sigma: float = 0.15) -> list[Reading]:
     return [
-        Reading(x, y, math.hypot(point[0] - x, point[1] - y, CORE_METRES), sigma=sigma, proxy=key)
+        Reading(x, y, math.hypot(point[0] - x, point[1] - y, CORE_METERS), sigma=sigma, proxy=key)
         for key, (x, y) in {"a": (2.0, 3.0), "b": (6.0, 3.0)}.items()
     ]
 
@@ -308,12 +308,12 @@ def _known(model: dict[str, float], floor: str = "down", count: int = 20) -> lis
     for number in range(12):
         x, y = 0.8 + 6.4 * (number % 4) / 3, 0.8 + 4.4 * (number // 4) / 2
         for key, place in PROXIES.items():
-            metres = math.hypot(x - place[0], y - place[1])
+            meters = math.hypot(x - place[0], y - place[1])
             walls = walls_between(solid, place, (x, y))
-            rssi = -59.0 - 10 * model["rate"] * math.log10(max(metres, 0.3)) - model["wall_db"] * walls
+            rssi = -59.0 - 10 * model["rate"] * math.log10(max(meters, 0.3)) - model["wall_db"] * walls
             if key == "b" and number == 5:
                 rssi += 6.0  # heard louder than the model has it at one spot
-            known.append(Known(Observation("phone", key, metres, rssi, count), x, y, floor))
+            known.append(Known(Observation("phone", key, meters, rssi, count), x, y, floor))
     return known
 
 
@@ -348,7 +348,7 @@ def test_a_homes_grids_come_with_the_wall_model_its_known_places_give():
     built = floor_grids(plans, levels, proxies, known, shapes=plain.shapes, **settings)
     assert built.shapes["down"] is plain.shapes["down"]  # the slow part is not done again
     assert built.model.rate == pytest.approx(2.2, abs=0.05)
-    assert built.model.wall_db == pytest.approx(7.0, abs=1.2)  # held towards what walls usually cost
+    assert built.model.wall_db == pytest.approx(7.0, abs=1.2)  # held toward what walls usually cost
     assert len(built.model.left_over) == 48
     down = built.grids["down"]
     assert down.slope == pytest.approx(built.model.rate / 3.0)

@@ -28,7 +28,7 @@ def expected_lingering_timers() -> bool:
     """Tolerate lingering timers from the HA bluetooth scanner backend.
 
     The bluetooth scanners schedule device-expiry timers that are not torn
-    down within a single test; this is backend behaviour, not a Bermuda leak.
+    down within a single test; this is backend behavior, not a Bermuda leak.
     """
     return True
 

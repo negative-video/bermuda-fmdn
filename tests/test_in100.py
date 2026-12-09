@@ -169,7 +169,7 @@ async def test_in100_signal_creates_sensors_end_to_end(hass: HomeAssistant, setu
     """Firing SIGNAL_DEVICE_IN100_NEW registers exactly the three IN100 sensors."""
     coordinator = setup_bermuda_entry.runtime_data.coordinator
     dev = coordinator._get_or_create_device("AA:BB:CC:DD:EE:01")
-    addr = dev.address  # canonical (normalised) key the platform looks up
+    addr = dev.address  # canonical (normalized) key the platform looks up
     dev.create_sensor = True
     dev.name_by_user = "IN100 Beacon"
     dev.make_name()

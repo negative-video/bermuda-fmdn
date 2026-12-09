@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from cryptography.hazmat.primitives.ciphers import Cipher, modes
     from homeassistant.components.bluetooth import BluetoothCallback
 
-type Cancellable = Callable[[], None]
+type Cancelable = Callable[[], None]
 
 
 class ResolvableMAC(NamedTuple):
@@ -210,7 +210,7 @@ class BermudaIrkManager:
             for cb in callbacks:
                 cb(service_info, BluetoothChange.ADVERTISEMENT)
 
-    def register_irk_callback(self, callback: BluetoothCallback, irk: bytes) -> Cancellable:
+    def register_irk_callback(self, callback: BluetoothCallback, irk: bytes) -> Cancelable:
         """
         Register to receive a callback when a newly resolved mac is available.
 

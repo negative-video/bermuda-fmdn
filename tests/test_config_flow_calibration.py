@@ -49,7 +49,7 @@ from custom_components.bermuda.const import (
     DOMAIN,
     NAME,
 )
-from custom_components.bermuda.util import rssi_to_metres
+from custom_components.bermuda.util import rssi_to_meters
 
 # A pretend tracked device + scanner that the calibration wizard understands.
 TRACKED_ADDR = "aa:bb:cc:dd:ee:f0"

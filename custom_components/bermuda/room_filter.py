@@ -11,7 +11,7 @@ each update cycle every candidate room gets a score from two kinds of evidence:
   measured with a phone held by hand turned out to point at the wrong room from the sofa. The one
   exception is a proxy whose correction was worked out from devices at known places on the map
   (``hearing``): that is measured against real distances with several devices, and a proxy shut
-  in a cupboard hears everything 20 dB too quietly, so without it its room could never win.
+  in a closet hears everything 20 dB too quietly, so without it its room could never win.
 * **Pattern** (trained rooms): how well the whole reading from all proxies fits the room's trained
   spots (:func:`room_learning.match_rooms` scores). Rooms with no training get a fixed penalty, so
   a trained room that fits well beats an untrained one that is merely about as loud.
@@ -28,9 +28,9 @@ trap a device). This stops impossible jumps (Bedroom straight to Kitchen) and he
 side of a wall without a door, where the loudness alone is close.
 
 **Rooms without a proxy** (eg a Hallway) can only be told apart by training. They take their loudness
-from their loudest proxy-room neighbour through a door, a little behind it (through a chain of such
+from their loudest proxy-room neighbor through a door, a little behind it (through a chain of such
 rooms if need be: Front Garden -> Hallway -> Living Room), so they only come into play when the device
-is loud in a neighbouring room. Then the trained pattern and the usual loudness decide.
+is loud in a neighboring room. Then the trained pattern and the usual loudness decide.
 
 **Usual loudness** (learned per device and room): the trained pattern ignores how loud a device is
 overall, so a tag in the garden behind the dining room wall looks like a quiet spot in the Dining
@@ -66,7 +66,7 @@ UNHEARD = LOUDNESS_FLOOR
 # than an untrained room that is clearly quieter.
 PATTERN_CAP = 4.0
 EMPTY_ROOM_PENALTY = 1.0  # presence sensors say nobody is there: a tie-breaker only, as radars can miss a dog
-NO_PROXY_PENALTY = 1.0  # a proxy-less room starts this far behind its loudest door neighbour
+NO_PROXY_PENALTY = 1.0  # a proxy-less room starts this far behind its loudest door neighbor
 # Right next to a proxy: when the loudest proxy beats the next-loudest room by more than LEAD_FREE dB,
 # the device is beside it, so a room without a proxy loses (every LEAD_DB beyond costs more, squared,
 # down to the floor). A phone 30 cm from the living-room proxy leads by ~26 dB; a tag lying in the
@@ -90,7 +90,7 @@ LEVEL_DB = 4.0
 LEVEL_CAP = 4.0
 LEVEL_CONFIDENT = 0.9  # belief needed before a reading teaches the room's usual loudness
 LEVEL_EVERY = 5.0  # seconds between remembered samples (consecutive readings are not independent)
-LEVEL_HOUR = 3600.0  # readings are summarised into one median per this many seconds (wall clock)
+LEVEL_HOUR = 3600.0  # readings are summarized into one median per this many seconds (wall clock)
 LEVEL_HOUR_MAX = 720  # readings kept for the current hour (one per LEVEL_EVERY)
 LEVEL_MIN = 24  # readings an hour needs to count (~2 min), and the minimum before anything is used
 LEVEL_DAYS = 7.0  # hourly medians older than this are dropped
@@ -156,7 +156,7 @@ def room_evidence(
     beside_proxy = -min(((lead - LEAD_FREE) / LEAD_DB) ** 2, -LOUDNESS_FLOOR) if lead > LEAD_FREE else 0.0
 
     def borrowed(area: str, seen: frozenset[str]) -> float:
-        # No proxy of its own: as loud as its loudest door neighbour, a little behind (per room crossed).
+        # No proxy of its own: as loud as its loudest door neighbor, a little behind (per room crossed).
         best = LOUDNESS_FLOOR
         for n in (doors or {}).get(area, ()):
             if n in seen:
@@ -326,7 +326,7 @@ def _predict(
     """
     One cycle of possible movement: stay put most of the time, otherwise move.
 
-    Without doors a move can land in any room (the original behaviour). With doors, a move from a room
+    Without doors a move can land in any room (the original behavior). With doors, a move from a room
     that has doors mostly goes through them; LEAK_SHARE of it still lands anywhere. Nothing moves into
     a ``closed`` room (a gated room whose door is shut); that share stays where it was.
     """

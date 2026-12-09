@@ -40,7 +40,7 @@ def _wall(a: tuple[float, float], b: tuple[float, float], openings: list[dict] |
 
 def fml_house() -> dict:
     """
-    A made-up two-storey house as an FML export, in centimetres, with its corner at (-100, -200).
+    A made-up two-story house as an FML export, in centimeters, with its corner at (-100, -200).
 
     Ground: a 4 x 3 m Kitchen and, to its right, an L-shaped Lounge. First: a Bedroom over the kitchen.
     """
@@ -104,7 +104,7 @@ def fml_text() -> str:
     return json.dumps(fml_house())
 
 
-def test_a_scan_is_read_in_metres_with_its_corner_at_nought():
+def test_a_scan_is_read_in_meters_with_its_corner_at_nought():
     ground, first = parse_fml(fml_text())  # the attic and the cellar have nothing on them and are left out
     assert (ground.name, first.name) == ("Ground", "First")
     assert ground.bounds() == (0.0, 0.0, 10.0, 6.0)
@@ -132,7 +132,7 @@ def test_a_scan_is_read_in_metres_with_its_corner_at_nought():
 
 def test_a_scan_that_grew_can_be_anchored_to_the_corner_it_had():
     ground, first = parse_fml(fml_text())
-    assert ground.corner == first.corner == (-1.0, -2.0)  # in the file's own coordinates, metres
+    assert ground.corner == first.corner == (-1.0, -2.0)  # in the file's own coordinates, meters
     assert ground.anchored((-1.0, -2.0)) is ground
     assert ground.moved(3, 3).corner == (-1.0, -2.0)
 
@@ -188,7 +188,7 @@ def test_the_nearest_place_inside_a_room():
     assert kitchen.nearest_inside(5.0, 1.5) == pytest.approx((3.75, 1.5))
     assert kitchen.nearest_inside(2.0, -3.0) == pytest.approx((2.0, 0.25))
     assert kitchen.nearest_inside(5.0, 1.5, margin=0.5) == pytest.approx((3.5, 1.5))
-    # Beyond a corner: in from the corner, towards the middle of the room.
+    # Beyond a corner: in from the corner, toward the middle of the room.
     x, y = kitchen.nearest_inside(6.0, 5.0)
     assert map_walls._inside(x, y, kitchen.outline)
     assert math.hypot(x - 4.0, y - 3.0) == pytest.approx(0.25, abs=0.01)

@@ -56,7 +56,7 @@ class BermudaSensor(BermudaEntity, SensorEntity):
             return STATE_NOT_HOME_LABEL
         if self._device.area_is_unknown:
             # Evidence too weak/ambiguous to place the device. Expose Home
-            # Assistant's native "unknown" state (localised automatically, e.g.
+            # Assistant's native "unknown" state (localized automatically, e.g.
             # "Inconnu" in French) rather than a hard-coded English "Unknown".
             return None
         return self._device.area_name
@@ -232,7 +232,7 @@ class BermudaSensorRange(BermudaSensor):
 
     @property
     def native_unit_of_measurement(self) -> str:
-        """Results are in metres."""
+        """Results are in meters."""
         return UnitOfLength.METERS
 
     @property

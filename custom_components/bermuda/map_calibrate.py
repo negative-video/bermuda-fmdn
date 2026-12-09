@@ -1,14 +1,14 @@
 """
 Calibrating distances from devices whose place on the map is known.
 
-Bermuda turns a signal strength into metres with ``10 ** ((ref_power - rssi) / (10 * attenuation))``,
+Bermuda turns a signal strength into meters with ``10 ** ((ref_power - rssi) / (10 * attenuation))``,
 after adding the hearing proxy's own correction to the reading. The guided calibration measures
 those numbers with a phone held 1 m and 3 m from a proxy. The map offers something easier: once
 the proxies are pinned, every device put down at a known place (a TV that never moves, a phone
 set down on a spot for half a minute) has a known distance to every proxy, and each proxy's
 reading of it is one equation::
 
-    reading = strength of the device at 1 m - the proxy's correction - 10 * fade rate * log10(metres)
+    reading = strength of the device at 1 m - the proxy's correction - 10 * fade rate * log10(meters)
 
 ``propose`` solves all of them at once, by least squares, for
 
@@ -23,13 +23,13 @@ A few readings through a thick wall are weighed down rather than believed (Huber
 
 One thing no reading can tell: whether every proxy hears a little better or every device is a
 little louder (add the same to every strength and every correction and each reading still fits).
-Proxies that hear worse than they should are common (one in a cupboard loses 20 dB); proxies that
+Proxies that hear worse than they should are common (one in a closet loses 20 dB); proxies that
 hear better are not. So the proxy in the middle is taken as hearing normally, which several
 proxies settle outright. Between two proxies (or the middle two of four) there is room left, and
 the devices decide: in the middle, they are as loud as a device usually is (``typical``), as far
 as that room allows. See ``_level``.
 
-Pure maths: nothing here touches Home Assistant.
+Pure math: nothing here touches Home Assistant.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
 MIN_READINGS: Final = 5  # readings of a device by a proxy before their middle value counts
-NEAREST_METRES: Final = 0.3  # closer than this the formula no longer holds: treated as this far
+NEAREST_METERS: Final = 0.3  # closer than this the formula no longer holds: treated as this far
 MIN_ATTENUATION: Final = 2.0  # a fade rate outside this range is not believed: the present one is kept
 MAX_ATTENUATION: Final = 5.0  # (2 is open air with nothing in the way; indoors it is higher)
 SPARE_READINGS: Final = 4  # readings there must be beyond one per unknown before the fade rate is worked out
@@ -61,10 +61,10 @@ ROUNDS: Final = 4
 OPEN_RATE: Final = 2.2  # the fade rate with nothing in the way
 OPEN_RATE_RANGE: Final = (1.6, 3.5)
 HOLD_OPEN_RATE: Final = 150.0
-WALL_DB: Final = 4.0  # what one inside wall costs (plasterboard about 3, brick 6 to 10)
+WALL_DB: Final = 4.0  # what one inside wall costs (drywall about 3, brick 6 to 10)
 WALL_DB_RANGE: Final = (0.0, 12.0)
 HOLD_WALL_DB: Final = 3.0
-FLOOR_DB: Final = 8.0  # what the floor between two storeys costs (timber about 8, concrete twice that)
+FLOOR_DB: Final = 8.0  # what the floor between two stories costs (timber about 8, concrete twice that)
 FLOOR_DB_RANGE: Final = (0.0, 25.0)
 HOLD_FLOOR_DB: Final = 1.0
 
@@ -75,11 +75,11 @@ class Observation:
 
     device: str  # its address: a device has one strength, wherever it was put down
     proxy: str
-    metres: float  # the real distance between them, floors included
+    meters: float  # the real distance between them, floors included
     rssi: float  # dBm: the middle of the levels the proxy had of it (``rssi_window``), before its correction
     count: int = MIN_READINGS
     walls: float = 0.0  # walls on the straight line between them, as the scanned plan shows (``wall_model``)
-    floors: int = 0  # storeys between them
+    floors: int = 0  # stories between them
 
 
 @dataclass(frozen=True)
@@ -91,8 +91,8 @@ class Proposal:
     offsets: dict[str, float]  # proxy -> correction, dB
     ref_powers: dict[str, float]  # device -> strength at 1 m, dBm
     rms: float  # dB: how far the readings are from the fit, typically
-    metres_off_before: float  # the middle error of the distances Bermuda gives now, in metres
-    metres_off_after: float  # ... and with these settings
+    meters_off_before: float  # the middle error of the distances Bermuda gives now, in meters
+    meters_off_after: float  # ... and with these settings
     rows: list[dict[str, float | str | int]] = field(default_factory=list)  # one per observation, for the page
 
 
@@ -118,8 +118,8 @@ def _solve(rows: Sequence[Sequence[float]], targets: Sequence[float], size: int)
     return [a[i][size] / a[i][i] if abs(a[i][i]) >= 1e-12 else 0.0 for i in range(size)]
 
 
-def _log_metres(metres: float) -> float:
-    return math.log10(max(metres, NEAREST_METRES))
+def _log_meters(meters: float) -> float:
+    return math.log10(max(meters, NEAREST_METERS))
 
 
 def _telling(observations: Sequence[Observation], devices: Sequence[str], proxies: Sequence[str]) -> float:
@@ -137,7 +137,7 @@ def _telling(observations: Sequence[Observation], devices: Sequence[str], proxie
         row[devices.index(seen.device)] = 1.0
         row[len(devices) + proxies.index(seen.proxy)] = 1.0
         rows.append(row)
-        targets.append(_log_metres(seen.metres))
+        targets.append(_log_meters(seen.meters))
     for i in range(size):  # a breath of hold, so levels nothing pins down are still solved
         rows.append([1e-3 if j == i else 0.0 for j in range(size)])
         targets.append(0.0)
@@ -169,7 +169,7 @@ def _fit(
             row = [0.0] * size
             row[devices.index(seen.device)] = root
             row[len(devices) + proxies.index(seen.proxy)] = -root
-            fade = -10 * _log_metres(seen.metres)
+            fade = -10 * _log_meters(seen.meters)
             if free_attenuation:
                 row[-1] = root * fade
                 targets.append(root * seen.rssi)
@@ -193,7 +193,7 @@ def _fit(
             - (
                 answer[devices.index(seen.device)]
                 - answer[len(devices) + proxies.index(seen.proxy)]
-                - 10 * rate * _log_metres(seen.metres)
+                - 10 * rate * _log_meters(seen.meters)
             )
             for seen in observations
         ]
@@ -209,7 +209,7 @@ class WallModel:
 
     rate: float  # the fade rate with nothing in the way
     wall_db: float  # dB lost to each wall on the way
-    floor_db: float  # dB lost to each storey between
+    floor_db: float  # dB lost to each story between
     offsets: dict[str, float]  # proxy -> correction, dB
     ref_powers: dict[str, float]  # device -> strength at 1 m, dBm
     rms: float  # dB: how far the readings are from the fit, typically
@@ -221,7 +221,7 @@ class WallModel:
         How far off the model is, typically, at a place it was not fitted to (dB).
 
         More than ``rms``: the fit had a level of its own to spend on every device and proxy, and
-        the wall and storey losses, so it sits closer to its own readings than to new ones. The
+        the wall and story losses, so it sits closer to its own readings than to new ones. The
         usual allowance for that is made here (the readings there are over the readings to spare).
         On a real house with 47 readings from eleven places, each place left out in turn, the
         fit's 4.7 dB stood against 5.7 dB at the place left out; this gives 5.4.
@@ -235,21 +235,21 @@ def wall_model(
     observations: Sequence[Observation], *, offsets: Mapping[str, float], typical: float
 ) -> WallModel | None:
     """
-    The fade rate, the loss per wall and per storey, and every proxy's and device's own level.
+    The fade rate, the loss per wall and per story, and every proxy's and device's own level.
 
     The same sum as ``propose``, with two more terms: every reading is also weaker by ``wall_db``
-    for each wall on the way and by ``floor_db`` for each storey. The fade rate that comes out is
+    for each wall on the way and by ``floor_db`` for each story. The fade rate that comes out is
     then the one of open air, lower than the home's overall rate, which has the walls folded in.
 
     Few homes have enough known places to tell a wall's loss from the fade rate with confidence
-    (far places are also the ones behind many walls). So each of the three is held towards what
+    (far places are also the ones behind many walls). So each of the three is held toward what
     homes usually have, firmly enough that a handful of readings cannot run off with it, and kept
     within what walls and floors can be. With too little to go on at all: None.
 
     These numbers are the map's alone. The distance sensors and the room logic keep the settings
     ``propose`` gives, which make a distance right on average with no plan to look at.
     """
-    seen = [o for o in observations if o.count >= MIN_READINGS and o.metres > 0]
+    seen = [o for o in observations if o.count >= MIN_READINGS and o.meters > 0]
     devices = sorted({o.device for o in seen})
     proxies = sorted({o.proxy for o in seen})
     if len(seen) - (len(devices) + len(proxies) - 1) < SPARE_READINGS:
@@ -270,7 +270,7 @@ def wall_model(
             row = [0.0] * size
             row[devices.index(o.device)] = root
             row[len(devices) + proxies.index(o.proxy)] = -root
-            row[levels:] = [-root * 10 * _log_metres(o.metres), -root * o.walls, -root * o.floors]
+            row[levels:] = [-root * 10 * _log_meters(o.meters), -root * o.walls, -root * o.floors]
             rows.append(row)
             targets.append(root * o.rssi)
         for i, proxy in enumerate(proxies):
@@ -290,7 +290,7 @@ def wall_model(
             - (
                 answer[devices.index(o.device)]
                 - answer[len(devices) + proxies.index(o.proxy)]
-                - 10 * rate * _log_metres(o.metres)
+                - 10 * rate * _log_meters(o.meters)
                 - wall_db * o.walls
                 - floor_db * o.floors
             )
@@ -328,7 +328,7 @@ def _level(corrections: Mapping[str, float], powers: Mapping[str, float], typica
     room it goes to where the middle device is as loud as ``typical``. A lone proxy has nothing to
     be compared with, so its correction is left alone.
 
-    In whole dB (towards no change): strengths are kept in whole dB, and a level that is not would
+    In whole dB (toward no change): strengths are kept in whole dB, and a level that is not would
     round each of them differently from the corrections it belongs with.
     """
     if len(corrections) < 2:
@@ -340,7 +340,7 @@ def _level(corrections: Mapping[str, float], powers: Mapping[str, float], typica
     return float(math.trunc(min(max(wanted, room[0]), room[1])))
 
 
-def metres_from(rssi: float, ref_power: float, offset: float, attenuation: float) -> float:
+def meters_from(rssi: float, ref_power: float, offset: float, attenuation: float) -> float:
     """The distance Bermuda gives a raw reading with these settings."""
     return float(10 ** ((ref_power - (rssi + offset)) / (10 * attenuation)))
 
@@ -361,7 +361,7 @@ def propose(
     ``typical`` is the strength at 1 m of a device with no setting of its own (the reference
     power). Nothing to go on (no observations): None.
     """
-    seen = [o for o in observations if o.count >= MIN_READINGS and o.metres > 0]
+    seen = [o for o in observations if o.count >= MIN_READINGS and o.meters > 0]
     if not seen:
         return None
     devices = sorted({o.device for o in seen})
@@ -386,13 +386,13 @@ def propose(
         }
         rows: list[dict[str, float | str | int]] = []
         for o in seen:
-            before = metres_from(o.rssi, ref_powers[o.device], offsets.get(o.proxy, 0.0), attenuation)
-            after = metres_from(o.rssi, new_powers[o.device], new_offsets[o.proxy], max(rate, 0.1))
+            before = meters_from(o.rssi, ref_powers[o.device], offsets.get(o.proxy, 0.0), attenuation)
+            after = meters_from(o.rssi, new_powers[o.device], new_offsets[o.proxy], max(rate, 0.1))
             rows.append(
                 {
                     "device": o.device,
                     "proxy": o.proxy,
-                    "metres": round(o.metres, 2),
+                    "meters": round(o.meters, 2),
                     "before": round(before, 2),
                     "after": round(after, 2),
                     "rssi": round(o.rssi, 1),
@@ -401,7 +401,7 @@ def propose(
             )
 
         def off(key: str) -> float:
-            return round(statistics.median(abs(float(row[key]) - float(row["metres"])) for row in rows), 2)
+            return round(statistics.median(abs(float(row[key]) - float(row["meters"])) for row in rows), 2)
 
         return Proposal(
             attenuation=rate,
@@ -409,8 +409,8 @@ def propose(
             offsets=new_offsets,
             ref_powers=new_powers,
             rms=round(math.sqrt(sum(r * r for r in residuals) / len(residuals)), 1),
-            metres_off_before=off("before"),
-            metres_off_after=off("after"),
+            meters_off_before=off("before"),
+            meters_off_after=off("after"),
             rows=rows,
         )
 
@@ -422,5 +422,5 @@ def propose(
         return kept  # a fade rate no home has: the places or the pins are off somewhere, so it is left alone
     # The settings are there to give distances. A lower fade rate can follow the readings a little more
     # closely in dB and still give worse distances, as it turns every dB a reading wanders into more
-    # metres. A fade rate that does not better the distances of the one in use is not taken.
-    return found if found.metres_off_after < kept.metres_off_after else kept
+    # meters. A fade rate that does not better the distances of the one in use is not taken.
+    return found if found.meters_off_after < kept.meters_off_after else kept

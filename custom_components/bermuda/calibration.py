@@ -10,7 +10,7 @@ them: hold a phone 1 m from a proxy, then 3 m, and (optionally) 1 m from each ot
 * ``attenuation`` follows from the drop between 1 m and 3 m.
 * each proxy's ``rssi_offset`` is whatever lines its 1 m reading up with ``ref_power``.
 
-The maths here is pure; ``apply_scanner_offsets`` is the one function that touches Home Assistant.
+The math here is pure; ``apply_scanner_offsets`` is the one function that touches Home Assistant.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ CHUNK_SECONDS: Final = 5  # the progress screen refreshes this often
 SAMPLE_INTERVAL: Final = 0.5  # how often it checks for a new reading
 MIN_SAMPLES: Final = 3  # fewer readings than this and the proxy barely heard the phone
 MAX_SPREAD_DB: Final = 8.0  # a jumpier signal than this (std dev, dB) gives a poor measurement
-FAR_METRES: Final = 3.0  # the second distance used to work out attenuation (default choice)
+FAR_METERS: Final = 3.0  # the second distance used to work out attenuation (default choice)
 FAR_CHOICES: Final = (2.0, 3.0)  # a proxy that cannot hear the phone at 3 m can be measured at 2 m instead
 MIN_ATTENUATION: Final = 1.0  # outside 1..6 the two readings can't both be right
 MAX_ATTENUATION: Final = 6.0
@@ -59,7 +59,7 @@ class Measurement:
     count: int
 
 
-def summarise(samples: Sequence[float]) -> Measurement | None:
+def summarize(samples: Sequence[float]) -> Measurement | None:
     """Median and spread of the readings, or None if there were too few to trust."""
     if len(samples) < MIN_SAMPLES:
         return None
@@ -71,9 +71,9 @@ def is_stable(measurement: Measurement) -> bool:
     return measurement.spread <= MAX_SPREAD_DB
 
 
-def attenuation_from(rssi_1m: float, rssi_far: float, far_metres: float = FAR_METRES) -> float:
-    """Path-loss exponent from a reading at 1 m and one at ``far_metres``."""
-    return (rssi_1m - rssi_far) / (10 * math.log10(far_metres))
+def attenuation_from(rssi_1m: float, rssi_far: float, far_meters: float = FAR_METERS) -> float:
+    """Path-loss exponent from a reading at 1 m and one at ``far_meters``."""
+    return (rssi_1m - rssi_far) / (10 * math.log10(far_meters))
 
 
 def is_plausible_attenuation(attenuation: float) -> bool:

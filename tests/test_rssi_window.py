@@ -1,4 +1,4 @@
-"""Tests for the level a proxy hears a device at over its last readings (pure maths)."""
+"""Tests for the level a proxy hears a device at over its last readings (pure math)."""
 
 from __future__ import annotations
 

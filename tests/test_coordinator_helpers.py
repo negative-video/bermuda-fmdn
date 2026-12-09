@@ -59,8 +59,8 @@ def test_count_active_scanners_respects_max_age(coordinator):
     assert coordinator.count_active_scanners(max_age=60) == 2
 
 
-def test_get_device_normalises_and_misses(coordinator):
-    """_get_device normalises the MAC and returns None when absent."""
+def test_get_device_normalizes_and_misses(coordinator):
+    """_get_device normalizes the MAC and returns None when absent."""
     coordinator.devices = {"aa:bb:cc:dd:ee:ff": "the-device"}
     assert coordinator._get_device("AA:BB:CC:DD:EE:FF") == "the-device"
     assert coordinator._get_device("AABBCCDDEEFF") == "the-device"

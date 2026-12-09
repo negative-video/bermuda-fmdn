@@ -104,8 +104,8 @@ async def test_a_fixed_device_is_where_it_was_put_and_heard_from_there(
     live._known_sample(now + 10)
     seen = {one.proxy: one for one in live.map_observations()}
     assert set(seen) == {A, B}  # the lounge proxy is not pinned: its distance to the TV is not known
-    assert (seen[A].device, seen[A].metres, seen[A].rssi, seen[A].count) == (TV, 5.0, -72, MIN_READINGS)
-    assert seen[B].metres == pytest.approx(math.sqrt(1 + 16 + 2.8**2))  # one floor up
+    assert (seen[A].device, seen[A].meters, seen[A].rssi, seen[A].count) == (TV, 5.0, -72, MIN_READINGS)
+    assert seen[B].meters == pytest.approx(math.sqrt(1 + 16 + 2.8**2))  # one floor up
     assert live.map_page()["readings"] == 2
     page = live.map_page(plan=False)
     assert [(device["name"], device["placed"]) for device in page["tracked"]] == [("Phone", False), ("TV", True)]
@@ -166,7 +166,7 @@ async def test_a_device_is_drawn_inside_the_room_bermuda_has_it_in(hass, setup_b
         (drawn,) = (d for d in live.map_snapshot("main_floor")["devices"] if d["address"] == PHONE)
         return drawn
 
-    # Bermuda has it in the kitchen (4 x 3 m); its distances alone put it a metre into the lounge next door.
+    # Bermuda has it in the kitchen (4 x 3 m); its distances alone put it a meter into the lounge next door.
     phone.area_id, phone.area_name = areas["Kitchen"].id, "Kitchen"
     drawn = drawn_at(Fix(5.0, 1.5, 0.8, 2, 1.0))
     assert (drawn["x"], drawn["y"], drawn["outside"], drawn["error"]) == (3.75, 1.5, 1.25, 0.8)
@@ -259,7 +259,7 @@ async def test_a_device_that_is_here_now_leaves_a_spot_and_teaches_its_room(
     assert [(s["id"], s["name"], s["proxies"]) for s in page["spots"]] == [(spot["id"], "Phone", 1)]
     (seen,) = live.map_observations()
     assert (seen.device, seen.proxy, seen.rssi, seen.count) == (PHONE, A, -63.5, 6)
-    assert seen.metres == pytest.approx(math.hypot(1.0, 0.5), abs=1e-3)
+    assert seen.meters == pytest.approx(math.hypot(1.0, 0.5), abs=1e-3)
     # The spot says that it holds levels. One kept before levels were holds the middle reading, which is
     # a few dB under the level it would have had: it is raised by that much.
     assert spot["levels"] is True
@@ -410,8 +410,8 @@ async def test_a_room_said_to_be_an_area_is_taught_as_that_area(hass, setup_berm
     assert live.training_status(PHONE)["area_id"] == "sitting_room"
 
 
-def _strength(metres: float, power: float, hears: float, rate: float = 2.5) -> float:
-    return power - hears - 10 * rate * math.log10(metres)
+def _strength(meters: float, power: float, hears: float, rate: float = 2.5) -> float:
+    return power - hears - 10 * rate * math.log10(meters)
 
 
 async def test_known_places_calibrate_the_distances(hass, setup_bermuda_entry, coordinator, plans, home):  # noqa: F811
@@ -468,7 +468,7 @@ async def test_known_places_calibrate_the_distances(hass, setup_bermuda_entry, c
     assert strengths["TV"][0] == -50.0  # its own
     assert strengths["Relay"][0] == -55.0  # the shared setting
     assert strengths["TV"][1] - strengths["Relay"][1] == pytest.approx(17.0, abs=1.0)
-    assert said["metres_off_after"] < 0.4 < said["metres_off_before"]
+    assert said["meters_off_after"] < 0.4 < said["meters_off_before"]
     assert said["spread"] < 1.0
     assert {row["device"] for row in said["rows"]} == {"TV", "Relay", "Phone", "Old tag"}
     assert {row["proxy"] for row in said["rows"]} == {"Kitchen", "Bedroom", "Lounge"}

@@ -41,7 +41,7 @@ from .rssi_filters import (
     rssi_dispersion,
 )
 from .rssi_window import KEEP_READINGS, Level, window_level
-from .util import clean_charbuf, rssi_to_metres
+from .util import clean_charbuf, rssi_to_meters
 
 if TYPE_CHECKING:
     from bleak.backends.scanner import AdvertisementData
@@ -144,7 +144,7 @@ class BermudaAdvert:
         """
         #
         # We might get called without there being a new advert to process, so
-        # exit quickly if that's the case (ideally we will catch it earlier in future)
+        # exit quickly if that's the case (ideally we will catch it earlier in the future)
         #
         if scanner_device is not self.scanner_device:
             _LOGGER.debug(
@@ -257,7 +257,7 @@ class BermudaAdvert:
                 _want_name_update = True
                 del self.service_uuids[HIST_KEEP_COUNT:]
 
-        # Recognise known item-trackers (AirTag, Tile, SmartTag...) by signature.
+        # Recognize known item-trackers (AirTag, Tile, SmartTag...) by signature.
         # Cheap and idempotent; only attempted until a match is found.
         if self._device.tracker_type is None:
             self._device.identify_tracker_type(self)
@@ -281,7 +281,7 @@ class BermudaAdvert:
         Clamps a spike to the recent median when it exceeds a MAD-derived threshold,
         then exponentially smooths it, and refreshes the dispersion (jitter) estimate.
         The window/alpha/threshold come from the device's mobility mode (see the
-        rssi_filters module for the pure maths).
+        rssi_filters module for the pure math).
         """
         policy = self._rssi_filter_policy()
         sample = clamp_outlier(adjusted_rssi, self.hist_rssi_adjusted[: policy.window], policy.base_outlier_db)
@@ -327,7 +327,7 @@ class BermudaAdvert:
             # Override (e.g. a ref_power change between cycles): reuse the last
             # filtered RSSI rather than feeding a phantom sample into the filter.
             filtered_rssi = self.rssi_filtered if self.rssi_filtered is not None else adjusted_rssi
-        distance = rssi_to_metres(filtered_rssi, ref_power, self.conf_attenuation)
+        distance = rssi_to_meters(filtered_rssi, ref_power, self.conf_attenuation)
         self.rssi_distance_raw = distance
         if reading_is_new:
             # Add a new historical reading
@@ -362,17 +362,17 @@ class BermudaAdvert:
         """
         The distance that level stands for, with the level itself; None when there is none to go by.
 
-        This is the distance the map's position is worked out from: the level is turned into metres
+        This is the distance the map's position is worked out from: the level is turned into meters
         once, with the proxy's correction and the device's strength. ``rssi_distance`` (what the
-        distance sensors and the room logic use) is smoothed in metres and keeps to the nearest
+        distance sensors and the room logic use) is smoothed in meters and keeps to the nearest
         recent reading, which suits "which proxy is nearest" and reads short as a measurement.
         """
         level = self.level(now)
         ref_power = self.conf_ref_power if self.ref_power == 0 else self.ref_power
         if level is None or ref_power is None or self.conf_attenuation is None:
             return None
-        metres = rssi_to_metres(round(level.rssi + self.conf_rssi_offset, 1), ref_power, self.conf_attenuation)
-        return (metres, level) if metres is not None else None
+        meters = rssi_to_meters(round(level.rssi + self.conf_rssi_offset, 1), ref_power, self.conf_attenuation)
+        return (meters, level) if meters is not None else None
 
     def set_ref_power(self, value: float) -> float | None:
         """
@@ -383,7 +383,7 @@ class BermudaAdvert:
         propagates its own ref_power to our parent.
 
         Note that it is unlikely to return None as its only returning the raw, not filtered
-        distance = the exception being uninitialised entries.
+        distance = the exception being uninitialized entries.
         """
         # When the user updates the ref_power we want to reflect that change immediately,
         # and not subject it to the normal smoothing algo.
@@ -522,7 +522,7 @@ class BermudaAdvert:
         del self.hist_velocity[HIST_KEEP_COUNT:]
 
     def to_dict(self) -> dict[str, Any]:
-        """Convert class to serialisable dict for dump_devices."""
+        """Convert class to serializable dict for dump_devices."""
         # using "is" comparisons instead of string matching means
         # linting and typing can catch errors.
         out: dict[str, Any] = {}

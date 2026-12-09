@@ -5,7 +5,7 @@ Pins the performance fix in ``_async_update_data_internal`` (Phase 3): per-devic
 cycle (seen on the air, tracked, scanner, metadevice, metadevice source, or a
 configured-but-unseen device) and must NOT run over dormant untracked noise that
 nothing reads. They also pin that the tracked/configured devices keep their
-previous behaviour: always processed, entities still signalled, a configured
+previous behavior: always processed, entities still signaled, a configured
 device never seen on the air still gets claimed for entity creation.
 """
 

@@ -25,11 +25,11 @@ beacon is. Everything is calculated locally: no cloud, no extra hardware, no net
 |---|---|
 | **Rooms** | Each tracked device gets an Area sensor that says which room it is in, plus distance, floor and a home/away `device_tracker` you can attach to a Person. |
 | **[The map](#the-map)** | Bermuda works out where your proxies are relative to each other and draws every tracked device on that plan, on top of your own floor plan image or the walls from a room-scanning app if you give it one, with a circle showing how far off it may be. A home with several floors gets a map for each floor, and the **Bermuda Map** page in the sidebar lets you drag proxies and devices to where they really are. |
-| **[Places](#places)** | Name a spot ("Key hook", "Sofa") once with any device; every tracked device is then recognised there. Ask Assist "where are my keys?". |
-| **[Room learning](#room-learning)** | Teach a room that keeps getting confused with its neighbour, once, with any phone. Works for rooms that have no proxy at all. |
+| **[Places](#places)** | Name a spot ("Key hook", "Sofa") once with any device; every tracked device is then recognized there. Ask Assist "where are my keys?". |
+| **[Room learning](#room-learning)** | Teach a room that keeps getting confused with its neighbor, once, with any phone. Works for rooms that have no proxy at all. |
 | **[Find Hub tags](#google-find-hub-tags)** | Google Find Hub tags and phones, which change their address every few minutes, are followed as one device. |
 | **[Calibration without a tape measure](#known-places)** | Drop a TV, a relay or a phone on the map where it really is, and Bermuda works out the distance settings from what the proxies hear of it. Or the [guided way](#calibrating-distances): hold a phone at 1 m and 3 m. |
-| **[A device picker that scales](#choosing-what-to-track)** | Tick boxes, devices labelled with what they are and how far away, and whole kinds hidden at once. |
+| **[A device picker that scales](#choosing-what-to-track)** | Tick boxes, devices labeled with what they are and how far away, and whole kinds hidden at once. |
 
 <p align="center"><img src="img/map-example.svg" alt="Example of the Bermuda map on a floor plan: four proxies and four tracked devices, each with an error circle" width="640"></p>
 
@@ -88,7 +88,7 @@ Everything is under **Settings → Devices & services → Bermuda → Configure*
 1. **Add devices.** Nearby devices are listed strongest first, so yours are near the top. Tick the ones to track.
    Each gets its own device page with sensors.
 2. **Track a phone.** iPhones, Apple Watches and most Android phones change their Bluetooth address every few
-   minutes. To follow one, either enter its key (**Settings → Enrol a phone by key**, which sets up Home
+   minutes. To follow one, either enter its key (**Settings → Enroll a phone by key**, which sets up Home
    Assistant's [Private BLE Device](https://www.home-assistant.io/integrations/private_ble_device/)), or on
    Android turn on the Companion app's **BLE Transmitter** and add the iBeacon it sends.
 3. **Calibrate distances** (two minutes with a phone, see [below](#calibrating-distances)). Rooms work without it,
@@ -112,7 +112,7 @@ A device is placed in the Area of the proxy that hears it best, with smoothing s
 Things you can tell it, all optional, under **Configure → Settings**:
 
 - **Doors between rooms.** Tick the pairs of rooms you can walk straight between. Devices then move through doors
-  rather than jumping through walls, and a room without a proxy (a hallway, a garden) can be recognised once
+  rather than jumping through walls, and a room without a proxy (a hallway, a garden) can be recognized once
   trained. On the next screen you can give such a room a door sensor: a device is then only moved into that room
   while the door is open or was open in the last two minutes.
 - **Presence sensors.** Pick motion, occupancy or contact entities whose Area should win while they are on,
@@ -132,7 +132,7 @@ changes a device's Area.
 - **`image.bermuda_global_map`**, a picture like the one at the top of this page. Proxies are squares (filled =
   pinned by you, hollow = placed by Bermuda) and each tracked device is a dot inside a circle. The circle is the
   error radius: the device is most likely somewhere inside it. Without a floor plan, dashed lines join the proxies
-  whose distance has been measured. The numbers along the top and left edges are metres. The entity's `proxies`
+  whose distance has been measured. The numbers along the top and left edges are meters. The entity's `proxies`
   and `devices` attributes carry the same positions, for cards and templates that want to draw their own.
 - **One more map for each floor** (`image.bermuda_global_map_<floor>`) in a home with
   [more than one floor](#more-than-one-floor), showing only the devices on that floor.
@@ -163,25 +163,25 @@ height between floors taken out of their distances (see [more than one floor](#m
 1. Save a picture of your floor plan as a PNG or JPEG of up to 1.5 MB (about 1600 pixels wide is plenty) in the
    `www` folder of your Home Assistant configuration.
 2. Open **Configure → Map → Floor plan image**, give it as `/local/your-file.png`, and say how wide the whole
-   picture is in real life, in metres. Measure one wall you can see on it and work the width out from there.
-3. Pin your proxies where they are on the picture (next section). The metre marks along the edges are there to
+   picture is in real life, in meters. Measure one wall you can see on it and work the width out from there.
+3. Pin your proxies where they are on the picture (next section). The meter marks along the edges are there to
    read the places off.
 
 The picture's top-left corner is the plan's (0, 0) unless you move it. With a floor plan the map is always drawn in
-light colours, since floor plans are drawn on white. The same thing as an action:
+light colors, since floor plans are drawn on white. The same thing as an action:
 
 ```yaml
 action: bermuda.set_map_background
 data:
   path: /local/floorplan.png
-  width: 12.5              # metres, the whole image
+  width: 12.5              # meters, the whole image
 ```
 
 <a id="a-scanned-floor-plan"></a>**A scanned floor plan: walls and rooms from a scanning app**
 
 A room-scanning app on a phone with LiDAR measures your rooms as you walk through them. Bermuda reads such an
 app's export and draws the walls, doors, windows and room names on each floor's map. It brings its own scale, so
-there is no width to work out, and it is drawn in the map's own colours, light or dark.
+there is no width to work out, and it is drawn in the map's own colors, light or dark.
 
 1. Scan your rooms. Give each room the name its Area has in Home Assistant ("Guest Bedroom"): that is how Bermuda
    tells which floor of the scan is which floor of your home.
@@ -219,22 +219,22 @@ scanned floor gets its own map at once, even before a proxy is known there: drag
 page](#the-map-page). A half-finished scan is fine. Scan more rooms later, export under the same file name, and upload
 it again: the pairing, the rooms' areas and any moves you made are kept, and every wall stays where it was drawn, with
 your pins and fixed devices still in place. Rooms scanned above or to the left of everything there was are drawn above
-or left of (0, 0). A file under another name starts afresh.
+or left of (0, 0). A file under another name starts again.
 
 The scan is drawn on the floors' own maps, not on the whole-house map, where the floors lie on top of each other.
 A floor can have a picture as well; the walls are then drawn over it.
 
-The walls are more than a drawing. A wall between a device and a proxy weakens the signal as a few more metres of
+The walls are more than a drawing. A wall between a device and a proxy weakens the signal as a few more meters of
 open room would, and with the scan Bermuda knows which walls are in the way. A device on a scanned floor is placed
 by weighing every spot on that floor (squares 0.75 m across, out to 2 m around the scan) against what each proxy
 hears, with the walls on the straight line to each proxy counted in. Doors and windows do not count; for a proxy on
 another floor, the floor between counts too. Two spots that fit equally well are both shown, as before. How much
-one wall and one storey cost in your home is worked out from the devices you put at [known places](#known-places),
+one wall and one story cost in your home is worked out from the devices you put at [known places](#known-places),
 and what the proxies hear at those places also corrects the map around them: a few spots spread through the
 rooms, some of them behind a wall from the nearest proxy, are what it learns from. Until there are enough of
 them, the walls are left out and only the shape of the home counts. Known places also tell the map how far
 to trust a proxy's level in your home: without them it allows a cautious 8 dB, which on a scanned floor draws
-devices near an outside wall towards the middle of the home, so a handful of known places spread through the
+devices near an outside wall toward the middle of the home, so a handful of known places spread through the
 rooms is worth doing for the map alone. All of this
 is for the map alone. Distances, the distance sensors and the rooms are worked out as they always were, and a
 floor without a scan is placed as before. Bermuda takes a device on a scanned floor to be within 2 m of the scan:
@@ -266,7 +266,7 @@ data:
 Two things Bermuda needs from you:
 
 - **A level on every floor** (Settings → Areas, labels & zones → edit the floor). The level is how Bermuda
-  knows that two floors are one or two storeys apart. Without it, distances measured between floors are used as
+  knows that two floors are one or two stories apart. Without it, distances measured between floors are used as
   if they were on the same floor.
 - **The height between floors**, if yours is not about 2.8 m: **Configure → Map → Height between floors**, or
   `bermuda.set_map_floor_height`. Measure from one floor's surface to the next floor's surface.
@@ -280,12 +280,12 @@ that floor a plan image of its own.
 
 **Bermuda Map** in Home Assistant's sidebar shows one floor at a time (the tabs at the top), with its scanned
 plan, the located devices and a list of the floor's proxies and your tracked devices beside it. The grid is true to
-the scan's scale: a line every metre with half metres between (or every five feet with single feet between; the
-**Metres / Feet** button switches, and starts out as Home Assistant's own unit system), rulers along the top and the
+the scan's scale: a line every meter with half meters between (or every five feet with single feet between; the
+**Meters / Feet** button switches, and starts out as Home Assistant's own unit system), rulers along the top and the
 left edge, and a scale bar in the corner.
 
 - **Place a proxy** by dragging it from the list onto the plan, to the spot where it really is. Drag it again to
-  adjust: guide lines and its x and y in metres follow the pointer. For the last few centimetres, type the
+  adjust: guide lines and its x and y in meters follow the pointer. For the last few centimeters, type the
   numbers in the list. **Unpin** hands the proxy back to Bermuda's own estimate.
 - **Line up floors** (when more than one floor is scanned) draws the floor below in dashed outline. Drag this
   floor's plan until the stairwell or the outer walls sit on top of each other. The proxies pinned on the floor
@@ -313,15 +313,15 @@ really is, and say which it is:
   there for 40 seconds and keeps the result as a *spot*. If the spot is inside a scanned room that is a Home
   Assistant area (by its name, or because [you said which area it is](#a-scanned-floor-plan)), the same visit
   also teaches that area by [room learning](#room-learning), and the listening then lasts as long as the teaching:
-  up to five minutes. Untick the box if you only want the spot. Either way there is one countdown, and the phone
+  up to five minutes. Uncheck the box if you only want the spot. Either way there is one countdown, and the phone
   can be picked up when it ends. **Stop** after the first 40 seconds keeps the spot and gives up only the room.
-  Do this in a few places, near a proxy and far from it, and in each room that gets confused with its neighbour.
+  Do this in a few places, near a proxy and far from it, and in each room that gets confused with its neighbor.
 
 **Distances from known places** at the bottom of the list then shows what all of that says: the fade rate of your
 home, a correction for each proxy that hears louder or quieter than the others, and each placed device's own
 strength at 1 m, beside what they are now, with how far off Bermuda's distances to those places are before and
 after. Only the difference between proxies can be measured, so the proxy in the middle is taken as hearing
-normally (between two, the one that leaves your devices at an ordinary strength): a proxy shut in a cupboard gets
+normally (between two, the one that leaves your devices at an ordinary strength): a proxy shut in a closet gets
 the whole correction, not half of it. As soon as those settings would make the distances clearly better, the top of
 the list says so. A proxy whose
 correction changes by 10 dB or more is pointed out: it hears much better or worse than the others, or something is
@@ -331,7 +331,7 @@ Bermuda reloads to take them up, which takes a few seconds. Nothing changes unti
 Rooms gain from it too. The [room estimate](#room-learning) compares how loudly each room's proxy hears a device,
 in raw signal, because corrections measured by hand proved too rough for that. Corrections worked out from known
 places are measured against real distances, so for those proxies the corrected signal is used: without that, a
-room whose proxy sits in a cupboard could never win.
+room whose proxy sits in a closet could never win.
 
 What it can and cannot tell: one device heard by one proxy settles that device's strength and nothing else. The
 fade rate only moves once the known distances differ enough to show it and there are several more readings than
@@ -340,7 +340,7 @@ proxies are not enough. A wall between a device and a proxy makes it look furthe
 that out; a few such readings are weighed down rather than believed. (On [a scanned floor](#a-scanned-floor-plan)
 the map does take walls into account, with a wall figure of its own that these settings do not show.) Only pinned proxies count, and only devices
 Bermuda tracks can be put down. Spots are kept across restarts; the readings of devices that stay in place are
-collected afresh after one, which takes a minute or two.
+collected again after one, which takes a minute or two.
 
 <a id="pins"></a>**Pins: making it match your home**
 
@@ -353,7 +353,7 @@ proxies** it is one box per proxy, typed as `3.5, 1.2`. As an action:
 action: bermuda.pin_proxy
 data:
   proxy: Kitchen proxy   # name or Bluetooth address
-  x: 3.5                 # metres
+  x: 3.5                 # meters
   y: 1.2
 ```
 
@@ -362,7 +362,7 @@ data:
 | 1 | Moves the plan so that proxy is where you said. |
 | 2 | Also turns and scales it. |
 | 3 or more | Also un-mirrors it. |
-| every proxy | Nothing is estimated: the plan is exactly what you measured, and the map works straight away. |
+| every proxy | Nothing is estimated: the plan is exactly what you measured, and the map works right away. |
 
 `bermuda.unpin_proxy` removes a pin (or all of them); so does emptying its box on the screen. `bermuda.flip_map`
 (the *Mirror the plan* switch) mirrors the plan when you have fewer than three pins and left and right are swapped.
@@ -373,7 +373,7 @@ of them.
 
 Each proxy's distance to the device is a ring around that proxy, and the device is where the rings agree best.
 A few dB of signal error is a *factor* in distance (a reading of 4 m usually means somewhere from 2.5 to 6.5 m), so
-the fit compares ratios rather than metres: near proxies pin the position down and far ones only nudge it. A wall
+the fit compares ratios rather than meters: near proxies pin the position down and far ones only nudge it. A wall
 or a body only ever makes a proxy read too far, so readings that are too far are forgiven more than ones that are
 too near. A device that transmits weakly or loudly shifts every proxy by the same factor, which is estimated and
 removed when three or more proxies hear it. Each fix leans on the previous one, which removes most of the jitter.
@@ -461,15 +461,15 @@ beyond what Bluetooth can resolve. Moving furniture or a proxy means marking the
 Most devices are placed well by distance alone. Some keep flipping between two rooms either side of a wall.
 Instead of making you train everything, Bermuda watches for those and offers help:
 
-- It scores how well each device's room is being recognised. If a device stays poorly recognised for about five
+- It scores how well each device's room is being recognized. If a device stays poorly recognized for about five
   minutes, a **Repairs** notice asks *"Train a room for Keys?"*. Pick the room it is in, leave it there for five
   minutes, and Bermuda learns what that room looks like from every proxy.
 - What it learns belongs to the **house**, not to the device that taught it. Matching ignores how loud a device
   is and compares only the differences between proxies, so one training works for phones, watches and tags alike.
 - You can train on demand: **Configure → Calibrate → Learn a room** (with a live countdown), or the
   `bermuda.learn_room` action. Give each spot a name and teach as many spots per room as you need, up to 12.
-  Train every room that gets confused with a neighbour, not just one of the pair.
-- A room without a proxy can only be recognised this way. Train it, and tick its doors under
+  Train every room that gets confused with a neighbor, not just one of the pair.
+- A room without a proxy can only be recognized this way. Train it, and tick its doors under
   [Rooms](#rooms).
 - To forget: tick *Forget* on the same screen, or use `bermuda.reset_learning`.
 
@@ -508,12 +508,12 @@ screen for each job:
 | **Identify a device** | Everything Bermuda knows about one device: maker, service ids, raw data, and which proxies hear it how loudly. |
 | **Calibrate** | Distances, Learn a room, Places. |
 | **Google tags** | Connection status and the tags Bermuda knows. |
-| **Manage** | Untick tracked or hidden devices; track whole categories (every iBeacon, every Apple device...). |
-| **Settings** | Advanced numbers, presence sensors, doors between rooms, enrol a phone by key. |
+| **Manage** | Uncheck tracked or hidden devices; track whole categories (every iBeacon, every Apple device...). |
+| **Settings** | Advanced numbers, presence sensors, doors between rooms, enroll a phone by key. |
 
-Each device is labelled with what it is, its name if it sends one, and roughly how far it is from the nearest
+Each device is labeled with what it is, its name if it sends one, and roughly how far it is from the nearest
 proxy: *"~70 cm from Study"* is probably your phone, *"far from everywhere"* is more than 10 m and probably a
-neighbour's. Bluetooth adverts rarely carry a model name, so the label says only what the device really tells
+neighbor's. Bluetooth adverts rarely carry a model name, so the label says only what the device really tells
 us; unidentified devices show raw clues you can search for, like `company 0x04F2`.
 
 ### What can be tracked
@@ -522,13 +522,13 @@ us; unidentified devices show raw clues you can search for, like `company 0x04F2
 - **iBeacons**, including Android phones running the Companion app's BLE Transmitter.
 - **iPhones, iPads, Apple Watches and Android phones** by their key, through Private BLE Device.
 - **Google Find Hub tags**, as above.
-- **Item trackers** recognised by their advert: AirTag, AirPods, Samsung SmartTag, Tile. Without a key they can
+- **Item trackers** recognized by their advert: AirTag, AirPods, Samsung SmartTag, Tile. Without a key they can
   only be followed until their address changes.
 - **InPlay IN100 beacons**: their voltage and temperature readings become sensors.
 
 ## Calibrating distances
 
-Bermuda turns signal strength into metres using two numbers (the signal at 1 m, and how quickly it fades) plus a
+Bermuda turns signal strength into meters using two numbers (the signal at 1 m, and how quickly it fades) plus a
 small correction for each proxy. With a scanned plan and pinned proxies, the easy way is to put devices down at
 [known places on the map page](#known-places). Without one, **Configure → Calibrate → Distances** measures them
 with a phone:
@@ -556,7 +556,7 @@ mode to low latency. Calibration is much quicker and the readings steadier.
 | Area | The room. Attributes include the place, if any. |
 | Floor | The room's floor (when your Areas have floors). |
 | Micro-location | The marked [place](#places) the device is at, or its room. |
-| Distance | Metres to the closest proxy. |
+| Distance | Meters to the closest proxy. |
 | `device_tracker` | Home / not home, for attaching to a Person. |
 | Reference power (number), Mobility type (select) | Per-device tuning. |
 | Nearest scanner, Nearest RSSI, Area last seen, Area switch diagnostic | Detail for troubleshooting. Disabled until you enable them. |
@@ -576,14 +576,14 @@ Every setting that matters can be driven without the menus, so automations, Assi
 |---|---|
 | `bermuda.map` | The map as data: proxies, device positions with error radius, measured distances. |
 | `bermuda.reception` | How often each proxy hears each tracked device, and how the proxies compare with each other. |
-| `bermuda.pin_proxy` · `unpin_proxy` · `flip_map` · `reset_map` | Fit [the map](#the-map) to your home, or measure it afresh. |
+| `bermuda.pin_proxy` · `unpin_proxy` · `flip_map` · `reset_map` | Fit [the map](#the-map) to your home, or measure it again. |
 | `bermuda.set_map_background` | Draw the map on your floor plan image, or remove it. With `floor`, the image is for that floor's own map. |
 | `bermuda.set_map_walls` | Draw each floor's map on a [scanned floor plan](#a-scanned-floor-plan) (an FML export), or remove it. |
 | `bermuda.set_map_floor_height` | Say how far one floor is above the next. |
 | `bermuda.calibrate_location` · `where_is` · `list_locations` · `rename_location` · `remove_location` | Mark and query [places](#places). `where_is` also gives the device's position on the map. |
 | `bermuda.learn_room` · `reset_learning` | Teach or forget a room ([room learning](#room-learning)). |
 | `bermuda.track_device` · `untrack_device` | Start or stop tracking a device. |
-| `bermuda.enrol_private_device` | Hand a phone's key to Private BLE Device so Bermuda can track it. |
+| `bermuda.enroll_private_device` | Hand a phone's key to Private BLE Device so Bermuda can track it. |
 | `bermuda.set_global_calibration` · `set_scanner_offset` · `get_config` | Read and set the distance calibration. |
 | `bermuda.dump_devices` | Everything Bermuda knows, as JSON. Use `redact: true` before sharing it. The format is internal and may change between releases. |
 
@@ -602,7 +602,7 @@ Under **Configure → Settings → Advanced numbers**. The defaults suit most ho
 | Smoothing samples | 20 | How many readings the distance is averaged over. |
 | Update interval | 10 s | How often sensors are written (the calculation itself runs about once a second). |
 | Away timeout | 30 s | How long unseen before the `device_tracker` says not home. |
-| Room learning | on, 0.5, 300 s | Whether to watch for poorly recognised devices, how poor, and for how long before asking. |
+| Room learning | on, 0.5, 300 s | Whether to watch for poorly recognized devices, how poor, and for how long before asking. |
 
 Per-proxy corrections and per-device settings (name, reference power, away timeout) are listed on the
 integration's page as sub-entries.
@@ -643,7 +643,7 @@ automation:
           message: "The keys are still at {{ states('sensor.keys_tag_micro_location') }}."
 ```
 
-Read a position off the map in a template (metres, with the error radius):
+Read a position off the map in a template (meters, with the error radius):
 
 ```jinja
 {% set keys = state_attr('image.bermuda_global_map', 'devices') | selectattr('name', 'eq', 'Keys') | first %}
@@ -653,7 +653,7 @@ Read a position off the map in a template (metres, with the error radius):
 ## Limits
 
 - **Bluetooth distance is an estimate.** Walls, bodies and the way a device is facing all change the signal.
-  Expect the right room most of the time and metre-scale positions at best.
+  Expect the right room most of the time and meter-scale positions at best.
 - **Room changes are damped on purpose.** A few seconds of delay buys stability; a device sitting between two
   rooms may fairly read as either.
 - **Proxies need an Area.** A Repairs notice walks you through fixing any that do not have one.
@@ -695,7 +695,7 @@ When asking for help, attach the integration's **Download diagnostics** file and
 
 The [upstream wiki](https://github.com/foXaCe/bermuda/wiki/) and the
 [Home Assistant community thread](https://community.home-assistant.io/t/bermuda-bluetooth-ble-room-presence-and-tracking-custom-integration/625780)
-are good background, but they describe upstream: everything in the table above from belikh onwards is documented
+are good background, but they describe upstream: everything in the table above from belikh onward is documented
 only here. Please report problems with this fork [here](https://github.com/negative-video/bermuda-fmdn/issues), not
 upstream.
 

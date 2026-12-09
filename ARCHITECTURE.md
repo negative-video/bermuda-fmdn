@@ -50,7 +50,7 @@ dynamically as devices/scanners appear, via the `SIGNAL_DEVICE_NEW` /
 | `address_type.py` | **Pure** address-shape classification (MAC random sub-types, iBeacon `uuid_major_minor`, 32-hex IRK) + `is_irk()`. |
 | `beacon_parsers.py` | **Pure** binary payload parsers: Apple iBeacon frames and InPlay IN100 `0x0505` telemetry. |
 | `bermuda_advert.py` | `BermudaAdvert` — one (device, scanner) relationship; advert history + `calculate_data()`. |
-| `distance_filter.py` | **Pure** smoothing maths (velocity/anti-teleport filter, minimum-hugging average, MAD). |
+| `distance_filter.py` | **Pure** smoothing math (velocity/anti-teleport filter, minimum-hugging average, MAD). |
 | `rssi_filters.py` | **Pure** mobility-aware RSSI filtering (named policies, MAD outlier clamping, EMA, dispersion). |
 | `helpers.py` | **Pure** shared helpers (device-picker eligibility used by the options flow steps). |
 | `repairs.py` | Fix flow for the `scanner_without_area` issue: user assigns areas, confirm forces a roster re-check. |
@@ -67,17 +67,17 @@ dynamically as devices/scanners appear, via the `SIGNAL_DEVICE_NEW` /
 | `options_text.py` | Inline UI text for the options flow in all 6 languages (dynamic markdown outside HA's translation schema). |
 | `config_flow.py` | `BermudaFlowHandler` (config) + registers the options flow and the subentry flows. |
 | `options_flow.py` | `BermudaOptionsFlowHandler` — menu, sectioned global options, device/category tracking, area-entity wizard. |
-| `subentry_flow.py` | Config subentry flows: per-scanner RSSI calibration, and per-device enrolment (name / ref_power / away timeout). |
-| `private_enrol.py` | IRK enrolment helper: validate a pasted IRK and drive the `private_ble_device` config flow (shared by the options step and the `enrol_private_device` service). |
+| `subentry_flow.py` | Config subentry flows: per-scanner RSSI calibration, and per-device enrollment (name / ref_power / away timeout). |
+| `private_enroll.py` | IRK enrollment helper: validate a pasted IRK and drive the `private_ble_device` config flow (shared by the options step and the `enroll_private_device` service). |
 | `diagnostics.py` | `async_get_config_entry_diagnostics` (redacted dump + manager diagnostics). |
 | `system_health.py` | System Health page info callback (proxy/device counts). |
-| `const.py` | All constants (no logic). `util.py` | Pure helpers (mac formatting, rssi→metres, resolvable-address test). |
+| `const.py` | All constants (no logic). `util.py` | Pure helpers (mac formatting, rssi→meters, resolvable-address test). |
 | `log_spam_less.py` | Rate-limited logging wrapper. |
 | `quality_scale.yaml` | Quality Scale self-assessment / roadmap (`quality_scale: gold` is declared in the manifest and hassfest-validated). |
 
 ## `unique_id` scheme (do NOT change without migration)
 
-All entity `unique_id`s derive from `BermudaDevice.unique_id` (the normalised MAC).
+All entity `unique_id`s derive from `BermudaDevice.unique_id` (the normalized MAC).
 Suffixes: device_tracker & area sensor = base (no suffix); `_floor`, `_scanner`,
 `_rssi`, `_range`, `_area_switch_reason`, `_area_last_seen`, `_ref_power`,
 `_micro_location`, `_mobility`; per-scanner
@@ -98,7 +98,7 @@ pinned to the ESPHome/Shelly **wifi MAC** (not the BLE MAC). iBeacon ids are
   `const.PLATFORMS`, and add its `device_new` dispatcher subscription.
 - **Tune the algorithms:** edit the `AREA_*` / smoothing constants in `const.py`;
   `tests/test_distance_smoothing_characterization.py` and
-  `tests/test_area_selection_characterization.py` pin the current behaviour.
+  `tests/test_area_selection_characterization.py` pin the current behavior.
 
 ## Testing
 
@@ -106,5 +106,5 @@ Run with the project virtualenv: `.venv/bin/python -m pytest tests/`. Pytest and
 coverage are configured in `pyproject.toml` (single source — do not add a
 `pytest.ini`, it would silently override that section); the coverage gate enforces
 ≥ 95 %. The `tests/test_*_characterization.py` files capture the
-current behaviour of the experience-tuned BLE algorithms so they can be refactored
+current behavior of the experience-tuned BLE algorithms so they can be refactored
 safely; `tests/test_unique_id_regression.py` guards entity identity.

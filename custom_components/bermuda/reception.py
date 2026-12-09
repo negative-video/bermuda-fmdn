@@ -29,7 +29,7 @@ proxy that listens too little. Comparing proxies with each other needs neither.
 The gaps also say what a proxy's silence is worth (:meth:`ReceptionLog.chance_heard`): a proxy
 that would hear a tag every ten seconds may well have missed it for a quarter of a minute.
 
-Pure maths: nothing here touches Home Assistant.
+Pure math: nothing here touches Home Assistant.
 """
 
 from __future__ import annotations
@@ -147,7 +147,7 @@ class ReceptionLog:
         return self.summary().proxy.get(proxy, (None, 0))
 
     def _summary_kept(self, now: float) -> Summary:
-        """The summary, worked out afresh every SUMMARY_EVERY seconds and not every time."""
+        """The summary, worked out again every SUMMARY_EVERY seconds and not every time."""
         if self._kept is None or not 0.0 <= now - self._kept[0] < SUMMARY_EVERY:
             self._kept = (now, self.summary())
         return self._kept[1]
@@ -163,13 +163,13 @@ class ReceptionLog:
         It rests on how long the proxy has heard nothing of the device during the device's present
         stay, how often the proxy that hears the device most often hears it, and how this proxy does
         against the best in general (as well, if nothing shows otherwise). No proxy with enough
-        hearings of the device yet means no opinion: 0. The gaps are worked out afresh every
+        hearings of the device yet means no opinion: 0. The gaps are worked out again every
         SUMMARY_EVERY seconds, not every time.
 
         A proxy that heard the device not long ago by its own measure (within BETWEEN_GAPS of its
         usual gaps) has no opinion either. It is between two hearings: a thermometer every proxy
         hears about every ten seconds goes unheard for a quarter of a minute all the time, and
-        its last reading, loud and from half a metre away, says more than the pause after it.
+        its last reading, loud and from half a meter away, says more than the pause after it.
         """
         known = self._summary_kept(now)
         best, stay = known.best.get(device), self.around.get(device)

@@ -2,7 +2,7 @@
 
 The signatures are grounded in the ESPresense/Theengs source and the Apple Find
 My / Google FMDN specs (see the research notes). These tests pin each match so a
-future edit can't silently break recognition or start mislabelling a plain
+future edit can't silently break recognition or start mislabeling a plain
 offline iPhone as a tracker.
 """
 
@@ -64,11 +64,11 @@ def test_trackr_and_itag_and_nut():
 
 
 def test_apple_airtag_vs_accessory_vs_airpods_vs_iphone():
-    # bits 2-3 of the status byte categorise the emitter.
+    # bits 2-3 of the status byte categorize the emitter.
     assert identify_tracker({APPLE: _findmy_payload(0b0100)}, set(), {}, None) == TRACKER_AIRTAG  # 01
     assert identify_tracker({APPLE: _findmy_payload(0b1000)}, set(), {}, None) == TRACKER_APPLE_ACCESSORY  # 10
     assert identify_tracker({APPLE: _findmy_payload(0b1100)}, set(), {}, None) == TRACKER_AIRPODS  # 11
-    # 00 == a plain offline iPhone/Mac: must NOT be labelled a tracker.
+    # 00 == a plain offline iPhone/Mac: must NOT be labeled a tracker.
     assert identify_tracker({APPLE: _findmy_payload(0b0000)}, set(), {}, None) is None
 
 

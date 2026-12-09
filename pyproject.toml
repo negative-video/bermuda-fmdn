@@ -34,7 +34,7 @@ ignore = [
     "PGH003",  # Use specific rule codes when ignore type issues
     "D404",    # First word of the dosctring should not be "This"
     "PLR0913", # Too many arguments
-    "PLR0917", # Too many positional arguments (same judgement as PLR0913)
+    "PLR0917", # Too many positional arguments (same judgment as PLR0913)
     "CPY001",  # Missing copyright notice: the LICENSE file covers the project
 ]
 

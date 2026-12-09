@@ -255,7 +255,7 @@ def test_update_advertisement_interval_none_when_stamp_corrupted(bermuda_advert,
     Under normal operation self.stamp is always a float (see the type hint and every
     assignment site in bermuda_advert.py: `self.stamp = new_stamp or 0`), so this
     ``else`` branch is not reachable through any legitimate call sequence. This test
-    reaches it only by directly corrupting the internal attribute afterwards, which is
+    reaches it only by directly corrupting the internal attribute afterward, which is
     a real (if narrow/unrealistic) state transition Python permits -- see the final
     report for why this looks like dead code in practice.
     """
@@ -386,7 +386,7 @@ def test_calculate_data_normal_insert_and_average_not_lower_than_raw(bermuda_adv
 
 
 def test_the_level_is_taken_from_the_last_raw_readings(bermuda_advert, mock_advertisement_data, mock_scanner_device):
-    """The map's level: readings as they came, the level high up them, turned into metres once."""
+    """The map's level: readings as they came, the level high up them, turned into meters once."""
     assert (bermuda_advert.window_stamp, bermuda_advert.window_rssi) == ([123.45], [-70])
     for second, rssi in enumerate([-72, -64, -90], start=1):
         mock_scanner_device.async_as_scanner_get_stamp.return_value = 123.45 + second
@@ -402,14 +402,14 @@ def test_the_level_is_taken_from_the_last_raw_readings(bermuda_advert, mock_adve
     assert bermuda_advert.level(127.0, since=125.5).rssi == -90
     assert bermuda_advert.level(500.0) is None  # nothing heard lately
 
-    # In metres: the proxy's correction (+5) and the device's strength (-59) at fade rate 2.
-    metres, same = bermuda_advert.level_distance(127.0)
+    # In meters: the proxy's correction (+5) and the device's strength (-59) at fade rate 2.
+    meters, same = bermuda_advert.level_distance(127.0)
     assert same == level
-    assert metres == pytest.approx(10 ** ((-59 - round(level.rssi + 5, 1)) / 20))
+    assert meters == pytest.approx(10 ** ((-59 - round(level.rssi + 5, 1)) / 20))
     assert bermuda_advert.level_distance(500.0) is None
     # A device with no strength of its own goes by the shared one; with neither there is no distance.
     bermuda_advert.ref_power = 0
-    assert bermuda_advert.level_distance(127.0)[0] == pytest.approx(metres)
+    assert bermuda_advert.level_distance(127.0)[0] == pytest.approx(meters)
     bermuda_advert.conf_ref_power = None
     assert bermuda_advert.level_distance(127.0) is None
 

@@ -23,8 +23,8 @@ dump_devices:
       selector:
         boolean:
 
-enrol_private_device:
-  name: Enrol a private device
+enroll_private_device:
+  name: Enroll a private device
   description: >-
     Track a privacy device (iPhone, Apple Watch, …) by its IRK. Hands the key to
     Home Assistant's Private BLE Device integration, which resolves the rotating
@@ -252,7 +252,7 @@ reception:
 pin_proxy:
   name: Pin a proxy on the map
   description: >-
-    Gives a proxy real coordinates in metres. With one pin the plan is moved; with two it is
+    Gives a proxy real coordinates in meters. With one pin the plan is moved; with two it is
     also turned and scaled; with three or more it is un-mirrored too.
   fields:
     proxy:
@@ -264,7 +264,7 @@ pin_proxy:
         text:
     x:
       name: X
-      description: Metres to the right of your chosen corner of the floor plan.
+      description: Meters to the right of your chosen corner of the floor plan.
       required: true
       example: 3.5
       selector:
@@ -276,7 +276,7 @@ pin_proxy:
           unit_of_measurement: m
     y:
       name: Y
-      description: Metres down from your chosen corner of the floor plan.
+      description: Meters down from your chosen corner of the floor plan.
       required: true
       example: 1.2
       selector:
@@ -314,7 +314,7 @@ flip_map:
 reset_map:
   name: Reset the map
   description: >-
-    Forgets the proxy-to-proxy distances Bermuda has collected, so the plan is measured afresh.
+    Forgets the proxy-to-proxy distances Bermuda has collected, so the plan is measured again.
     Name a proxy to forget only its distances after moving it. Pins are kept.
   fields:
     proxy:
@@ -342,7 +342,7 @@ set_map_background:
         text:
     width:
       name: Width
-      description: How wide the whole image is in real life, in metres.
+      description: How wide the whole image is in real life, in meters.
       required: false
       example: 12.5
       selector:
@@ -354,7 +354,7 @@ set_map_background:
           mode: box
     x:
       name: Left edge
-      description: Where the image's left edge is on the plan, in metres. Usually 0.
+      description: Where the image's left edge is on the plan, in meters. Usually 0.
       required: false
       default: 0
       selector:
@@ -366,7 +366,7 @@ set_map_background:
           mode: box
     y:
       name: Top edge
-      description: Where the image's top edge is on the plan, in metres. Usually 0.
+      description: Where the image's top edge is on the plan, in meters. Usually 0.
       required: false
       default: 0
       selector:
@@ -428,7 +428,7 @@ set_map_walls:
       name: Move floors
       description: >-
         Moves a scanned floor that the app placed apart from the others: scanned floor name,
-        then x and y in metres.
+        then x and y in meters.
       required: false
       example: '{"2nd Floor": [1.5, 0]}'
       selector:
@@ -452,7 +452,7 @@ set_map_floor_height:
   fields:
     height:
       name: Height
-      description: Metres from one floor's surface to the next floor's surface.
+      description: Meters from one floor's surface to the next floor's surface.
       required: true
       example: 2.8
       selector:

@@ -95,7 +95,7 @@ async def test_get_or_create_device_creates_then_returns_same(hass: HomeAssistan
     addr = "AA:BB:CC:DD:EE:01"
     first = coordinator._get_or_create_device(addr)
     assert isinstance(first, BermudaDevice)
-    # Stored under the normalised (lower-cased) key.
+    # Stored under the normalized (lower-cased) key.
     assert "aa:bb:cc:dd:ee:01" in coordinator.devices
 
     # A second call with differently-cased input returns the identical object.

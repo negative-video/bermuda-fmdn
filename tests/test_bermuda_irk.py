@@ -250,7 +250,7 @@ def test_register_irk_callback_fires_for_existing_mac():
     cb.assert_called_once()
     service_info, change = cb.call_args.args
     assert service_info.address == RESOLVABLE_MAC
-    # Cancelling removes the registration and cleans up the empty list.
+    # Canceling removes the registration and cleans up the empty list.
     cancel()
     assert IRK_A not in mgr._irk_callbacks
 
@@ -269,7 +269,7 @@ def test_register_irk_callback_fires_on_new_resolution():
 
 
 def test_cancel_callback_stops_future_firing():
-    """Once cancelled, a callback no longer fires for new resolutions."""
+    """Once canceled, a callback no longer fires for new resolutions."""
     mgr = BermudaIrkManager()
     cb = MagicMock()
     cancel = mgr.register_irk_callback(cb, IRK_A)

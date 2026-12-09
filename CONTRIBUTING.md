@@ -36,7 +36,7 @@ scripts/test    # the test suite; coverage must stay at or above 95%
 ```
 
 - Branch from `fmdn-learning`, the default branch.
-- New behaviour needs a test. The maths modules (`position.py`, `map_layout.py`, `room_filter.py` and friends)
+- New behavior needs a test. The math modules (`position.py`, `map_layout.py`, `room_filter.py` and friends)
   have no Home Assistant imports so they can be tested on their own; keep them that way.
 - Every string a user sees belongs in `strings.json` and `translations/en.json`, which must stay identical.
 - Write comments and user-facing text in plain language.
@@ -48,6 +48,6 @@ scripts/test    # the test suite; coverage must stay at or above 95%
 3. Commit, push, then run `scripts/release X.Y.Z`. It checks both of the above, tags `vX.Y.Z` and pushes the tag;
    the Release workflow builds the zip and publishes the GitHub release with that changelog section as its notes.
 
-## Licence
+## License
 
 By contributing you agree that your contribution is licensed under the project's [MIT License](LICENSE).

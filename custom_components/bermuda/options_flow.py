@@ -93,7 +93,7 @@ from .options_learning import LearnFlowMixin
 from .options_map import MapFlowMixin
 from .options_places import PlacesFlowMixin
 from .options_text import _DESCRIPTION_TEXTS
-from .private_enrol import async_enrol_private_device
+from .private_enroll import async_enroll_private_device
 from .util import mac_redact
 
 if TYPE_CHECKING:
@@ -183,7 +183,7 @@ class BermudaOptionsFlowHandler(CalibrationFlowMixin, LearnFlowMixin, PlacesFlow
                 status = '<ha-icon icon="mdi:alert-outline"></ha-icon>'
             else:
                 status = '<ha-icon icon="mdi:skull-crossbones"></ha-icon>'
-            # Remove centre octets from mac for condensed, privatised display
+            # Remove center octets from mac for condensed, privatized display
             shortmac = mac_redact(scanner.get("address", "ERR"))
             scanner_table += (
                 f"| {scanner.get('name', 'NAME_ERR')}| [{shortmac}]"
@@ -192,7 +192,7 @@ class BermudaOptionsFlowHandler(CalibrationFlowMixin, LearnFlowMixin, PlacesFlow
         messages["status"] += scanner_table
 
         # Menu labels come from translations (options.step.init.menu_options.*),
-        # so every menu entry is localised like the rest of the flow.
+        # so every menu entry is localized like the rest of the flow.
         return self.async_show_menu(
             step_id="init",
             menu_options=["add", "hide", "identify", "calibrate", "map", "google", "manage", "settings"],
@@ -207,7 +207,7 @@ class BermudaOptionsFlowHandler(CalibrationFlowMixin, LearnFlowMixin, PlacesFlow
 
         Proxies, self-configuring Private BLE devices and long-gone random MACs are left out
         (see is_device_selectable), as is anything the user has hidden. Strongest first,
-        because the things closest to a proxy are usually yours and the neighbours' are faint.
+        because the things closest to a proxy are usually yours and the neighbors' are faint.
         """
         coordinator = self.config_entry.runtime_data.coordinator
         tracked = {a.upper() for a in self.options.get(CONF_DEVICES, []) if isinstance(a, str)}
@@ -336,7 +336,7 @@ class BermudaOptionsFlowHandler(CalibrationFlowMixin, LearnFlowMixin, PlacesFlow
     # --- manage -------------------------------------------------------------
 
     async def async_step_tracked(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Tracked devices: untick to stop tracking."""
+        """Tracked devices: uncheck to stop tracking."""
         tracked = [a.upper() for a in self.options.get(CONF_DEVICES, []) if isinstance(a, str)]
         if user_input is not None:
             self.options[CONF_DEVICES] = [a.upper() for a in user_input.get("devices", [])]
@@ -355,7 +355,7 @@ class BermudaOptionsFlowHandler(CalibrationFlowMixin, LearnFlowMixin, PlacesFlow
         )
 
     async def async_step_hidden(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Hidden devices and kinds: untick to show them again."""
+        """Hidden devices and kinds: uncheck to show them again."""
         hidden_devices = [a.upper() for a in self.options.get(CONF_BLOCKED_DEVICES, []) if isinstance(a, str)]
         hidden_kinds = list(self.options.get(CONF_BLOCKED_KINDS, []))
         if user_input is not None:
@@ -416,7 +416,7 @@ class BermudaOptionsFlowHandler(CalibrationFlowMixin, LearnFlowMixin, PlacesFlow
         """Everything that is not about choosing devices."""
         return self.async_show_menu(
             step_id="settings",
-            menu_options=["globalopts", "area_entities", "doors", "enrol_private"],
+            menu_options=["globalopts", "area_entities", "doors", "enroll_private"],
         )
 
     async def async_step_manage(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -535,24 +535,24 @@ class BermudaOptionsFlowHandler(CalibrationFlowMixin, LearnFlowMixin, PlacesFlow
 
         return self.async_show_form(step_id="globalopts", data_schema=data_schema)
 
-    async def async_step_enrol_private(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+    async def async_step_enroll_private(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """
-        Enrol a privacy device (iPhone/Watch) by its IRK.
+        Enroll a privacy device (iPhone/Watch) by its IRK.
 
         Bermuda's proxies can't pair like ESPresense firmware, so we hand the IRK
         to HA's private_ble_device integration; Bermuda then tracks it on its own.
         """
         errors: dict[str, str] = {}
         if user_input is not None:
-            error = await async_enrol_private_device(self.hass, user_input[CONF_IRK], user_input.get(CONF_NAME, ""))
+            error = await async_enroll_private_device(self.hass, user_input[CONF_IRK], user_input.get(CONF_NAME, ""))
             if not error:
                 # Nudge the coordinator so the new private device shows up promptly.
-                # Best-effort only: enrolment already succeeded, so a refresh
+                # Best-effort only: enrollment already succeeded, so a refresh
                 # hiccup must not fail the flow.
                 try:
                     await self.coordinator.async_request_refresh()
                 except Exception:  # noqa: BLE001
-                    _LOGGER.debug("Post-enrolment refresh failed; device will appear on the next cycle")
+                    _LOGGER.debug("Post-enrollment refresh failed; device will appear on the next cycle")
                 return await self._update_options()
             errors["base" if error == "bluetooth_not_available" else CONF_IRK] = error
 
@@ -562,7 +562,7 @@ class BermudaOptionsFlowHandler(CalibrationFlowMixin, LearnFlowMixin, PlacesFlow
                 vol.Optional(CONF_NAME, default=""): TextSelector(),
             }
         )
-        return self.async_show_form(step_id="enrol_private", data_schema=data_schema, errors=errors)
+        return self.async_show_form(step_id="enroll_private", data_schema=data_schema, errors=errors)
 
     async def async_step_doors(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Which rooms you can walk straight between (the room filter moves devices through these)."""

@@ -3,13 +3,13 @@ A scanned floor plan behind the map: the walls, rooms, doors and windows of each
 
 Room-scanning apps (RoomScan LiDAR, magicplan, Floorplanner and others) can export a home as an
 FML file: JSON holding every floor with its walls as lines, its rooms as named outlines and the
-doors and windows along each wall, all in centimetres. This module reads such a file into plain
-shapes in metres, which the map picture then draws behind a floor's proxies and devices. Unlike
+doors and windows along each wall, all in centimeters. This module reads such a file into plain
+shapes in meters, which the map picture then draws behind a floor's proxies and devices. Unlike
 a picture of a floor plan, the scale is known and the rooms have names.
 
 **One set of coordinates.** Every floor of a file is moved by the same amount, so that the
 top-left corner of everything scanned is at (0, 0). Floors that line up in the scan therefore
-still line up here; a floor can afterwards be moved on its own (``ScannedFloor.moved``) when the
+still line up here; a floor can afterward be moved on its own (``ScannedFloor.moved``) when the
 app placed it apart from the others.
 
 **Which floor is which.** A file names its floors freely ("1st Floor"), so ``match_floor`` pairs
@@ -33,15 +33,15 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 MAX_BYTES = 5_000_000  # a whole house is tens of kilobytes; this only keeps a wrong file from being swallowed
-CENTIMETRES = 0.01  # FML lengths are centimetres
+CENTIMETERS = 0.01  # FML lengths are centimeters
 MIN_ROOM_CORNERS = 3
 LABEL_GRID = 14  # a room's name is put at the best of this many squared candidate points
 LABEL_NEARLY = 0.85  # candidates with this share of the most space count as equally good
 OPENING_KINDS = ("door", "entryway", "window")
-INSIDE_MARGIN = 0.25  # metres from the wall a place is put that is moved into a room
-ON_WALL = 0.05  # metres: an opening this close to a wall's line is in that wall
-SAME_WALL = 0.02  # metres: two stretches of wall whose ends are this close are one stretch drawn twice
-BESIDE_WALL = 0.3  # metres: a wall this close to a proxy is the one it hangs on, whichever side its pin is
+INSIDE_MARGIN = 0.25  # meters from the wall a place is put that is moved into a room
+ON_WALL = 0.05  # meters: an opening this close to a wall's line is in that wall
+SAME_WALL = 0.02  # meters: two stretches of wall whose ends are this close are one stretch drawn twice
+BESIDE_WALL = 0.3  # meters: a wall this close to a proxy is the one it hangs on, whichever side its pin is
 _WORDS = re.compile(r"[^a-z0-9]+")
 
 
@@ -51,7 +51,7 @@ class WallsError(ValueError):
 
 @dataclass(frozen=True)
 class Room:
-    """A room: its name and its outline, corner by corner, in metres."""
+    """A room: its name and its outline, corner by corner, in meters."""
 
     name: str
     outline: tuple[tuple[float, float], ...]
@@ -83,7 +83,7 @@ class Room:
                 inside = (wx + step * dx, wy + step * dy)
                 if _inside(*inside, self.outline) and _to_edge(*inside, self.outline) >= step * 0.7:
                     return inside
-        # At a corner neither way is inside: towards the room's middle.
+        # At a corner neither way is inside: toward the room's middle.
         for step in steps if to_label else ():
             inside = (wx + step * (self.label[0] - wx) / to_label, wy + step * (self.label[1] - wy) / to_label)
             if _inside(*inside, self.outline):
@@ -93,7 +93,7 @@ class Room:
 
 @dataclass(frozen=True)
 class Wall:
-    """A wall as the line along its middle, and how thick it is (metres)."""
+    """A wall as the line along its middle, and how thick it is (meters)."""
 
     x1: float
     y1: float
@@ -139,7 +139,7 @@ class ScannedFloor:
         return next((room for room in self.rooms if _inside(x, y, room.outline)), None)
 
     def moved(self, dx: float, dy: float) -> ScannedFloor:
-        """The same floor, shifted by ``(dx, dy)`` metres (and every number rounded to the millimetre)."""
+        """The same floor, shifted by ``(dx, dy)`` meters (and every number rounded to the millimeter)."""
 
         def at(x: float, y: float) -> tuple[float, float]:
             return (round(x + dx, 3), round(y + dy, 3))
@@ -159,9 +159,9 @@ class ScannedFloor:
         """
         The same floor with another place of the file as its (0, 0).
 
-        A scan that grew upwards or to the left has a new top-left corner. Anchored to the corner
+        A scan that grew upward or to the left has a new top-left corner. Anchored to the corner
         it had before, every wall is where it was drawn then, and what was put down on the drawing
-        (pins, fixed devices, spots) still sits right; the new rooms are left of or above nought.
+        (pins, fixed devices, spots) still sits right; the new rooms are left of or above zero.
         """
         if corner == self.corner:
             return self
@@ -249,7 +249,7 @@ def walls_between(
     How many walls the straight line from a proxy to a place goes through (``solid``: see ``solid_walls``).
 
     A wall right beside the proxy (within BESIDE_WALL) is left out. Proxies hang on walls and sit
-    in sockets, and a pin put down a hand's width off would otherwise put one on the wrong side of
+    in outlets, and a pin put down a hand's width off would otherwise put one on the wrong side of
     its own wall, with a wall too many, or one too few, to everywhere.
     """
     px, py = proxy
@@ -285,7 +285,7 @@ def label_point(outline: tuple[tuple[float, float], ...]) -> tuple[float, float]
 
     The middle of an L-shaped room can lie outside the room, so candidate points on a grid over
     the room are tried instead. Of those with (nearly) the most space around them, the one nearest
-    the middle of the room's box is taken, which in a plain rectangle is its centre.
+    the middle of the room's box is taken, which in a plain rectangle is its center.
     """
     xs, ys = zip(*outline, strict=True)
     left, top, width, height = min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
@@ -308,11 +308,11 @@ def label_point(outline: tuple[tuple[float, float], ...]) -> tuple[float, float]
 
 
 def _point(raw: Any) -> tuple[float, float]:
-    return (float(raw["x"]) * CENTIMETRES, float(raw["y"]) * CENTIMETRES)
+    return (float(raw["x"]) * CENTIMETERS, float(raw["y"]) * CENTIMETERS)
 
 
 def _read_floor(raw: dict[str, Any], number: int) -> ScannedFloor | None:
-    """One floor of an FML file, in the file's own coordinates (metres); None when nothing is drawn on it."""
+    """One floor of an FML file, in the file's own coordinates (meters); None when nothing is drawn on it."""
     designs = [design for design in raw.get("designs") or () if isinstance(design, dict)]
     design = next((d for d in designs if d.get("walls") or d.get("areas")), None)
     if design is None:
@@ -322,9 +322,9 @@ def _read_floor(raw: dict[str, Any], number: int) -> ScannedFloor | None:
         outline: list[tuple[float, float]] = []
         for corner in area.get("poly") or ():
             point = _point(corner)
-            if not outline or math.dist(point, outline[-1]) > CENTIMETRES:
+            if not outline or math.dist(point, outline[-1]) > CENTIMETERS:
                 outline.append(point)
-        if len(outline) > 1 and math.dist(outline[0], outline[-1]) <= CENTIMETRES:
+        if len(outline) > 1 and math.dist(outline[0], outline[-1]) <= CENTIMETERS:
             outline.pop()
         if len(outline) >= MIN_ROOM_CORNERS:
             rooms.append(Room(str(area.get("name") or "").strip(), tuple(outline), (0.0, 0.0)))
@@ -332,15 +332,15 @@ def _read_floor(raw: dict[str, Any], number: int) -> ScannedFloor | None:
     for wall in design.get("walls") or ():
         (ax, ay), (bx, by) = _point(wall["a"]), _point(wall["b"])
         length = math.hypot(bx - ax, by - ay)
-        if length <= CENTIMETRES:
+        if length <= CENTIMETERS:
             continue
-        walls.append(Wall(ax, ay, bx, by, float(wall.get("thickness") or 10.0) * CENTIMETRES))
+        walls.append(Wall(ax, ay, bx, by, float(wall.get("thickness") or 10.0) * CENTIMETERS))
         for opening in wall.get("openings") or ():
             kind = str(opening.get("type") or "")
             if kind not in OPENING_KINDS:
                 continue
             middle = float(opening.get("t", 0.5))
-            half = float(opening.get("width") or 0.0) * CENTIMETRES / 2 / length
+            half = float(opening.get("width") or 0.0) * CENTIMETERS / 2 / length
             start, end = max(middle - half, 0.0), min(middle + half, 1.0)
             if end > start:
                 openings.append(
@@ -360,7 +360,7 @@ def _read_floor(raw: dict[str, Any], number: int) -> ScannedFloor | None:
 
 def parse_fml(text: str | bytes) -> list[ScannedFloor]:
     """
-    Read an FML file's text into its floors, in metres, top-left corner of the whole scan at (0, 0).
+    Read an FML file's text into its floors, in meters, top-left corner of the whole scan at (0, 0).
 
     Each floor says where that corner is in the file's own coordinates (``corner``), so a later
     export of a scan that grew can be anchored to the corner it had before (``anchored``).

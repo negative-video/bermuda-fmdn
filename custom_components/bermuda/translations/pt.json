@@ -222,7 +222,7 @@
         "description": "Defina uma distância virtual (metros) por entidade — um valor menor vence o BLE mais facilmente. Agrupado por área:\n\n{area_summary}",
         "title": "Distância virtual por entidade"
       },
-      "enrol_private": {
+      "enroll_private": {
         "data": {
           "irk": "IRK",
           "name": "Nome (opcional)"
@@ -282,7 +282,7 @@
         "description": "Atualmente, o Bermuda consegue ver:\n- {device_counter_active} de {device_counter_devices} dispositivos Bluetooth ativos.\n- {scanner_counter_active} de {scanner_counter_scanners} scanners Bluetooth ativos.\n\n{status}",
         "menu_options": {
           "area_entities": "Entidades de presença por área",
-          "enrol_private": "Registar um dispositivo privado (IRK)",
+          "enroll_private": "Registar um dispositivo privado (IRK)",
           "globalopts": "Opções globais",
           "scan": "Procurar novos dispositivos",
           "selectdevices": "Selecionar dispositivos a monitorizar"
@@ -371,7 +371,7 @@
       },
       "name": "Exportar Dispositivos"
     },
-    "enrol_private_device": {
+    "enroll_private_device": {
       "description": "Monitorize um dispositivo de privacidade (iPhone, Apple Watch, …) através do seu IRK. Entrega a chave à integração Private BLE Device do Home Assistant, que resolve o MAC rotativo; o Bermuda passa então a monitorizá-lo automaticamente. O dispositivo tem de estar próximo e a transmitir para que a chave seja aceite.",
       "fields": {
         "irk": {

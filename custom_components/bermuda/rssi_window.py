@@ -2,7 +2,7 @@
 How loud a proxy hears a device, as one number in dB taken from its last readings.
 
 The map works out a position from how loud each proxy hears a device. A single reading is a
-poor measure of that: reflections add up or cancel within centimetres, differently on each of
+poor measure of that: reflections add up or cancel within centimeters, differently on each of
 the three channels a device advertises on, and a proxy does not say which channel a reading
 came from. In dB that scatter is lopsided. A reading is often 10 dB *below* what the place
 really gives and seldom more than 3 dB above it, so the strong readings are the ones that
@@ -26,7 +26,7 @@ then leans on a proxy that heard a device twenty times more than on one that hea
 The same level is used when a device at a known place is listened to for calibrating (see
 ``coordinator_map_known``), so the settings are worked out from the numbers they are used with.
 
-Pure maths, no Home Assistant imports.
+Pure math, no Home Assistant imports.
 """
 
 from __future__ import annotations
@@ -67,8 +67,8 @@ def steady_db(unseen_rms: float | None) -> float:
     (``unseen_rms``, see ``map_calibrate.WallModel``) is that same figure measured, and it is
     usually smaller. It matters where every place on a floor is weighed (``position_grid``): with
     too large a figure no place is ruled out firmly, and the middle of all that is left is the
-    middle of the home. On a real two-storey house (2026-12-08, eleven known places, each left out
-    in turn) 8 dB put a speaker in a corner 4 m towards the middle; the house's own 5.4 dB put it
+    middle of the home. On a real two-story house (2026-12-08, eleven known places, each left out
+    in turn) 8 dB put a speaker in a corner 4 m toward the middle; the house's own 5.4 dB put it
     within 3 m, and the typical miss went from 2.1 m to 1.7 m. Never below ``STEADY_LEAST_DB`` and
     never above the guess. None: no model, so the guess.
     """

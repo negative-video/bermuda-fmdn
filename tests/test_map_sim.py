@@ -10,7 +10,7 @@ from tests.sim.world import TYPICAL_POWER, make_house, wall_loss
 
 
 def test_walls_cost_signal_and_doorways_do_not():
-    down = make_house(3, 0).storey(0)
+    down = make_house(3, 0).story(0)
     assert wall_loss(down, 1.0, 1.0, 4.0, 4.0) == (0.0, 0)  # inside the living room
     assert wall_loss(down, 4.0, 4.5, 7.0, 4.5) == (0.0, 0)  # through the doorway into the hall
     loss, walls = wall_loss(down, 4.0, 2.0, 7.0, 2.0)  # through the brick wall into the kitchen

@@ -12,7 +12,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bermuda import (
     SERVICE_DUMP_DEVICES,
-    SERVICE_ENROL_PRIVATE_DEVICE,
+    SERVICE_ENROLL_PRIVATE_DEVICE,
     async_migrate_entry,
     async_remove_config_entry_device,
 )
@@ -111,30 +111,30 @@ async def test_dump_devices_service_raises_when_not_loaded(hass: HomeAssistant, 
 
 
 # --------------------------------------------------------------------------- #
-# enrol_private_device service
+# enroll_private_device service
 # --------------------------------------------------------------------------- #
 
 
-async def test_enrol_private_service_success(hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry):
-    """A successful enrolment (empty error string) does not raise."""
-    with patch("custom_components.bermuda.private_enrol.async_enrol_private_device", return_value=""):
+async def test_enroll_private_service_success(hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry):
+    """A successful enrollment (empty error string) does not raise."""
+    with patch("custom_components.bermuda.private_enroll.async_enroll_private_device", return_value=""):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_ENROL_PRIVATE_DEVICE,
+            SERVICE_ENROLL_PRIVATE_DEVICE,
             {CONF_IRK: "0123456789abcdef0123456789abcdef"},
             blocking=True,
         )
 
 
-async def test_enrol_private_service_error_raises(hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry):
-    """A non-empty error string from async_enrol_private_device raises ServiceValidationError."""
+async def test_enroll_private_service_error_raises(hass: HomeAssistant, setup_bermuda_entry: MockConfigEntry):
+    """A non-empty error string from async_enroll_private_device raises ServiceValidationError."""
     with (
-        patch("custom_components.bermuda.private_enrol.async_enrol_private_device", return_value="irk_not_valid"),
+        patch("custom_components.bermuda.private_enroll.async_enroll_private_device", return_value="irk_not_valid"),
         pytest.raises(ServiceValidationError),
     ):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_ENROL_PRIVATE_DEVICE,
+            SERVICE_ENROLL_PRIVATE_DEVICE,
             {CONF_IRK: "not-a-valid-irk"},
             blocking=True,
         )

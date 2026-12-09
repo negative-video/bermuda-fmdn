@@ -52,7 +52,7 @@ def _kind(manufacturer_data=None, services=(), name=None, tracker=None, manufact
 # ---------------------------------------------------------------------------
 
 
-def test_recognised_trackers_win():
+def test_recognized_trackers_win():
     assert _kind({APPLE: bytes([0x12, 0x19])}, tracker="Apple AirTag") == "Apple AirTag"
 
 
@@ -152,9 +152,9 @@ def _scanner(coordinator, address, room_id, room_name):
     return scanner
 
 
-async def _neighbourhood(entry):
+async def _neighborhood(entry):
     """
-    A study PC of mine, an unidentifiable gadget in the bedroom, and three neighbours' Apple devices.
+    A study PC of mine, an unidentifiable gadget in the bedroom, and three neighbors' Apple devices.
 
     Rebuilt on the live coordinator each time a step is opened, because saving options reloads the
     integration and drops hand-built devices.
@@ -184,7 +184,7 @@ async def _neighbourhood(entry):
 
 
 async def test_label_says_what_it_is_its_name_and_how_close_it_is(hass, setup_bermuda_entry):
-    _coordinator, pc, _gadget, apples = await _neighbourhood(setup_bermuda_entry)
+    _coordinator, pc, _gadget, apples = await _neighborhood(setup_bermuda_entry)
     assert device_label(pc) == 'Windows PC / Microsoft device · "My PC" · right by Study · …DD:EE:11'
     assert device_room(pc) == ("study", "Study")
     assert strongest_rssi(pc) == -45
@@ -193,7 +193,7 @@ async def test_label_says_what_it_is_its_name_and_how_close_it_is(hass, setup_be
 
 
 async def test_unidentified_devices_carry_raw_clues_in_their_label(hass, setup_bermuda_entry):
-    _coordinator, _pc, gadget, _apples = await _neighbourhood(setup_bermuda_entry)
+    _coordinator, _pc, gadget, _apples = await _neighborhood(setup_bermuda_entry)
     assert device_kind(gadget) == "Unidentified device"
     assert identity_hint(gadget) == "company 0x04F2"
     assert device_label(gadget) == "Unidentified device · company 0x04F2 · far from everywhere · …DD:EE:22"
@@ -225,7 +225,7 @@ async def test_hint_uses_a_service_id_when_there_is_no_company_id(hass, setup_be
 
 
 async def test_facts_list_everything_known_about_a_device(hass, setup_bermuda_entry):
-    _coordinator, _pc, gadget, apples = await _neighbourhood(setup_bermuda_entry)
+    _coordinator, _pc, gadget, apples = await _neighborhood(setup_bermuda_entry)
     gadget.last_seen = 100.0
     facts = dict(device_facts(gadget, now=130.0))
     assert facts["Looks like"] == "Unidentified device"
@@ -260,7 +260,7 @@ async def test_facts_truncate_long_payloads_and_cover_service_data(hass, setup_b
 
 
 async def test_is_blocked_by_address_and_by_kind(hass, setup_bermuda_entry):
-    _coordinator, pc, _gadget, apples = await _neighbourhood(setup_bermuda_entry)
+    _coordinator, pc, _gadget, apples = await _neighborhood(setup_bermuda_entry)
     apple, kind = apples[0], device_kind(apples[0])
 
     assert not is_blocked(apple, {})
@@ -275,18 +275,18 @@ async def test_is_blocked_by_address_and_by_kind(hass, setup_bermuda_entry):
 
 
 async def test_blocked_devices_are_not_auto_tracked_by_category(hass, setup_bermuda_entry):
-    coordinator, _pc, _gadget, apples = await _neighbourhood(setup_bermuda_entry)
-    neighbour = apples[0]
-    coordinator.options[CONF_TRACK_CATEGORIES] = [neighbour.category]
+    coordinator, _pc, _gadget, apples = await _neighborhood(setup_bermuda_entry)
+    neighbor = apples[0]
+    coordinator.options[CONF_TRACK_CATEGORIES] = [neighbor.category]
 
-    coordinator.options[CONF_BLOCKED_DEVICES] = [neighbour.address.upper()]
-    neighbour.create_sensor = False
-    neighbour.calculate_data()
-    assert neighbour.create_sensor is False
+    coordinator.options[CONF_BLOCKED_DEVICES] = [neighbor.address.upper()]
+    neighbor.create_sensor = False
+    neighbor.calculate_data()
+    assert neighbor.create_sensor is False
 
     coordinator.options[CONF_BLOCKED_DEVICES] = []
-    neighbour.calculate_data()
-    assert neighbour.create_sensor is True
+    neighbor.calculate_data()
+    assert neighbor.create_sensor is True
 
 
 # ---------------------------------------------------------------------------
@@ -314,7 +314,7 @@ def _values(result, name: str) -> list[str]:
 async def _menu(hass, entry, *path: str, populate: bool = True):
     """Open the options flow and pick menu entries in turn."""
     if populate:
-        await _neighbourhood(entry)
+        await _neighborhood(entry)
     result = await hass.config_entries.options.async_init(entry.entry_id)
     for step in path:
         result = await hass.config_entries.options.async_configure(result["flow_id"], user_input={"next_step_id": step})
@@ -331,7 +331,7 @@ async def test_main_menu_is_short_and_settings_hold_the_rest(hass, setup_bermuda
     result = await _menu(hass, setup_bermuda_entry, "manage")
     assert result["menu_options"] == ["tracked", "hidden", "categories"]
     result = await _menu(hass, setup_bermuda_entry, "settings")
-    assert result["menu_options"] == ["globalopts", "area_entities", "doors", "enrol_private"]
+    assert result["menu_options"] == ["globalopts", "area_entities", "doors", "enroll_private"]
 
 
 async def test_add_lists_strongest_first_with_tick_boxes_and_adds_what_is_ticked(hass, setup_bermuda_entry):
@@ -363,7 +363,7 @@ async def test_add_lists_strongest_first_with_tick_boxes_and_adds_what_is_ticked
 
 
 async def test_pickers_skip_proxies_private_devices_and_long_gone_random_macs(hass, setup_bermuda_entry):
-    coordinator, _pc, _gadget, _apples = await _neighbourhood(setup_bermuda_entry)
+    coordinator, _pc, _gadget, _apples = await _neighborhood(setup_bermuda_entry)
     private = coordinator._get_or_create_device("AA:BB:CC:DD:EE:40")
     private.address_type = ADDR_TYPE_PRIVATE_BLE_DEVICE
     stale = coordinator._get_or_create_device("5A:00:00:00:00:77")
@@ -516,12 +516,12 @@ def test_hiding_twice_does_not_duplicate_and_drops_tracking():
 
 
 async def test_a_name_you_gave_a_device_leads_its_label(hass, setup_bermuda_entry):
-    _coordinator, _pc, gadget, _apples = await _neighbourhood(setup_bermuda_entry)
+    _coordinator, _pc, gadget, _apples = await _neighborhood(setup_bermuda_entry)
     gadget.name_subentry = "Garage beacon"
     assert (
         device_label(gadget) == "Garage beacon · Unidentified device · company 0x04F2 · far from everywhere · …DD:EE:22"
     )
-    gadget.name_by_user = "Shed tag"  # a rename in Home Assistant beats the enrolment name
+    gadget.name_by_user = "Shed tag"  # a rename in Home Assistant beats the enrollment name
     assert device_label(gadget).startswith("Shed tag · Unidentified device")
 
 

@@ -6,7 +6,7 @@ with distance alone. In a home most of what weakens a signal is walls: the same 
 across an open room and 2 m through two walls. A scanned floor plan (``map_walls``) says where the
 walls are, so with one a fix can be worked out differently:
 
-* The floor is cut into squares (``CELL`` metres). For each proxy and each square, the walls on
+* The floor is cut into squares (``CELL`` meters). For each proxy and each square, the walls on
   the straight line between them are counted once, when the plan or the pins change (doors and
   windows do not count; between two floors, half of what each floor's plan shows on the line).
   With what one wall costs in dB (found from devices at known places, see
@@ -22,7 +22,7 @@ walls are, so with one a fix can be worked out differently:
   Nothing has to be started from a lucky point, and a second place is found wherever it is.
 
 Squares outside every room count like any other (a patio, a garage that was not scanned), out to
-``MARGIN`` metres around the scan.
+``MARGIN`` meters around the scan.
 
 A grid is asked with the same readings ``position`` is: distances by the settings in use.
 ``Shape`` holds the geometry (slow to work out, done off the event loop), ``Grid`` adds the wall
@@ -31,7 +31,7 @@ model (quick).
 A fix costs about what ``position``'s search does: scoring the squares (``Grid.look``) is one pass
 over plain lists, and it is done once however many times a position is then read from it.
 
-Pure maths, no Home Assistant imports.
+Pure math, no Home Assistant imports.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ from typing import TYPE_CHECKING
 from .map_calibrate import MIN_READINGS, Observation, WallModel, wall_model
 from .map_walls import BESIDE_WALL, ScannedFloor, _to_stretch, solid_walls, walls_between
 from .position import (
-    CORE_METRES,
+    CORE_METERS,
     MAX_ERROR,
     OTHER_FLOOR_SIGMA,
     RATIO_SIGMA,
@@ -66,11 +66,11 @@ if TYPE_CHECKING:
 
     Stretch = tuple[float, float, float, float]
 
-# The side of a square, metres. Finer squares were tried (half a metre, also only around the likely
-# places) and placed devices no better: a reading cannot tell places a metre apart, and the position
+# The side of a square, meters. Finer squares were tried (half a meter, also only around the likely
+# places) and placed devices no better: a reading cannot tell places a meter apart, and the position
 # is the middle of many squares anyway.
 CELL = 0.75
-MARGIN = 2.0  # metres around the scanned floor that are still weighed (a patio, the pavement)
+MARGIN = 2.0  # meters around the scanned floor that are still weighed (a patio, the sidewalk)
 MOST_CELLS = 2500  # a floor too large for that many squares gets larger squares
 KEEP_COST = 14.0  # squares this much worse than the best (a thousandth as likely) do not count
 # A proxy on another floor is trusted less (``position.OTHER_FLOOR_SIGMA``) because the ceiling's
@@ -81,7 +81,7 @@ VALLEY = 0.3  # ...if somewhere between the two it is this much less likely than
 LN10 = math.log(10.0)
 # What the wall model leaves over at a known place (furniture, a fridge, a thicker wall) is taken
 # to hold around that place too, less and less with distance (``left_over_map``).
-SHADOW_METRES = 2.0  # how far it holds: at this distance about 60 % of it is left
+SHADOW_METERS = 2.0  # how far it holds: at this distance about 60 % of it is left
 SHADOW_DB = 3.5  # how much a place's surroundings typically shift a reading
 SHADOW_NOISE_DB = 2.5  # how far off the figure from one known place typically is in itself
 SHADOW_MOST = 60  # known places taken into account per proxy and floor: the newest
@@ -94,8 +94,8 @@ class GridProxy:
     key: str  # its address
     x: float
     y: float
-    dz: float = 0.0  # metres above or below that floor
-    floors: int = 0  # storeys between it and that floor
+    dz: float = 0.0  # meters above or below that floor
+    floors: int = 0  # stories between it and that floor
     # Its own floor's walls (``map_walls.solid_walls``) when it is on another floor that was scanned too.
     walls: Sequence[Stretch] | None = None
 
@@ -155,9 +155,9 @@ class Shape:
     rows: int
     xs: list[float]  # the middle of each square, row by row
     ys: list[float]
-    log_range: dict[str, list[float]] = field(default_factory=dict)  # proxy -> ln of the metres to each square
+    log_range: dict[str, list[float]] = field(default_factory=dict)  # proxy -> ln of the meters to each square
     walls: dict[str, list[float]] = field(default_factory=dict)  # proxy -> walls on the way to each square
-    floors: dict[str, int] = field(default_factory=dict)  # proxy -> storeys between
+    floors: dict[str, int] = field(default_factory=dict)  # proxy -> stories between
 
     def cell_at(self, x: float, y: float) -> int | None:
         """The square a place is in, if it is on the grid."""
@@ -185,7 +185,7 @@ def build_shape(
     here = solid_walls(plan)
     for proxy in proxies:
         shape.log_range[proxy.key] = [
-            0.5 * math.log((x - proxy.x) ** 2 + (y - proxy.y) ** 2 + proxy.dz**2 + CORE_METRES**2)
+            0.5 * math.log((x - proxy.x) ** 2 + (y - proxy.y) ** 2 + proxy.dz**2 + CORE_METERS**2)
             for x, y in zip(xs, ys, strict=True)
         ]
         counts = _wall_counts(here, proxy.x, proxy.y, xs, ys)
@@ -217,7 +217,7 @@ class Grid:
 
         With no more than that, a device in a square reads at the square's own distance. The rest
         is the map's wall model: ``open_rate`` the fade rate with nothing in the way, ``wall_db``
-        what one wall costs and ``floor_db`` what one storey costs (dB), and ``offsets`` what each
+        what one wall costs and ``floor_db`` what one story costs (dB), and ``offsets`` what each
         proxy's correction is by that model beyond the one in use (dB). ``shifts``, per proxy, is
         how many dB louder than all that a device in each square is known to be heard (a map of
         what is left over at known places).
@@ -227,9 +227,9 @@ class Grid:
         per_db = LN10 / (10.0 * max(rate, 1.0))
         # How much of a doubling in real distance shows as a doubling in what is read, across open floor.
         self.slope = slope = (open_rate if open_rate is not None else rate) / max(rate, 1.0)
-        # ln of the metres a device in each square reads at, by the settings in use: nearer than it
+        # ln of the meters a device in each square reads at, by the settings in use: nearer than it
         # is across open floor (which fades less than the home does on average), farther for every
-        # wall and storey between.
+        # wall and story between.
         self.expected: dict[str, list[float]] = {}
         for key, log_range in shape.log_range.items():
             fixed = per_db * (floor_db * shape.floors[key] + (offsets.get(key, 0.0) if offsets is not None else 0.0))
@@ -237,8 +237,8 @@ class Grid:
             if louder is None:
                 louder = [0.0] * len(log_range)
             self.expected[key] = [
-                slope * metres + fixed + per_db * (wall_db * walls - shift)
-                for metres, walls, shift in zip(log_range, shape.walls[key], louder, strict=True)
+                slope * meters + fixed + per_db * (wall_db * walls - shift)
+                for meters, walls, shift in zip(log_range, shape.walls[key], louder, strict=True)
             ]
 
     def covers(self, readings: Sequence[Reading]) -> bool:
@@ -262,7 +262,7 @@ class Grid:
         if not readings:
             return None
         known, unsure = loudness if loudness is not None else (0.0, SCALE_SIGMA)
-        logs = [math.log(max(r.distance, CORE_METRES)) - known for r in readings]
+        logs = [math.log(max(r.distance, CORE_METERS)) - known for r in readings]
         sigmas = [r.sigma * (self.floor_sigma if r.other_floor else 1.0) for r in readings]
         data, more, lean = _readings_cost([self.expected[r.proxy] for r in readings], logs, sigmas, known, unsure)
         cost = [d + (m / unsure) ** 2 for d, m in zip(data, more, strict=True)]
@@ -371,7 +371,7 @@ def _readings_cost(
     What the readings cost in each square, the loudness each square asks for, and the readings' average miss.
 
     A square where every proxy reads too far by the same factor asks for a quieter device than was
-    known (``more``, held back towards what was known); with three or more proxies that is taken
+    known (``more``, held back toward what was known); with three or more proxies that is taken
     out before the readings are scored, as ``position`` does it for its one point.
     """
     count = len(expected[0])
@@ -426,7 +426,7 @@ def _add_prior(
 ) -> list[float]:
     """The costs with where the device was last believed to be counted in (either of two places, with ``other``)."""
     px, py, reach = prior
-    scale = 1.0 / max(reach, CORE_METRES) ** 2
+    scale = 1.0 / max(reach, CORE_METERS) ** 2
     if other is None:
         return [c + ((x - px) ** 2 + (y - py) ** 2) * scale for c, x, y in zip(cost, xs, ys, strict=True)]
     ox, oy = other
@@ -444,7 +444,7 @@ class _Patch:
     mass: float
     x: float
     y: float
-    spread: float  # metres: how far its likelihood lies from its middle, typically
+    spread: float  # meters: how far its likelihood lies from its middle, typically
     more: float  # the loudness its squares ask for, on average
     data: float  # the readings' cost at its likeliest square
     top: float  # how likely that square is
@@ -520,14 +520,14 @@ def left_over_map(
 
     ``points`` are known places with what was left over there: ``(x, y, dB louder than the fit)``.
     A square gets the average of them, each counting for less the farther it is, and the whole
-    held towards nothing: far from every known place the wall model alone holds, and right at a
+    held toward nothing: far from every known place the wall model alone holds, and right at a
     lone one only part of its figure is believed. Two known places side by side count as one
     better figure, not as twice the shift.
 
     (A Gaussian process with the wall model as its mean was tried in its place and placed devices
     no better in the simulator; this is the simpler of the two.)
     """
-    reach = 2.0 * SHADOW_METRES**2
+    reach = 2.0 * SHADOW_METERS**2
     top, bottom = [0.0] * len(xs), [(SHADOW_NOISE_DB / SHADOW_DB) ** 2] * len(xs)
     for px, py, left in list(points)[-SHADOW_MOST:]:
         near = [math.exp(-((x - px) ** 2 + (y - py) ** 2) / reach) for x, y in zip(xs, ys, strict=True)]
@@ -585,7 +585,7 @@ def floor_grids(
     """
     A grid for every scanned floor, with the wall model the known places give.
 
-    ``plans`` and ``levels`` are the scanned floors by id; ``height`` is one storey in metres;
+    ``plans`` and ``levels`` are the scanned floors by id; ``height`` is one story in meters;
     ``rate``, ``offsets`` (per proxy) and ``typical`` (a device's usual strength at 1 m) are the
     settings in use. ``shapes`` are floors' squares worked out before that still hold (same plan,
     same proxies): passing them saves the slow part. ``left_over`` is whether what the wall model
@@ -596,7 +596,7 @@ def floor_grids(
     solid = {floor: solid_walls(plan) for floor, plan in plans.items()}
     by_key = {proxy.key: proxy for proxy in proxies}
 
-    def storeys(floor: str, proxy: Placed) -> int:
+    def stories(floor: str, proxy: Placed) -> int:
         level = levels.get(floor)
         return abs(proxy.level - level) if proxy.level is not None and level is not None else 0
 
@@ -607,7 +607,7 @@ def floor_grids(
             continue
         on_grid = []
         for proxy in proxies:
-            between = storeys(floor, proxy)
+            between = stories(floor, proxy)
             # A proxy on a floor that was not scanned has the walls of this one above or below it.
             there = solid.get(proxy.floor or "") if between else None
             on_grid.append(GridProxy(proxy.key, proxy.x, proxy.y, height * between, between, there))
@@ -618,7 +618,7 @@ def floor_grids(
         heard_by = by_key.get(one.seen.proxy)
         if heard_by is None or one.floor not in solid:
             continue  # the walls between them are not on any plan
-        between = storeys(one.floor, heard_by)
+        between = stories(one.floor, heard_by)
         there = solid.get(heard_by.floor or "", solid[one.floor]) if between else None
         walls = walls_on_the_way(solid[one.floor], there, (heard_by.x, heard_by.y), (one.x, one.y))
         seen.append(replace(one.seen, walls=walls, floors=between))
@@ -629,7 +629,7 @@ def floor_grids(
             out.grids[floor] = Grid(shape, rate=rate)
         else:
             # The model only says something of the readings it was fitted to (those heard often enough).
-            fitted = [one for one in places if one.seen.count >= MIN_READINGS and one.seen.metres > 0]
+            fitted = [one for one in places if one.seen.count >= MIN_READINGS and one.seen.meters > 0]
             shifts: dict[str, list[float]] = {}
             for key in shape.log_range if left_over else ():
                 points = [

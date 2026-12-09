@@ -2,7 +2,7 @@
 Confidence-triggered room learning, mixed into the coordinator.
 
 Each update cycle, for every tracked device, this scores how well its room is
-being recognised (see ``room_learning``). Devices recognised well are left
+being recognized (see ``room_learning``). Devices recognized well are left
 alone. When a device's confidence stays poor for a while, a Repairs prompt asks
 the user whether to train a room; training captures per-scanner RSSI while a device
 sits in a room the user names. Trained rooms belong to the whole house: every tracked
@@ -213,7 +213,7 @@ class BermudaLearningMixin:
         untrained = [a for a in result.top_areas if a not in self.room_profiles.rooms()]
         if key in self._training or now < self._prompt_quiet_until.get(key, 0.0):
             # Training right now, or the user has just acted on it: asking again would restart the run
-            # (or nag), and the readings during a run say nothing about how well rooms are recognised.
+            # (or nag), and the readings during a run say nothing about how well rooms are recognized.
             self._low_since.pop(key, None)
             return
         if result.top_areas and not untrained:
@@ -345,7 +345,7 @@ class BermudaLearningMixin:
         return {"devices": devices}
 
     def _forget_levels(self, area_id: str | None) -> None:
-        """Retrained or reset rooms start their usual loudness afresh (saved copy included)."""
+        """Retrained or reset rooms start their usual loudness again (saved copy included)."""
         for room_filter in self._room_filters.values():
             room_filter.forget_levels(area_id)
         for rooms in self.room_levels.saved.values():

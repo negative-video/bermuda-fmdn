@@ -114,7 +114,7 @@ if TYPE_CHECKING:
 
     from . import BermudaConfigEntry
 
-Cancellable = Callable[[], None]
+Cancelable = Callable[[], None]
 
 
 def _fmt_phase_times(phase_times: dict[str, float]) -> str:
@@ -225,14 +225,14 @@ class BermudaDataUpdateCoordinator(
 
         self.metadevices: dict[str, BermudaDevice] = {}
 
-        self._ad_listener_cancel: Cancellable | None = None
+        self._ad_listener_cancel: Cancelable | None = None
 
         # Tracks the last stamp that we *actually* saved our config entry. Mostly for debugging,
         # we use a request stamp for tracking our add_job request.
         self.last_config_entry_update: float = 0  # Stamp of last *save-out* of config.data
 
         # We want to delay the first save-out, since it takes a few seconds for things
-        # to stabilise. So set the stamp into the future.
+        # to stabilize. So set the stamp into the future.
         self.last_config_entry_update_request = (
             monotonic_time_coarse() + SAVEOUT_COOLDOWN
         )  # Stamp for save-out requests
@@ -267,7 +267,7 @@ class BermudaDataUpdateCoordinator(
         self.options[CONF_RSSI_OFFSETS] = {}
 
         # Convert the entry's options mapping to a plain dict so it can be
-        # serialised properly when it goes into the device and scanner classes.
+        # serialized properly when it goes into the device and scanner classes.
         for key, val in entry.options.items():
             if key in (
                 CONF_ATTENUATION,
@@ -304,7 +304,7 @@ class BermudaDataUpdateCoordinator(
             if se.subentry_type == SUBENTRY_TYPE_CALIBRATION
         }
 
-        # Per-device enrolment (name / ref_power / timeout) from "device" subentries,
+        # Per-device enrollment (name / ref_power / timeout) from "device" subentries,
         # keyed by upper-case address. Applied to each device as it is created, and
         # read for the per-device away timeout. The subentry is the source of truth;
         # the ref_power number entity remains for live, in-session tweaks.
@@ -400,7 +400,7 @@ class BermudaDataUpdateCoordinator(
             if device_entry := self.dr.async_get(ev.data["device_id"]):
                 # Work out if it's a device that interests us and respond appropriately.
                 # Home Assistant's Private BLE Device names its device by an identifier and gives it
-                # no connection, so a phone that was just enrolled is only recognised by that.
+                # no connection, so a phone that was just enrolled is only recognized by that.
                 if any(ident_type == DOMAIN_PRIVATE_BLE_DEVICE for ident_type, _ident_id in device_entry.identifiers):
                     _LOGGER.debug("Trigger updating of Private BLE Devices")
                     self._do_private_device_init = True
@@ -471,7 +471,7 @@ class BermudaDataUpdateCoordinator(
         # So let's check if we haven't updated recently, and do so...
         if self.stamp_last_update < monotonic_time_coarse() - (UPDATE_INTERVAL * 2):
             # Use a config-entry-bound background task so it is tracked and
-            # cancelled cleanly on unload.
+            # canceled cleanly on unload.
             self.config_entry.async_create_background_task(
                 self.hass, self._async_update_data_internal(), "bermuda_advert_triggered_update"
             )
@@ -697,7 +697,7 @@ class BermudaDataUpdateCoordinator(
                 self._retitle_next = now + 60
                 retitle_calibration_subentries(self.hass, self.config_entry)
 
-            # Phase 4a2: score how well each tracked device's room is being recognised, prompt to
+            # Phase 4a2: score how well each tracked device's room is being recognized, prompt to
             # train the ones that keep going wrong, and apply the rooms the user trained.
             self._refresh_learning()
             _mark("learning")
@@ -772,7 +772,7 @@ class BermudaDataUpdateCoordinator(
             self._seen_this_cycle.clear()
             # Advance the bookkeeping stamps even on failure, so a broken cycle
             # does not make every incoming advert spawn a fresh background update,
-            # and the "skip already-processed adverts" optimisation keeps working.
+            # and the "skip already-processed adverts" optimization keeps working.
             self.stamp_last_update_started = nowstamp
             self.stamp_last_update = monotonic_time_coarse()
 

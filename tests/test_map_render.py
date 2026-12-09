@@ -25,8 +25,8 @@ def _snapshot():
             {"address": "d2", "name": None, "area": None, "x": 14.0, "y": 0.5, "error": 12.0, "slot": 40},
         ],
         "pairs": [
-            {"a": "A", "b": "B", "a_address": "a", "b_address": "b", "samples": 20, "metres": 6.0},
-            {"a": "A", "b": "C", "a_address": "a", "b_address": "c", "samples": 3, "metres": None},
+            {"a": "A", "b": "B", "a_address": "a", "b_address": "b", "samples": 20, "meters": 6.0},
+            {"a": "A", "b": "C", "a_address": "a", "b_address": "c", "samples": 3, "meters": None},
         ],
     }
 
@@ -38,7 +38,7 @@ def _texts(svg: str) -> list[str]:
 def test_the_picture_is_well_formed_and_names_everything():
     svg = render_svg(_snapshot())
     texts = _texts(svg)  # parses, so it is well-formed even with "<spare>" in a name
-    assert "Kitchen" in texts  # a proxy is labelled with its room...
+    assert "Kitchen" in texts  # a proxy is labeled with its room...
     assert "Proxy B" in texts  # ...or its name when it has no room
     assert "Keys <spare>" in texts
     assert "within 1.5 m · Kitchen" in texts
@@ -89,11 +89,11 @@ def test_proxies_in_a_line_get_a_hint_until_three_are_pinned():
     assert any("one straight line" in text for text in _texts(render_svg(snapshot)))
 
 
-def test_devices_past_the_last_colour_are_grey_and_the_far_right_label_flips():
+def test_devices_past_the_last_color_are_grey_and_the_far_right_label_flips():
     root = ET.fromstring(render_svg(_snapshot()))  # noqa: S314
     classes = [node.get("class", "") for node in root.iter(f"{SVG}circle")]
     assert "s0" in classes
-    assert f"s{SERIES}" in classes  # slot 40 folds into the grey "other" colour
+    assert f"s{SERIES}" in classes  # slot 40 folds into the gray "other" color
     anchors = {node.text: node.get("text-anchor") for node in root.iter(f"{SVG}text")}
     assert anchors["Keys <spare>"] == "start"
     assert anchors["d2"] == "end"  # near the right edge: written to the left of its dot
@@ -131,7 +131,7 @@ def _background():
     return {"x": 0.0, "y": 0.0, "width": 12.0, "height": 8.0}
 
 
-def test_a_floor_plan_is_drawn_behind_everything_in_light_colours():
+def test_a_floor_plan_is_drawn_behind_everything_in_light_colors():
     snapshot = _snapshot() | {"background": _background()}
     svg = render_svg(snapshot, "data:image/png;base64,AAAA")
     root = ET.fromstring(svg)  # noqa: S314 (our own output)
@@ -159,7 +159,7 @@ def test_a_floor_plan_alone_is_shown_so_proxies_can_be_pinned_on_it():
     assert "No plan yet" not in _texts(svg)
 
 
-def test_metre_marks_run_along_the_top_and_left_edges():
+def test_meter_marks_run_along_the_top_and_left_edges():
     marks = ET.fromstring(render_svg(_snapshot())).find(f".//{SVG}g[@font-size='10']")  # noqa: S314
     top = [node.text for node in marks if node.get("y") == "11"]
     left = [node.text for node in marks if node.get("x") == "4"]
@@ -221,7 +221,7 @@ def test_a_scanned_plan_is_drawn_as_rooms_walls_doors_and_windows():
     assert "Lounge" in texts
     assert texts.count("Kitchen") == 1  # the proxy in the kitchen names it already
     assert "stroke-dasharray" not in svg  # no distance lines across the rooms
-    assert "prefers-color-scheme" in svg  # drawn in the picture's own colours: fine in the dark too
+    assert "prefers-color-scheme" in svg  # drawn in the picture's own colors: fine in the dark too
     # The picture is framed around the whole plan (10 m wide), not just around the proxies.
     marks = root.find(f".//{SVG}g[@font-size='10']")
     assert {"0", "10"} <= {node.text for node in marks if node.get("y") == "11"}

@@ -5,7 +5,7 @@ Split out of coordinator.py and mixed into BermudaDataUpdateCoordinator. Bermuda
 resolves location only down to the Area of the nearest scanner; this adds finer
 "micro-locations" — named spots (eg "Key hook") calibrated by example — plus a
 service and intent surface so the whole thing is reachable from automations, MCP
-clients and the voice assistant without the options menu. The matching maths and
+clients and the voice assistant without the options menu. The matching math and
 persistence live in location_fingerprints.py; this is the integration glue.
 
 Ported and adapted from belikh/bermuda2 (itself a fork of agittins/bermuda).
@@ -449,7 +449,7 @@ class BermudaMicrolocationMixin:
             "distance": round(device.area_distance, 2) if device.area_distance is not None else None,
         }
         fix = getattr(self, "map_fixes", {}).get(device.address)
-        if fix is not None:  # where the map puts it (inside its room), in metres, and how far off that may be
+        if fix is not None:  # where the map puts it (inside its room), in meters, and how far off that may be
             x, y, _outside = self.map_dot(device, fix)  # type: ignore[attr-defined]
             out["position"] = {"x": round(x, 2), "y": round(y, 2), "error": round(fix.error, 2)}
         if result is not None:

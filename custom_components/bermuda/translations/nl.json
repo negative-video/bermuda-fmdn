@@ -222,7 +222,7 @@
         "description": "Stel een virtuele afstand (meters) per entiteit in — kleiner wint gemakkelijker van BLE. Gegroepeerd per ruimte:\n\n{area_summary}",
         "title": "Virtuele afstand per entiteit"
       },
-      "enrol_private": {
+      "enroll_private": {
         "data": {
           "irk": "IRK",
           "name": "Naam (optioneel)"
@@ -282,7 +282,7 @@
         "description": "Bermuda kan op dit moment het volgende zien:\n- {device_counter_active}, van de {device_counter_devices}, actieve Bluetooth-apparaten.\n- {scanner_counter_active}, van de {scanner_counter_scanners}, actieve Bluetooth-scanners.\n\n{status}",
         "menu_options": {
           "area_entities": "Aanwezigheidsentiteiten per ruimte",
-          "enrol_private": "Privéapparaat registreren (IRK)",
+          "enroll_private": "Privéapparaat registreren (IRK)",
           "globalopts": "Algemene opties",
           "scan": "Scan naar nieuwe apparaten",
           "selectdevices": "Apparaten selecteren om te volgen"
@@ -371,7 +371,7 @@
       },
       "name": "Apparaten exporteren"
     },
-    "enrol_private_device": {
+    "enroll_private_device": {
       "description": "Volg een privacyapparaat (iPhone, Apple Watch, …) via de IRK ervan. Geeft de sleutel door aan de Private BLE Device-integratie van Home Assistant, die het roterende MAC-adres herleidt; Bermuda volgt het apparaat vervolgens automatisch. Het apparaat moet in de buurt zijn en zenden om de sleutel te laten accepteren.",
       "fields": {
         "irk": {

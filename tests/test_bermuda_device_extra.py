@@ -676,15 +676,15 @@ def test_process_manufacturer_data_short_service_uuid_used_as_is(mock_coordinato
 
 
 def test_to_dict_hascanner_uses_repr(mock_coordinator):
-    """The _hascanner value is represented via repr() rather than serialised directly."""
+    """The _hascanner value is represented via repr() rather than serialized directly."""
     dev = BermudaDevice(address="aa:bb:cc:dd:ee:ff", coordinator=mock_coordinator)
     dev._hascanner = SimpleNamespace(source="x")
     out = dev.to_dict()
     assert out["_hascanner"] == repr(dev._hascanner)
 
 
-def test_to_dict_serialises_adverts(mock_coordinator):
-    """Adverts are serialised into a dict keyed by device__scanner, using advert.to_dict()."""
+def test_to_dict_serializes_adverts(mock_coordinator):
+    """Adverts are serialized into a dict keyed by device__scanner, using advert.to_dict()."""
     dev = BermudaDevice(address="aa:bb:cc:dd:ee:ff", coordinator=mock_coordinator)
     advert = SimpleNamespace(
         device_address="aa:bb:cc:dd:ee:ff",

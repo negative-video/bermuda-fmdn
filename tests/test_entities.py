@@ -1,6 +1,6 @@
-"""Behavioural tests for Bermuda entity classes (sensor/number/device_tracker/entity).
+"""Behavioral tests for Bermuda entity classes (sensor/number/device_tracker/entity).
 
-These tests exercise the *behaviour* of entity properties (``native_value``,
+These tests exercise the *behavior* of entity properties (``native_value``,
 ``icon``, ``extra_state_attributes``, ``state``, ``source_type``, the rate-limit
 cache) WITHOUT touching ``unique_id`` (which is pinned separately in
 ``test_unique_id_regression.py``). Entities are instantiated with
@@ -766,7 +766,7 @@ def test_nearby_devices_attributes_capped():
 
 
 # --------------------------------------------------------------------------- #
-# BermudaEntity.device_info behaviour (non unique_id parts)                    #
+# BermudaEntity.device_info behavior (non unique_id parts)                    #
 # --------------------------------------------------------------------------- #
 
 
@@ -814,7 +814,7 @@ def test_handle_coordinator_update_devreg_init_sets_name_by_user():
 
 
 def test_handle_coordinator_update_name_change_updates_device_registry():
-    """A real name change (and an already-initialised devreg) pushes to the device registry."""
+    """A real name change (and an already-initialized devreg) pushes to the device registry."""
     ent = _make_entity(BermudaEntity)
     ent.devreg_init_done = True  # already done -> first branch is skipped
     ent.device_entry = SimpleNamespace(id="dev-1", name_by_user="whatever")

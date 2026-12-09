@@ -144,7 +144,7 @@ async def test_subentry_calibration_reconfigure_updates_offset(
 
 
 # --------------------------------------------------------------------------- #
-# Per-device enrolment subentry
+# Per-device enrollment subentry
 # --------------------------------------------------------------------------- #
 
 

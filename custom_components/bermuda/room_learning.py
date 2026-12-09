@@ -1,11 +1,11 @@
 """
-Confidence-triggered room learning for Bermuda (pure maths plus a thin Store wrapper).
+Confidence-triggered room learning for Bermuda (pure math plus a thin Store wrapper).
 
 Bermuda normally places a device by distance alone. This module adds an opt-in
 second opinion for the devices where that goes wrong:
 
 * :class:`ConfidenceTracker` scores how well a device's room is being
-  recognised from its recent history (flapping back and forth between two
+  recognized from its recent history (flapping back and forth between two
   rooms, near-equal readings from rooms either side of a wall, bouncing
   between floors).
 * :class:`RoomProfile` is what the user *trains*: per-scanner RSSI statistics
@@ -21,7 +21,7 @@ Nothing here learns on its own: profiles exist only for rooms the user trained. 
 (RSSI profiles per room, z-score matching, confidence from history) are adapted
 from jleinenbach/bermuda (MIT), slimmed to the user-trained case.
 
-The maths avoids Home Assistant imports; only :class:`ProfileStore` touches HA.
+The math avoids Home Assistant imports; only :class:`ProfileStore` touches HA.
 """
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ ACCEPT_MARGIN = 1.0  # the best room must beat the runner-up by this to be belie
 
 @dataclass(frozen=True)
 class ConfidenceResult:
-    """How well a device's room is being recognised (1.0 = no doubt)."""
+    """How well a device's room is being recognized (1.0 = no doubt)."""
 
     score: float
     flapping: float
@@ -84,7 +84,7 @@ def _drop_blips(changes: list[tuple[float, str]], min_dwell: float) -> list[tupl
     """
     Remove values that lasted less than ``min_dwell`` seconds (one- or two-second blips).
 
-    The last entry is the current value and always kept. Neighbours that become equal once a
+    The last entry is the current value and always kept. Neighbors that become equal once a
     blip is gone are merged, so A -> B(1 s) -> A reads as one long stay in A.
     """
     kept: list[tuple[float, str]] = []
@@ -214,7 +214,7 @@ class RoomProfile:
         self.samples += 1
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialise for the Store."""
+        """Serialize for the Store."""
         return {
             "area_id": self.area_id,
             "label": self.label,
@@ -421,7 +421,7 @@ class ProfileStore:
         Save a trained spot and schedule a write.
 
         A spot with the same label (ignoring case) in the same room is retrained in place; an
-        unlabelled one is named "Spot N". ``replace`` first forgets every other spot in the room.
+        unlabeled one is named "Spot N". ``replace`` first forgets every other spot in the room.
         Returns the label of the oldest spot dropped to stay within ``MAX_SPOTS_PER_ROOM``, if any.
         """
         spots = [] if replace else list(self._items.get(profile.area_id, []))

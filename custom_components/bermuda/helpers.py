@@ -44,7 +44,7 @@ def is_blocked(device: BermudaDevice, options: Mapping[str, Any]) -> bool:
     Whether the user has hidden this device ("never show it again").
 
     Blocked by address, or by *kind*: every device of a hidden kind (handy for the
-    neighbours' phones, whose addresses keep changing). Devices the user explicitly
+    neighbors' phones, whose addresses keep changing). Devices the user explicitly
     tracks are never hidden by kind.
     """
     address = device.address.upper()

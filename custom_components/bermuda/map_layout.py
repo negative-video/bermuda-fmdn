@@ -5,7 +5,7 @@ To put a device on a map, the proxies have to be on it first. Rather than ask fo
 Bermuda measures how far the proxies are from *each other* and draws the only plan that fits:
 
 * **Collecting distances.** Whenever any Bluetooth device is right beside proxy A (within a
-  metre or so), the distance proxy B measures to that device is, near enough, the distance from
+  meter or so), the distance proxy B measures to that device is, near enough, the distance from
   B to A. Phones carried past, a thermometer on the shelf next to a proxy, a proxy that itself
   transmits: each adds samples, and the middle value (median) of many is kept per pair.
 * **Drawing the plan.** A set of distances between points fixes their arrangement (classical
@@ -22,7 +22,7 @@ the x axis. **Pins** fix that: give two or more proxies real coordinates and the
 moved, turned, scaled (and with three, un-mirrored) to match them, the pinned proxies landing
 exactly where they were put.
 
-Pure maths, no Home Assistant imports.
+Pure math, no Home Assistant imports.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ PIN_MIRROR_MIN = 3  # pins needed before the plan's handedness can be decided
 
 
 def pair_key(a: str, b: str) -> str:
-    """One key for a pair of proxies, whichever way round they are given."""
+    """One key for a pair of proxies, whichever way around they are given."""
     return "|".join(sorted((a, b)))
 
 
@@ -53,12 +53,12 @@ class PairDistances:
         """Start with nothing measured."""
         self.samples: dict[str, list[float]] = {}
 
-    def add(self, a: str, b: str, metres: float) -> None:
+    def add(self, a: str, b: str, meters: float) -> None:
         """Record one sample of the distance between proxies ``a`` and ``b``."""
-        if a == b or not math.isfinite(metres) or metres <= 0:
+        if a == b or not math.isfinite(meters) or meters <= 0:
             return
         values = self.samples.setdefault(pair_key(a, b), [])
-        values.append(round(metres, 2))
+        values.append(round(meters, 2))
         del values[:-MAX_SAMPLES]
 
     def count(self, a: str, b: str) -> int:
@@ -79,7 +79,7 @@ class PairDistances:
             del self.samples[key]
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialise for the Store."""
+        """Serialize for the Store."""
         return {"pairs": {key: list(values) for key, values in self.samples.items()}}
 
     def load(self, raw: Any) -> None:
@@ -97,10 +97,10 @@ class PairDistances:
 
 def _largest_group(nodes: Sequence[str], known: Mapping[tuple[int, int], float]) -> list[int]:
     """Indexes of the biggest set of proxies linked to each other by measured distances."""
-    neighbours: dict[int, set[int]] = {i: set() for i in range(len(nodes))}
+    neighbors: dict[int, set[int]] = {i: set() for i in range(len(nodes))}
     for i, j in known:
-        neighbours[i].add(j)
-        neighbours[j].add(i)
+        neighbors[i].add(j)
+        neighbors[j].add(i)
     seen: set[int] = set()
     best: list[int] = []
     for start in range(len(nodes)):
@@ -111,7 +111,7 @@ def _largest_group(nodes: Sequence[str], known: Mapping[tuple[int, int], float])
         while queue:
             node = queue.pop()
             group.append(node)
-            for other in neighbours[node] - seen:
+            for other in neighbors[node] - seen:
                 seen.add(other)
                 queue.append(other)
         if len(group) > len(best):
@@ -202,7 +202,7 @@ def lay_out(proxies: Sequence[str], distance: Callable[[str, str], float | None]
     """
     Arrange the proxies on a plane from the distances between them.
 
-    ``distance(a, b)`` gives a pair's horizontal distance in metres, or None if unknown. Proxies
+    ``distance(a, b)`` gives a pair's horizontal distance in meters, or None if unknown. Proxies
     with no measured distance to the rest are left out (they cannot be placed yet). A lone proxy
     sits at the origin.
     """
@@ -212,9 +212,9 @@ def lay_out(proxies: Sequence[str], distance: Callable[[str, str], float | None]
     known: dict[tuple[int, int], float] = {}
     for i, a in enumerate(nodes):
         for j in range(i + 1, len(nodes)):
-            metres = distance(a, nodes[j])
-            if metres is not None:
-                known[i, j] = max(metres, MIN_SEPARATION)
+            meters = distance(a, nodes[j])
+            if meters is not None:
+                known[i, j] = max(meters, MIN_SEPARATION)
     group = _largest_group(nodes, known)
     index = {node: k for k, node in enumerate(group)}
     known = {(index[i], index[j]): d for (i, j), d in known.items() if i in index and j in index}
@@ -222,7 +222,7 @@ def lay_out(proxies: Sequence[str], distance: Callable[[str, str], float | None]
     names = [nodes[i] for i in group]
     if n == 1:
         return {names[0]: (0.0, 0.0)}
-    # Unmeasured pairs: the shortest way round through measured ones (an upper bound, good enough to start).
+    # Unmeasured pairs: the shortest way around through measured ones (an upper bound, good enough to start).
     dist = [[0.0 if i == j else math.inf for j in range(n)] for i in range(n)]
     for (i, j), d in known.items():
         dist[i][j] = dist[j][i] = d
@@ -258,15 +258,15 @@ def apply_pins(
 
         def fit(points: list[complex]) -> tuple[complex, complex, float]:
             """Best turn-and-scale ``a`` and shift ``b`` taking ``points`` to the pins, and the miss left over."""
-            centre = sum(points) / len(points)
+            center = sum(points) / len(points)
             target = sum(dst) / len(dst)
-            spread = sum(abs(p - centre) ** 2 for p in points)
+            spread = sum(abs(p - center) ** 2 for p in points)
             a = (
-                sum((d - target) * (p - centre).conjugate() for p, d in zip(points, dst, strict=True)) / spread
+                sum((d - target) * (p - center).conjugate() for p, d in zip(points, dst, strict=True)) / spread
                 if spread > 1e-9
                 else complex(1.0)
             )
-            b = target - a * centre
+            b = target - a * center
             return a, b, sum(abs(a * p + b - d) ** 2 for p, d in zip(points, dst, strict=True))
 
         a, b, miss = fit(src)

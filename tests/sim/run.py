@@ -1,11 +1,11 @@
 """
-Score the map maths on simulated houses.
+Score the map math on simulated houses.
 
     .venv/bin/python -m tests.sim.run              # every arm, the full run (a few minutes)
     .venv/bin/python -m tests.sim.run --quick      # a short run, to see that it works
     .venv/bin/python -m tests.sim.run --arm baseline
 
-For each arm (a set of the map maths switched on) and each kind of home (3 proxies, 6 proxies)
+For each arm (a set of the map math switched on) and each kind of home (3 proxies, 6 proxies)
 it places devices that lie still and devices that are walked about, and reports
 
 * **median** and **90th-percentile** distance between where a device is and where it is put;
@@ -91,7 +91,7 @@ def _senders(house: House, rng: random.Random, *, walking: bool, seconds: float)
     senders = []
     for address, power, interval in kinds:
         if walking:
-            level = rng.randrange(len(house.storeys))
+            level = rng.randrange(len(house.stories))
             path = walk(house, rng, level, seconds)
 
             def where(t: float, path=path, level=level) -> tuple[float, float, int]:
@@ -150,8 +150,8 @@ def score_batch(
                 error = math.hypot(fix.x - x, fix.y - y)
                 score.errors.append(error)
                 score.inside.append(error <= fix.error)
-                storey = house.storey(level)
-                score.room.append(storey.room_of(fix.x, fix.y) == storey.room_of(x, y))
+                story = house.story(level)
+                score.room.append(story.room_of(fix.x, fix.y) == story.room_of(x, y))
                 score.two_places.append(fix.ambiguous)
                 score.who.append(sender.address)
 

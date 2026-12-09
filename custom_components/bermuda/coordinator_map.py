@@ -75,7 +75,7 @@ from .position import SILENT_SURE, Fix, PositionTracker, Reading, Silent, readin
 from .position_grid import FloorGrids, Placed, floor_grids
 from .reception import BETWEEN_GAPS, ReceptionLog
 from .rssi_window import STEADY_DB, scatter_db, steady_db
-from .util import rssi_to_metres
+from .util import rssi_to_meters
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -94,11 +94,11 @@ MAP_STORAGE_KEY = "bermuda_map"
 MAP_STORAGE_VERSION = 1
 MAP_SAVE_DELAY = 120.0  # seconds: new samples trickle in constantly, so writes are batched
 FRESH_SECONDS = 15.0  # a proxy's reading older than this says nothing about where the device is now
-BESIDE_METRES = 1.5  # a device this close to a proxy stands in for the proxy itself
+BESIDE_METERS = 1.5  # a device this close to a proxy stands in for the proxy itself
 SAMPLE_EVERY = 10.0  # seconds between the first samples from one device beside one proxy...
 SAMPLE_SLOWEST = 3600.0  # ...doubling each time up to this, so a device that never moves cannot drown out the rest
 PLAN_EVERY = 30.0  # seconds between redrawing the proxies' plan
-MIN_FLOOR_HEIGHT, MAX_FLOOR_HEIGHT = 2.0, 6.0  # metres from one floor to the next: what a setting may say
+MIN_FLOOR_HEIGHT, MAX_FLOOR_HEIGHT = 2.0, 6.0  # meters from one floor to the next: what a setting may say
 UPLOADED = "uploaded:"  # how a scan's saved path starts when the file was uploaded (Bermuda keeps its own copy)
 UPLOAD_FILE = "bermuda.scanned_floor_plan.fml"  # that copy, in Home Assistant's .storage folder
 LOCATE_EVERY = 2.0  # seconds between two fixes of the same device
@@ -110,11 +110,11 @@ FLOOR_EVERY = 60.0  # seconds between working out the weakest signal each proxy 
 FLOOR_DBM = -95.0  # that weakest signal, until a proxy has reported enough to show its own
 FLOOR_MIN_ADVERTS = 10  # devices a proxy must be hearing before its own weakest signal is believed
 FLOOR_LOWEST, FLOOR_HIGHEST = -100.0, -85.0  # dBm: what a proxy's weakest signal may come out as
-REACH_MIN, REACH_MAX = 1.0, 40.0  # metres: what a proxy's reach for a device may come out as
+REACH_MIN, REACH_MAX = 1.0, 40.0  # meters: what a proxy's reach for a device may come out as
 RECEPTION_TRIM_EVERY = 60.0  # seconds between clearing old hearings out of the reception log
 GRID_EVERY = 30.0  # seconds between looking whether the scanned floors' grids still match the plan and the pins
-MODEL_EVERY = 600.0  # seconds between working the wall model out afresh from the known places
-GRID_STEP = 0.25  # metres: a proxy that moved on the plan by less than this keeps its floor's grid
+MODEL_EVERY = 600.0  # seconds between working the wall model out again from the known places
+GRID_STEP = 0.25  # meters: a proxy that moved on the plan by less than this keeps its floor's grid
 
 
 def proxy_reading(
@@ -151,12 +151,12 @@ def proxy_reading(
     louder = 10 ** (louder_db / (10 * cast("float", advert.conf_attenuation))) if louder_db else 1.0
     measured = advert.level_distance(now)
     if measured is None:
-        metres = cast("float", advert.rssi_distance) * louder
-        return Reading(place[0], place[1], metres, rise, other_floor, proxy=proxy)
-    metres, level = measured
+        meters = cast("float", advert.rssi_distance) * louder
+        return Reading(place[0], place[1], meters, rise, other_floor, proxy=proxy)
+    meters, level = measured
     age = max(level.age - between, 0.0)
-    sigma = reading_sigma(scatter_db(level, steady), cast("float", advert.conf_attenuation), age, metres)
-    return Reading(place[0], place[1], metres * louder, rise, other_floor, sigma, proxy)
+    sigma = reading_sigma(scatter_db(level, steady), cast("float", advert.conf_attenuation), age, meters)
+    return Reading(place[0], place[1], meters * louder, rise, other_floor, sigma, proxy)
 
 
 def between_hearings(usual_gap: float, stayed: float) -> float:
@@ -171,7 +171,7 @@ def between_hearings(usual_gap: float, stayed: float) -> float:
     often than the map places it (every LOCATE_EVERY seconds) there is no newer reading to be
     had: a proxy's reading is then as new as they get for BETWEEN_GAPS of the gaps it has to
     spare. A thermometer that each proxy hears every ten seconds or so had every reading taken
-    for stale, the one from the proxy half a metre away most of all, and was drawn 3 m off (a
+    for stale, the one from the proxy half a meter away most of all, and was drawn 3 m off (a
     real house, 2026-12-08).
     """
     return BETWEEN_GAPS * max(usual_gap - LOCATE_EVERY, 0.0) if stayed >= STAY_SECONDS else 0.0
@@ -203,7 +203,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         from homeassistant.helpers.storage import Store  # noqa: PLC0415 (lazy, like the other stores)
 
         self.map_pairs = PairDistances()
-        self.map_plan: dict[str, tuple[float, float]] = {}  # proxy address -> (x, y) in metres
+        self.map_plan: dict[str, tuple[float, float]] = {}  # proxy address -> (x, y) in meters
         self.map_fixes: dict[str, Fix] = {}  # tracked device address -> where it is
         self.map_background: Background | None = None  # the floor plan image, once read
         self.map_background_problem: str | None = None  # why the saved image could not be used
@@ -223,7 +223,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         self._map_sampled: dict[tuple[str, str], tuple[float, float]] = {}
         self._map_plan_next = 0.0
         self._map_located: dict[str, float] = {}  # device address -> when its position was last worked out
-        self._map_slots: dict[str, int] = {}  # device address -> its colour on the picture, kept while running
+        self._map_slots: dict[str, int] = {}  # device address -> its color on the picture, kept while running
         self.reception = ReceptionLog()  # how often each proxy hears each tracked device
         self._reception_trim_next = 0.0
         self._map_floors: dict[str, float] = {}  # proxy address -> the weakest signal (dBm) it still reports
@@ -417,7 +417,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
     # --- floors -------------------------------------------------------------
 
     def map_floor_height(self) -> float:
-        """Metres from one floor to the next (a setting; 2.8 m unless the user said otherwise)."""
+        """Meters from one floor to the next (a setting; 2.8 m unless the user said otherwise)."""
         try:
             height = float(self.options.get(CONF_MAP_FLOOR_HEIGHT, DEFAULT_MAP_FLOOR_HEIGHT))
         except TypeError, ValueError:
@@ -439,7 +439,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         The saved scan: its path, and what was settled for each of its floors.
 
         Per scanned floor (by its name in the file): the Home Assistant floor it is (None: left
-        out) and how far it is moved, in metres.
+        out) and how far it is moved, in meters.
         """
         raw = self.options.get(CONF_MAP_WALLS)
         if not isinstance(raw, dict) or not raw.get("path"):
@@ -662,7 +662,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
                 if len(heard) < 2:
                     continue
                 nearest = min(heard, key=lambda advert: cast("float", advert.rssi_distance))
-                if cast("float", nearest.rssi_distance) > BESIDE_METRES:
+                if cast("float", nearest.rssi_distance) > BESIDE_METERS:
                     continue
                 beside, others = nearest.scanner_address, [a for a in heard if a is not nearest]
             key = (device.address, beside)
@@ -678,18 +678,18 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             self._map_sampled = {k: v for k, v in self._map_sampled.items() if now - v[0] < 2 * v[1]}
         return added
 
-    def _map_pair_metres(self, a: BermudaDevice, b: BermudaDevice) -> float | None:
+    def _map_pair_meters(self, a: BermudaDevice, b: BermudaDevice) -> float | None:
         """Two proxies' distance along the floor: the measured one with any height difference taken out."""
-        metres = self.map_pairs.distance(a.address, b.address)
-        if metres is None:
+        meters = self.map_pairs.distance(a.address, b.address)
+        if meters is None:
             return None
         if a.floor_level is not None and b.floor_level is not None and a.floor_level != b.floor_level:
             rise = self.map_floor_height() * abs(a.floor_level - b.floor_level)
-            metres = math.sqrt(max(metres**2 - rise**2, MIN_SEPARATION**2))
-        return metres
+            meters = math.sqrt(max(meters**2 - rise**2, MIN_SEPARATION**2))
+        return meters
 
     def map_pins(self) -> dict[str, tuple[float, float]]:
-        """Proxies the user gave real coordinates (address -> x, y in metres)."""
+        """Proxies the user gave real coordinates (address -> x, y in meters)."""
         pins: dict[str, tuple[float, float]] = {}
         for address, place in (self.options.get(CONF_MAP_PINS) or {}).items():
             try:
@@ -703,7 +703,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         by_address = {scanner.address: scanner for scanner in self._scanners}
         plan = lay_out(
             list(by_address),
-            lambda a, b: self._map_pair_metres(by_address[a], by_address[b]),
+            lambda a, b: self._map_pair_meters(by_address[a], by_address[b]),
         )
         if len(plan) == 1 and len(by_address) > 1:
             plan = {}  # one proxy "placed" only because nothing is measured yet: no plan to speak of
@@ -771,7 +771,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         Keep a grid of every scanned floor (``position_grid``), for placing the devices on it.
 
         Cutting a floor into squares and counting the walls from every proxy takes a second or so,
-        so it is done in the background, and only when a plan, a proxy's place or the storey
+        so it is done in the background, and only when a plan, a proxy's place or the story
         height has changed. The wall model on top of that is quick: it is worked out again when
         the settings change, and every MODEL_EVERY seconds for what the known places have heard since.
         """
@@ -870,7 +870,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         workshop pushed a relay in the kitchen 2 m aside), and one that may simply have missed
         the device's adverts so far or is between two hearings (see ``reception``). A proxy's reach for
         the device is the distance at which the device would be as weak as the weakest signal
-        that proxy still reports, by the same sum that turns a reading into metres.
+        that proxy still reports, by the same sum that turns a reading into meters.
         """
         heard = {advert.scanner_address for advert in self._map_heard(device, now)}
         if not heard:
@@ -891,7 +891,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             if sure < SILENT_LEAST:
                 continue
             weakest = self._map_floors.get(scanner.address, FLOOR_DBM) + offsets.get(scanner.address, 0)
-            reach = rssi_to_metres(weakest, ref_power, attenuation)
+            reach = rssi_to_meters(weakest, ref_power, attenuation)
             if reach is None:
                 continue
             silent.append(
@@ -987,7 +987,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             for b in scanners[i + 1 :]:
                 count = self.map_pairs.count(a.address, b.address)
                 if count:
-                    metres = self._map_pair_metres(a, b)
+                    meters = self._map_pair_meters(a, b)
                     pairs.append(
                         {
                             "a": a.name,
@@ -995,7 +995,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
                             "a_address": a.address,
                             "b_address": b.address,
                             "samples": count,
-                            "metres": round(metres, 2) if metres is not None else None,
+                            "meters": round(meters, 2) if meters is not None else None,
                         }
                     )
         devices = self._known_on_snapshot(devices, floor_id)
@@ -1138,7 +1138,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             self.config_entry, options={**self.config_entry.options, **changes}
         ):
             self.map_live_saves -= 1  # nothing was different, so nobody was told
-        # Positions worked out on the old plan mean nothing on the new one: start them afresh.
+        # Positions worked out on the old plan mean nothing on the new one: start them again.
         self._map_draw_plan()
         self._map_trackers = {}
         self._map_located = {}
@@ -1229,7 +1229,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         return cast("ServiceResponse", self.reception_snapshot())
 
     async def service_pin_proxy(self, call: ServiceCall) -> ServiceResponse:
-        """Give a proxy real coordinates (metres); the plan is moved, turned and scaled to match the pins."""
+        """Give a proxy real coordinates (meters); the plan is moved, turned and scaled to match the pins."""
         proxy = self._map_proxy(call.data["proxy"])
         pins = {address: list(place) for address, place in self.map_pins().items()}
         pins[proxy.address] = [round(call.data["x"], 2), round(call.data["y"], 2)]
@@ -1327,7 +1327,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
 
     async def service_set_map_background(self, call: ServiceCall) -> ServiceResponse:
         """
-        Put a floor plan image behind the map (``path`` and its ``width`` in metres), or remove it (no path).
+        Put a floor plan image behind the map (``path`` and its ``width`` in meters), or remove it (no path).
 
         With a ``floor`` the image is that floor's, shown on the floor's own map; without one it is
         the whole-house map's.
@@ -1346,7 +1346,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
                     self._update_options(**{CONF_MAP_BACKGROUND: None})
             return {"background": None, "removed": removed, **named}
         if "width" not in call.data:
-            msg = "Say how wide the floor plan is in real life: 'width', in metres."
+            msg = "Say how wide the floor plan is in real life: 'width', in meters."
             raise ServiceValidationError(msg)
         setting = {
             "path": call.data["path"].strip(),
@@ -1432,7 +1432,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         return cast("ServiceResponse", {"walls": {"path": path, "floors": report}})
 
     async def service_set_map_floor_height(self, call: ServiceCall) -> ServiceResponse:
-        """Say how far one floor is above the next (metres); it is taken out of distances measured between floors."""
+        """Say how far one floor is above the next (meters); it is taken out of distances measured between floors."""
         height = round(call.data["height"], 2)
         self._update_options(**{CONF_MAP_FLOOR_HEIGHT: height})
         return {"floor_height": height}

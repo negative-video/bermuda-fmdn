@@ -1,4 +1,4 @@
-"""Tests for IRK enrolment: parsing + driving the private_ble_device config flow."""
+"""Tests for IRK enrollment: parsing + driving the private_ble_device config flow."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from custom_components.bermuda.private_enrol import async_enrol_private_device, parse_irk
+from custom_components.bermuda.private_enroll import async_enroll_private_device, parse_irk
 
 VALID_HEX = "00112233445566778899aabbccddeeff"  # 16 bytes
 
@@ -41,17 +41,17 @@ def test_parse_irk_rejects_bad_input():
 
 
 # --------------------------------------------------------------------------- #
-# async_enrol_private_device
+# async_enroll_private_device
 # --------------------------------------------------------------------------- #
 
 
-async def test_enrol_invalid_irk_never_touches_the_flow(hass: HomeAssistant):
+async def test_enroll_invalid_irk_never_touches_the_flow(hass: HomeAssistant):
     hass.config_entries.flow.async_init = AsyncMock()
-    assert await async_enrol_private_device(hass, "bogus") == "irk_not_valid"
+    assert await async_enroll_private_device(hass, "bogus") == "irk_not_valid"
     hass.config_entries.flow.async_init.assert_not_called()
 
 
-async def test_enrol_success_creates_and_renames_entry(hass: HomeAssistant):
+async def test_enroll_success_creates_and_renames_entry(hass: HomeAssistant):
     fake_entry = MagicMock()
     hass.config_entries.flow.async_init = AsyncMock(return_value={"type": FlowResultType.FORM, "flow_id": "abc"})
     hass.config_entries.flow.async_configure = AsyncMock(
@@ -59,32 +59,32 @@ async def test_enrol_success_creates_and_renames_entry(hass: HomeAssistant):
     )
     hass.config_entries.async_update_entry = MagicMock()
 
-    assert await async_enrol_private_device(hass, VALID_HEX, "Jan's phone") == ""
+    assert await async_enroll_private_device(hass, VALID_HEX, "Jan's phone") == ""
     hass.config_entries.flow.async_configure.assert_awaited_once_with("abc", {"irk": VALID_HEX})
     hass.config_entries.async_update_entry.assert_called_once_with(fake_entry, title="Jan's phone")
 
 
-async def test_enrol_success_without_name_keeps_default_title(hass: HomeAssistant):
+async def test_enroll_success_without_name_keeps_default_title(hass: HomeAssistant):
     hass.config_entries.flow.async_init = AsyncMock(return_value={"type": FlowResultType.FORM, "flow_id": "abc"})
     hass.config_entries.flow.async_configure = AsyncMock(
         return_value={"type": FlowResultType.CREATE_ENTRY, "result": MagicMock()}
     )
     hass.config_entries.async_update_entry = MagicMock()
 
-    assert await async_enrol_private_device(hass, VALID_HEX) == ""
+    assert await async_enroll_private_device(hass, VALID_HEX) == ""
     hass.config_entries.async_update_entry.assert_not_called()
 
 
-async def test_enrol_surfaces_irk_not_found(hass: HomeAssistant):
+async def test_enroll_surfaces_irk_not_found(hass: HomeAssistant):
     hass.config_entries.flow.async_init = AsyncMock(return_value={"type": FlowResultType.FORM, "flow_id": "abc"})
     hass.config_entries.flow.async_configure = AsyncMock(
         return_value={"type": FlowResultType.FORM, "errors": {"irk": "irk_not_found"}}
     )
-    assert await async_enrol_private_device(hass, VALID_HEX) == "irk_not_found"
+    assert await async_enroll_private_device(hass, VALID_HEX) == "irk_not_found"
 
 
-async def test_enrol_surfaces_bluetooth_not_available_abort(hass: HomeAssistant):
+async def test_enroll_surfaces_bluetooth_not_available_abort(hass: HomeAssistant):
     hass.config_entries.flow.async_init = AsyncMock(
         return_value={"type": FlowResultType.ABORT, "reason": "bluetooth_not_available"}
     )
-    assert await async_enrol_private_device(hass, VALID_HEX) == "bluetooth_not_available"
+    assert await async_enroll_private_device(hass, VALID_HEX) == "bluetooth_not_available"

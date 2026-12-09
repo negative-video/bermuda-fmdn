@@ -1,4 +1,4 @@
-"""Tests for the reception log: how often each proxy hears each device (pure maths, no Home Assistant)."""
+"""Tests for the reception log: how often each proxy hears each device (pure math, no Home Assistant)."""
 
 from __future__ import annotations
 

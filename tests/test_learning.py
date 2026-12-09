@@ -1,9 +1,9 @@
 """
 Tests for confidence-triggered room learning.
 
-The maths (ConfidenceTracker, RoomProfile, match_rooms) is pure and tested
+The math (ConfidenceTracker, RoomProfile, match_rooms) is pure and tested
 directly. Trained rooms are house-wide (any device teaches, every device is
-matched, whatever its loudness). The coordinator behaviour (prompt when poor,
+matched, whatever its loudness). The coordinator behavior (prompt when poor,
 train, apply trained rooms, reset) is driven through a loaded entry with a
 hand-built tracked device and a controllable clock.
 """
@@ -381,7 +381,7 @@ async def test_store_skips_malformed_entries(hass, hass_storage):
 
 
 # ---------------------------------------------------------------------------
-# coordinator behaviour
+# coordinator behavior
 # ---------------------------------------------------------------------------
 
 
@@ -499,7 +499,7 @@ async def test_a_dismissed_prompt_stays_dismissed_if_confidence_drops_again(hass
     assert _issue(hass, keys) is None
 
 
-async def test_well_recognised_device_is_never_prompted(hass, setup_bermuda_entry, clock):
+async def test_well_recognized_device_is_never_prompted(hass, setup_bermuda_entry, clock):
     coordinator, keys, s1, s2, kitchen, hall = await _setup(hass, setup_bermuda_entry, clock)
     _hear(keys, s1, s2, -50, -75, d1=1.0, d2=4.0)
     _dwell(coordinator, keys, clock, kitchen.id, 1500)
@@ -719,7 +719,7 @@ async def test_trained_room_overrides_a_confident_but_wrong_distance_answer(hass
 
 async def test_a_proxy_corrected_from_known_places_can_win_its_room(hass, setup_bermuda_entry, clock):
     coordinator, keys, s1, s2, kitchen, hall = await _setup(hass, setup_bermuda_entry, clock)
-    # The kitchen proxy is in a cupboard: beside the cooker it still hears Keys 14 dB quieter than the hall does.
+    # The kitchen proxy is in a closet: beside the stove it still hears Keys 14 dB quieter than the hall does.
     _hear(keys, s1, s2, -84, -70, d1=1.4, d2=2.5, stamp=900.0)
     _dwell(coordinator, keys, clock, hall.id, 60)
     assert keys.area_id == hall.id  # raw loudness: the hall, however long it lasts
@@ -786,7 +786,7 @@ async def test_training_adds_spots_and_replace_starts_the_room_over(hass, setup_
     assert len(coordinator.room_profiles.spots(kitchen.id)) == 1
 
 
-async def test_labelled_training_via_the_screen_and_forgetting_one_spot(hass, setup_bermuda_entry, clock, monkeypatch):
+async def test_labeled_training_via_the_screen_and_forgetting_one_spot(hass, setup_bermuda_entry, clock, monkeypatch):
     from custom_components.bermuda import options_learning
 
     monkeypatch.setattr(options_learning, "CHUNK_SECONDS", 0.05)
@@ -1039,7 +1039,7 @@ async def test_learn_screen_can_forget_a_room_or_everything(hass, setup_bermuda_
         result = await flows.async_configure(result["flow_id"], user_input={"next_step_id": "calibrate"})
         return await flows.async_configure(result["flow_id"], user_input={"next_step_id": "learn"})
 
-    # Forget without picking a room, and without ticking "everything", is refused (it must not wipe the house).
+    # Forget without picking a room, and without checking "everything", is refused (it must not wipe the house).
     result = await open_learn()
     result = await flows.async_configure(result["flow_id"], user_input={"device": keys.address.upper(), "forget": True})
     assert result["errors"] == {"base": "learn_cannot_start"}

@@ -163,7 +163,7 @@ def test_unknown_holds_until_evidence_clears():
 
 
 # ---------------------------------------------------------------------------
-# Diagnostics + AreaTests formatting (unchanged behaviour)
+# Diagnostics + AreaTests formatting (unchanged behavior)
 # ---------------------------------------------------------------------------
 
 

@@ -28,7 +28,7 @@ ICON_DEFAULT_AREA: Final = "mdi:land-plots-marker"
 ICON_DEFAULT_FLOOR: Final = "mdi:selection-marker"  # "mdi:floor-plan"
 # Issue/repair translation keys. If you change these you MUST also update the key in the translations/xx.json files.
 REPAIR_SCANNER_WITHOUT_AREA = "scanner_without_area"
-REPAIR_TRAIN_PREFIX = "train_"  # + slugified device key: "this device's room is poorly recognised, train it?"
+REPAIR_TRAIN_PREFIX = "train_"  # + slugified device key: "this device's room is poorly recognized, train it?"
 
 # Platforms
 PLATFORMS = [
@@ -105,7 +105,7 @@ METADEVICE_SOURCETYPES: Final = {
 METADEVICE_DEVICETYPES: Final = {METADEVICE_IBEACON_DEVICE, METADEVICE_PRIVATE_BLE_DEVICE, METADEVICE_FMDN_DEVICE}
 
 # Bluetooth Device Address Type - classify MAC addresses
-BDADDR_TYPE_UNKNOWN: Final = "bd_addr_type_unknown"  # uninitialised
+BDADDR_TYPE_UNKNOWN: Final = "bd_addr_type_unknown"  # uninitialized
 BDADDR_TYPE_OTHER: Final = "bd_addr_other"  # Default 48bit MAC
 BDADDR_TYPE_RANDOM_RESOLVABLE: Final = "bd_addr_random_resolvable"
 BDADDR_TYPE_RANDOM_UNRESOLVABLE: Final = "bd_addr_random_unresolvable"
@@ -190,16 +190,16 @@ CONF_LEARNING_ENABLED, DEFAULT_LEARNING_ENABLED = "learning_enabled", True  # mo
 CONF_LEARNING_THRESHOLD, DEFAULT_LEARNING_THRESHOLD = "learning_threshold", 0.5  # confidence below this is "poor"
 CONF_LEARNING_SUSTAINED, DEFAULT_LEARNING_SUSTAINED = "learning_sustained", 300  # seconds poor before prompting
 CONF_ROOM_DOORS = "room_doors"  # ["area_a|area_b", ...]: rooms you can walk straight between (room filter)
-# The map: proxies the user gave real coordinates ({address: [x, y]} in metres), and whether to mirror the plan.
+# The map: proxies the user gave real coordinates ({address: [x, y]} in meters), and whether to mirror the plan.
 CONF_MAP_PINS = "map_pins"
 CONF_MAP_MIRROR = "map_mirror"
 CONF_MAP_BACKGROUND = "map_background"  # {"path", "width", "x", "y"}: a floor plan image behind the map
 # A floor plan image for one floor's own map: {floor_id: {"path", "width", "x", "y"}}.
 CONF_MAP_FLOOR_BACKGROUNDS = "map_floor_backgrounds"
-CONF_MAP_FLOOR_HEIGHT, DEFAULT_MAP_FLOOR_HEIGHT = "map_floor_height", 2.8  # metres from one floor to the next
+CONF_MAP_FLOOR_HEIGHT, DEFAULT_MAP_FLOOR_HEIGHT = "map_floor_height", 2.8  # meters from one floor to the next
 # A scanned floor plan (an FML file): {"path", "floors": {scan floor name: {"floor": floor_id or None, "x", "y"}}}.
 CONF_MAP_WALLS = "map_walls"
-# Devices that stay where they are, put on the map page: {address: [x, y, floor_id or None]} in metres.
+# Devices that stay where they are, put on the map page: {address: [x, y, floor_id or None]} in meters.
 CONF_MAP_PLACED = "map_placed"
 # Proxies whose correction was worked out from devices at known places on the map (addresses). Those
 # corrections are measured against real distances, so the room estimate takes them into account.
@@ -238,7 +238,7 @@ PRUNE_TIME_INTERVAL = 60  # Every 1m, prune stale devices
 # A static MAC that is never tracked and never becomes a metadevice source is pure
 # noise: nothing reads its adverts once it is stale, so keeping it for a day only
 # grows the per-cycle O(len(devices)) passes and memory. On a domestic instance the
-# proxies pick up hundreds of such one-off MACs a day (neighbours' phones, cars...),
+# proxies pick up hundreds of such one-off MACs a day (neighbors' phones, cars...),
 # which is exactly what filled the list that made update cycles blow past
 # CYCLE_TIME_WARN. 7200s (2h) keeps the pool ~12x smaller while staying safely above
 # the 180-195s BlueZ/HABT cache window (no prune/create churn for actively-reporting
@@ -298,7 +298,7 @@ CONF_RSSI_OFFSET = "rssi_offset"
 SUBENTRY_TYPE_DEVICE = "device"
 CONF_ADDRESS = "address"
 
-# Private-device (IRK) enrolment: hands an Identity Resolving Key to HA's
+# Private-device (IRK) enrollment: hands an Identity Resolving Key to HA's
 # private_ble_device integration, which Bermuda then tracks automatically.
 CONF_IRK = "irk"
 
@@ -314,7 +314,7 @@ CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL = "update_interval", 10
 CONF_SMOOTHING_SAMPLES, DEFAULT_SMOOTHING_SAMPLES = "smoothing_samples", 20
 
 # Validation bounds for the global options. These reject zero/negative values that
-# would divide by zero (attenuation feeds 10*attenuation in rssi_to_metres) or break
+# would divide by zero (attenuation feeds 10*attenuation in rssi_to_meters) or break
 # the smoothing/timing loops. Maxima are deliberately generous (sanity only).
 OPT_MIN_MAX_RADIUS: Final = 0.1
 OPT_MIN_MAX_VELOCITY: Final = 0.1
@@ -346,14 +346,14 @@ PICKER_STALE_AGE: Final = 90  # seconds
 SCANNER_AGE_FRESH: Final = 2
 SCANNER_AGE_WORRY: Final = 10
 
-# Area-selection / trilateration tuning (centralised from coordinator).
+# Area-selection / trilateration tuning (centralized from coordinator).
 # These are experience-tuned; keep values identical when refactoring.
 AREA_MIN_HISTORY: Final = 3  # minimum history samples before the historical test applies
 AREA_HISTORY_WINDOW: Final = 5  # how many recent samples to compare between incumbent and challenger
 AREA_PCNT_DIFF_OUTRIGHT: Final = 0.30  # percentage distance gap required to win outright
 AREA_PCNT_DIFF_HISTORICAL: Final = 0.15  # percentage distance gap required to win on the historical min/max test
 
-# Distance-smoothing timing (centralised from bermuda_advert).
+# Distance-smoothing timing (centralized from bermuda_advert).
 USB_ADVERT_AGE_OFFSET: Final = 3.0  # seconds to age USB-adaptor adverts (they carry no stamps)
 STAMP_WARP_TOLERANCE: Final = 0.01  # tolerate slight clock warp when advancing a scanner's last_seen
 
@@ -392,7 +392,7 @@ MICROLOC_CALIBRATION_SAMPLES: Final = 10
 MICROLOC_MIN_READINGS: Final = 4  # fewer signal readings than this and a new place is flagged as unreliable
 MICROLOC_RSSI_SAMPLES: Final = 25  # recent raw readings per proxy averaged when marking a place
 
-# Centralised log redaction: a safety net behind the targeted IRK-log truncations.
+# Centralized log redaction: a safety net behind the targeted IRK-log truncations.
 # Any record that still emits a standalone 32-hex secret (e.g. a full IRK) is masked
 # before it reaches the handlers. (Ported from philbert/ble-trilateration.)
 SECRET_HEX32_RE: Final = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{32}(?![0-9a-fA-F])")

@@ -1,7 +1,7 @@
 """
 Characterization tests for score-based, mobility-aware area selection.
 
-These pin the behaviour of ``trilateration.refresh_area_by_min_distance`` after
+These pin the behavior of ``trilateration.refresh_area_by_min_distance`` after
 the move from "closest scanner wins" to RSSI-score contenders with adaptive
 hysteresis and an explicit "Unknown" outcome. Adverts/devices are lightweight
 SimpleNamespace stand-ins; the module clock is frozen so the module-level

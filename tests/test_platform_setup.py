@@ -196,7 +196,7 @@ async def test_scanners_changed_guard_blocks_when_scanner_not_ready(hass: HomeAs
 async def test_scanners_changed_guard_blocks_when_is_remote_scanner_is_none(
     hass: HomeAssistant, setup_bermuda_entry
 ) -> None:
-    """Characterisation: a scanner with ``is_remote_scanner is None`` blocks creation.
+    """Characterization: a scanner with ``is_remote_scanner is None`` blocks creation.
 
     NOTE (possible source bug, NOT fixed here): the readiness guard in
     ``sensor.create_scanner_entities`` is::
@@ -209,7 +209,7 @@ async def test_scanners_changed_guard_blocks_when_is_remote_scanner_is_none(
     The inline comment claims "usb/HCI scanner's are fine", implying a *local*
     scanner (``is_remote_scanner is None``) should be allowed through; but the
     code actually ``return``s (skips creation) for that case. This test pins the
-    *current* behaviour: a None-remote-scanner trips the guard and no per-scanner
+    *current* behavior: a None-remote-scanner trips the guard and no per-scanner
     sensors are created. (The same guard appears commented-out in the disabled
     ``device_new`` snippet near the top of sensor.py, using the inverse logic.)
     """
