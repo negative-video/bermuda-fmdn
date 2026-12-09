@@ -982,9 +982,15 @@ async def test_devices_on_a_scanned_floor_are_placed_on_its_grid(
     live._map_draw_plan()
     await refresh(at + GRID_EVERY + 1)
     assert live._map_grids.shapes["main_floor"] is not shape
+    # A known place put down outside the scan (a workshop across the yard): new squares, which reach it.
+    shape = live._map_grids.shapes["main_floor"]
+    live.map_spots = [*spots, {**spots[0], "id": "out", "x": 4.0, "y": -9.0}]
+    await refresh(at + 2 * GRID_EVERY + 2)
+    assert live._map_grids.shapes["main_floor"] is not shape
+    assert live._map_grids.shapes["main_floor"].y0 < -9.0 < shape.y0
     # No scan any more: no grids.
     live.map_walls = {}
-    await refresh(at + 2 * GRID_EVERY + 2)
+    await refresh(at + 3 * GRID_EVERY + 3)
     assert live._map_grids.grids == {}
     assert live._map_louder(phone) == 0.0
     assert live._map_steady(phone) == STEADY_DB

@@ -782,15 +782,17 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         if not self.map_walls or not self.map_plan:
             self._map_grids, self._map_grids_of = FloorGrids(), None
             return
+        pins = self.map_pins()
+
+        def on_grid(address: str) -> tuple[float, float]:
+            # A pin is where the proxy is: taken as it is (which wall it hangs on is a matter of a hand's
+            # width). A guess wanders a little all the time: only a step of GRID_STEP is a new place.
+            x, y = self.map_plan[address]
+            return (x, y) if address in pins else (round(x / GRID_STEP) * GRID_STEP, round(y / GRID_STEP) * GRID_STEP)
+
         proxies = sorted(
             (
-                Placed(
-                    scanner.address,
-                    round(self.map_plan[scanner.address][0] / GRID_STEP) * GRID_STEP,
-                    round(self.map_plan[scanner.address][1] / GRID_STEP) * GRID_STEP,
-                    scanner.floor_id,
-                    scanner.floor_level,
-                )
+                Placed(scanner.address, *on_grid(scanner.address), scanner.floor_id, scanner.floor_level)
                 for scanner in self._scanners
                 if scanner.address in self.map_plan
             ),
@@ -804,7 +806,17 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         rate = float(self.options.get(CONF_ATTENUATION, DEFAULT_ATTENUATION))
         offsets = {str(k): float(v) for k, v in (self.options.get(CONF_RSSI_OFFSETS) or {}).items()}
         typical = float(self.options.get(CONF_REF_POWER) or DEFAULT_REF_POWER)
-        cut_from = (dict(self.map_walls), levels, proxies, height)
+        known = self.map_known()
+        # The squares reach every known place (``build_shape``): one put down outside the scan is a new cut.
+        reached = set()
+        for one in known:
+            drawn = self.map_walls.get(one.floor or "")
+            if drawn is not None:
+                left, top, right, bottom = drawn.bounds()
+                if not (left <= one.x <= right and top <= one.y <= bottom):
+                    reached.add((one.floor, round(one.x / GRID_STEP), round(one.y / GRID_STEP)))
+        reached = sorted(reached)
+        cut_from = (dict(self.map_walls), levels, proxies, height, reached)
         of = (cut_from, (rate, offsets, typical))
         same_squares = self._map_grids_of is not None and self._map_grids_of[0] == cut_from
         if same_squares and self._map_grids_of == of and now < self._map_model_next:
@@ -815,7 +827,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             cut_from[0],
             levels,
             proxies,
-            self.map_known(),
+            known,
             height=height,
             rate=rate,
             offsets=offsets,
