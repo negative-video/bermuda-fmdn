@@ -67,7 +67,7 @@ from .const import (
     DEFAULT_REF_POWER,
     DOMAIN,
 )
-from .coordinator_map_known import PIN_MOVED_METERS, BermudaMapKnownMixin
+from .coordinator_map_known import PIN_MOVED_METERS, BermudaMapKnownMixin, newest_by_proxy
 from .map_background import Background, BackgroundError, background_setting, load_background
 from .map_layout import MIN_SEPARATION, PairDistances, apply_pins, lay_out
 from .map_walls import ScannedFloor, WallsError, check_size, load_walls, match_floor, matched_rooms, parse_fml, plain
@@ -180,21 +180,6 @@ def between_hearings(usual_gap: float, stayed: float) -> float:
     real house, 2026-12-08).
     """
     return BETWEEN_GAPS * max(usual_gap - LOCATE_EVERY, 0.0) if stayed >= STAY_SECONDS else 0.0
-
-
-def _newest_by_proxy(device: BermudaDevice) -> dict[str, BermudaAdvert]:
-    """
-    Each proxy's newest advert of a device.
-
-    A device that changes its address (a phone, a tag that rotates) has an advert per address and
-    proxy. One proxy's two are the same transmitter heard twice, and count as one.
-    """
-    newest: dict[str, BermudaAdvert] = {}
-    for advert in device.adverts.values():
-        other = newest.get(advert.scanner_address)
-        if other is None or (advert.stamp or 0.0) > (other.stamp or 0.0):
-            newest[advert.scanner_address] = advert
-    return newest
 
 
 class BermudaMapMixin(BermudaMapKnownMixin):
@@ -667,7 +652,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         proxies = {scanner.address for scanner in self._scanners}
         return [
             advert
-            for advert in _newest_by_proxy(device).values()
+            for advert in newest_by_proxy(device).values()
             if advert.rssi_distance is not None
             and advert.rssi_distance > 0
             and advert.scanner_address in proxies
@@ -846,11 +831,12 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             x, y = self.map_plan[address]
             return (x, y) if address in pins else (round(x / GRID_STEP) * GRID_STEP, round(y / GRID_STEP) * GRID_STEP)
 
+        trusted = self._map_trusted()  # the proxies devices are placed from: the grid needs no others
         proxies = sorted(
             (
                 Placed(scanner.address, *on_grid(scanner.address), scanner.floor_id, scanner.floor_level)
                 for scanner in self._scanners
-                if scanner.address in self.map_plan
+                if scanner.address in trusted
             ),
             key=lambda proxy: proxy.key,
         )
@@ -916,7 +902,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             follow = device.create_sensor and not device.is_scanner
             if follow:
                 tracked.add(device.address)
-            for advert in _newest_by_proxy(device).values():
+            for advert in newest_by_proxy(device).values():
                 if advert.scanner_address in proxies and advert.stamp:
                     newest[advert.scanner_address] = max(newest.get(advert.scanner_address, 0.0), advert.stamp)
                     if follow:

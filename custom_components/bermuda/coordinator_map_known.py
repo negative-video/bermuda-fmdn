@@ -65,6 +65,7 @@ if TYPE_CHECKING:
     from homeassistant.helpers.storage import Store
 
     from . import BermudaConfigEntry
+    from .bermuda_advert import BermudaAdvert
     from .bermuda_device import BermudaDevice
     from .map_layout import PairDistances
     from .map_walls import ScannedFloor
@@ -80,6 +81,21 @@ OLD_SPOT_DB = 3.0  # a level is about this far above the middle reading a spot k
 FIXED_SAVE_EVERY = 300.0  # seconds: what the fixed devices are heard at is written down this often at most
 PIN_MOVED_METERS = 1.0  # a pin dragged further than this is a proxy that was moved: what it heard before is forgotten
 REFRESH_METERS = 1.0  # a device put down again this close to a spot of its own refreshes that spot
+
+
+def newest_by_proxy(device: BermudaDevice) -> dict[str, BermudaAdvert]:
+    """
+    Each proxy's newest advert of a device.
+
+    A device that changes its address (a phone, a tag that rotates) has an advert per address and
+    proxy. One proxy's two are the same transmitter heard twice, and count as one.
+    """
+    newest: dict[str, BermudaAdvert] = {}
+    for advert in device.adverts.values():
+        other = newest.get(advert.scanner_address)
+        if other is None or (advert.stamp or 0.0) > (other.stamp or 0.0):
+            newest[advert.scanner_address] = advert
+    return newest
 
 
 class BermudaMapKnownMixin:
@@ -403,7 +419,8 @@ class BermudaMapKnownMixin:
         here = self.map_here
         for address in {*placed, *([here["device"]] if here else [])}:
             device = self.devices.get(address)
-            for advert in device.adverts.values() if device is not None else ():
+            # (One reading from each proxy: a phone that changed its address is heard under two for a while.)
+            for advert in newest_by_proxy(device).values() if device is not None else ():
                 key = (address, advert.scanner_address)
                 stamp = advert.stamp or 0.0
                 if (
