@@ -9,6 +9,58 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [Unreleased]
+
+All of this is about where the map puts a device. Rooms, the distance sensors and the settings you have are
+untouched, there are no new entities, and nothing new is written to the recorder. The figures are from a
+simulated two-storey house (a made-up radio, not a measured home), so read them as "which way and roughly how
+much", not as a promise.
+
+### Changed
+
+- **On a scanned floor plan, the walls now count.** Until now the walls from a room-scanning app were only drawn.
+  A wall between a device and a proxy weakens the signal as a few more metres of open room would, so a device
+  behind two walls was placed too far away. A device on a scanned floor is now placed by weighing every spot on
+  that floor against what each proxy hears, with the walls on the straight line to each proxy counted in (doors
+  and windows do not count; a floor between counts too). It no longer depends on a lucky starting point, and two
+  spots that fit equally well are both shown, wherever they are, not only as a mirror image. In the simulated
+  house the typical error of a device standing still went from 4.6 m to 2.4 m with three proxies and from 2.2 m
+  to 1.6 m with six; the worst tenth of positions were off by more than 5 m instead of more than 10 m (three
+  proxies) and more than 3 m instead of nearly 7 m (six), and the right room was hit 46 % of the time instead of
+  24 % (three) and 73 % instead of 47 % (six). Most of that comes from knowing the shape of the home; the walls
+  themselves add the last part, mostly where there are many proxies. A floor without a scan is placed as before.
+  - Bermuda takes a device on a scanned floor to be on that floor or within 2 m of it. One that is really down
+    the garden is drawn at the edge of the scan, with a circle that does not reach it.
+- **Known places teach the map what your walls cost.** How many dB one wall and one storey take is worked out
+  from the devices you put at [known places](README.md#known-places) on a scanned floor, and kept near usual
+  figures (about 4 dB a wall, 8 dB a storey) so a handful of spots cannot run off with it. What the proxies hear
+  at each known place beyond that (a fridge in the way, a proxy behind a cupboard) also corrects the map around
+  that place, less and less with distance. Spots spread through the rooms, some of them behind a wall from the
+  nearest proxy, help most. Until there are enough, the walls are left out and only the shape of the home is
+  used. These figures are the map's own: **Distances from known places** shows and changes what it always did.
+- **Positions go by how loud each proxy hears a device, not by its smoothed distance.** The distance a proxy's
+  sensor shows is smoothed to stay steady and tends to read short; the map made up for that a second time. Each
+  proxy now gives the map the level of its last 20 seconds of readings, taken near the strong end, where a
+  signal is least disturbed by people and furniture. Typical error with six proxies: 2.8 m to 2.3 m standing
+  still, 4.1 m to 3.0 m walking about. With three proxies it makes little difference.
+  - Known places are listened to in the same way, so the settings they suggest fit the numbers the map uses.
+    If you take up a new suggestion from **Distances from known places**, expect the distance sensors to read
+    somewhat farther than before (roughly a sixth). Spots you made earlier are kept and adjusted.
+- **Each proxy counts for as much as its reading is worth.** A proxy that heard a device ten times in the last
+  few seconds says more than one that heard it once a quarter of a minute ago, and a few dB mean more metres far
+  away than close by. Every reading now comes with how far off it may be, and the position leans on the good
+  ones. Positions barely move; the circle around a device is what improves: with six proxies the device was
+  really inside its circle 73 % of the time instead of 53 % (standing still), and 55 % instead of 38 % (walking).
+- **A quiet or loud device is remembered as one.** A tag in a bag or a phone at low power reads too far at every
+  proxy at once. The map already allowed for that when three proxies heard the device; it now carries what it
+  learned from one position to the next (forgetting it over about five minutes), so it also holds while only one
+  or two proxies hear the device. A small gain with six proxies (walking: 3.1 m to 2.9 m), none with three.
+
+### Added
+
+- **Diagnostics say what the map learned.** The diagnostics download now has, under the map, how many squares
+  each scanned floor was cut into and the wall figures in use (fade rate in the open, dB per wall, dB per
+  storey, how well they fit). They are in the download only: no entity and no attribute carries them.
 ## [0.6.10] (2026-12-08)
 
 ### Changed
