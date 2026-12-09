@@ -317,6 +317,11 @@ really is, and say which it is:
   can be picked up when it ends. **Stop** after the first 40 seconds keeps the spot and gives up only the room.
   Do this in a few places, near a proxy and far from it, and in each room that gets confused with its neighbor.
 
+A spot keeps which proxies were listening when it was made. A proxy you add or pin later, or one that was offline
+that day, has said nothing about the spot, which is not the same as having listened there and heard nothing. The
+list then reads *heard by 4 of 7* for that spot, with the missing proxies named when you point at it, and the
+spot's ring on the plan is dashed.
+
 **Distances from known places** at the bottom of the list then shows what all of that says: the fade rate of your
 home, a correction for each proxy that hears louder or quieter than the others, and each placed device's own
 strength at 1 m, beside what they are now, with how far off Bermuda's distances to those places are before and

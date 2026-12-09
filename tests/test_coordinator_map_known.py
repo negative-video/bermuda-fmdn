@@ -15,6 +15,7 @@ from pytest_homeassistant_custom_component.common import async_mock_service
 from custom_components.bermuda.const import (
     CONF_ATTENUATION,
     CONF_MAP_HEARING,
+    CONF_MAP_PINS,
     CONF_MAP_PLACED,
     CONF_RSSI_OFFSET,
     CONF_SCANNER,
@@ -22,6 +23,7 @@ from custom_components.bermuda.const import (
     LEARN_MAX_SECONDS,
     SUBENTRY_TYPE_CALIBRATION,
 )
+from custom_components.bermuda.coordinator_map import ALIVE_SECONDS
 from custom_components.bermuda.coordinator_map_known import (
     HEARD_WITHIN,
     HERE_SECONDS,
@@ -545,6 +547,55 @@ async def test_a_proxy_that_is_moved_forgets_what_it_heard_from_its_old_place(
     remember()
     assert await live.map_forget(None) == 3
     assert kept() == (*everything[:3], [], everything[4])
+    await hass.async_block_till_done()
+
+
+async def test_a_spot_knows_which_proxies_were_listening_when_it_was_made(
+    hass, setup_bermuda_entry, coordinator, plans, home
+):  # noqa: F811
+    entry = setup_bermuda_entry
+    live, kitchen, bedroom, lounge = await _house(hass, entry, home)  # A and B are pinned, C is not
+    _device(live, PHONE, "Phone")
+
+    def put_down(heard, reporting=()) -> dict:
+        """The phone set down in the kitchen and heard by these proxies, while those were reporting."""
+        live.map_here_start(PHONE, 2.0, 1.5, "main_floor", teach=False)
+        over = live.map_here["until"]
+        for proxy in (kitchen, bedroom, lounge):
+            proxy.last_seen = over if proxy in reporting else over - ALIVE_SECONDS - 1
+        live.map_here["heard"] = {proxy: [-60.0] * MIN_READINGS for proxy in heard}
+        live._known_sample(over)
+        return live.map_spots[-1]
+
+    def shown() -> list[tuple]:
+        return [(s["proxies"], s["counted"], s["of"], s["missing"]) for s in live.map_page(plan=False)["spots"]]
+
+    # No proxy is known to be reporting (Bermuda has only just started): every one of them counts.
+    assert put_down([A])["listening"] == [A, B, C]
+    # The bedroom proxy was offline: it has said nothing about this spot, and the page says so.
+    assert put_down([A], reporting=[kitchen, lounge])["listening"] == [A, C]
+    # A proxy that heard the device was listening, whatever else is known of it.
+    assert put_down([B, C], reporting=[kitchen])["listening"] == [A, B, C]
+    assert shown() == [(1, 1, 2, []), (1, 1, 2, ["Bedroom"]), (2, 1, 2, [])]
+    assert live.map_listening(0.0) == {A, B, C}
+
+    # A spot kept before this was: the proxies that heard it are the ones that were listening.
+    live.map_spots = [*live.map_spots, _spot(9, [B, C])]
+    assert shown()[-1] == (2, 1, 2, ["Kitchen"])
+    # A proxy pinned since counts from then on; a pin of a proxy that is gone does not.
+    live.map_place(pins={C: [6.0, 1.0]})
+    live.options[CONF_MAP_PINS] = {**live.options[CONF_MAP_PINS], "dd:dd:dd:dd:dd:dd": [1.0, 1.0]}
+    assert shown() == [(1, 1, 3, []), (1, 1, 3, ["Bedroom"]), (2, 2, 3, []), (2, 2, 3, ["Kitchen"])]
+
+    # A proxy that is moved has not listened anywhere from where it is now.
+    live.map_place(pins={C: [6.0, 3.0]})
+    assert [spot["listening"] for spot in live.map_spots] == [[A, B], [A], [A, B], [B]]
+    assert shown() == [
+        (1, 1, 3, ["Lounge"]),
+        (1, 1, 3, ["Bedroom", "Lounge"]),
+        (1, 1, 3, ["Lounge"]),
+        (1, 1, 3, ["Kitchen", "Lounge"]),
+    ]
     await hass.async_block_till_done()
 
 

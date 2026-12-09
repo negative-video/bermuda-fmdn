@@ -10,7 +10,9 @@ On the map page a tracked device can be dragged onto the plan in two ways:
   it are collected and kept as a *spot*. If the spot is inside a scanned room that is a Home
   Assistant area, the room learning is started there too, so the room is taught from the same visit.
   The listening then lasts as long as the teaching does (up to ``LEARN_MAX_SECONDS``): one
-  countdown, and the phone can be picked up when it ends.
+  countdown, and the phone can be picked up when it ends. A spot also keeps which proxies were
+  listening when it was made (``listening``): a proxy added since has said nothing about that
+  spot, which is not the same as having listened there and heard nothing, and the page says so.
 
 Both feed ``map_calibrate.propose``, which works out the fade rate, each proxy's correction and
 each device's own strength from those known distances; ``map_calibrate`` (here) saves them with
@@ -92,6 +94,7 @@ class BermudaMapKnownMixin:
         _map_model_next: float
 
         def map_pins(self) -> dict[str, tuple[float, float]]: ...  # noqa: D102
+        def map_listening(self, now: float) -> set[str]: ...  # noqa: D102
         def map_floor_height(self) -> float: ...  # noqa: D102
         def map_room_area(self, floor_id: str, room: str) -> AreaEntry | None: ...  # noqa: D102
         def start_training(  # noqa: D102
@@ -183,13 +186,13 @@ class BermudaMapKnownMixin:
         """
         spots = []
         for spot in self.map_spots:
-            if address in spot["heard"]:
-                heard = {proxy: figure for proxy, figure in spot["heard"].items() if proxy != address}
-                if not heard:
-                    continue
-                spots.append({**spot, "heard": heard})
-            else:
+            listened = self._known_listened(spot)
+            if address not in listened and address not in spot["heard"]:
                 spots.append(spot)
+                continue
+            heard = {proxy: figure for proxy, figure in spot["heard"].items() if proxy != address}
+            if heard:  # nor was it listening there, as far as its new place goes
+                spots.append({**spot, "heard": heard, "listening": sorted(listened - {address})})
         self.map_spots = spots
         for kept in (self._known_heard, self._known_stamp):
             for key in [key for key in kept if key[1] == address]:
@@ -244,8 +247,9 @@ class BermudaMapKnownMixin:
             return
         if run["teaching"]:
             self._training.pop(run["device"], None)
-        if monotonic_time_coarse() - run["started"] >= HERE_SECONDS:
-            self._known_finish_here()
+        now = monotonic_time_coarse()
+        if now - run["started"] >= HERE_SECONDS:
+            self._known_finish_here(now)
         else:
             self.map_here = None
 
@@ -256,7 +260,12 @@ class BermudaMapKnownMixin:
         taught = run["teaching"] and run["device"] not in self._training
         return bool(taught and now - run["started"] >= HERE_SECONDS)
 
-    def _known_finish_here(self) -> None:
+    @staticmethod
+    def _known_listened(spot: Mapping[str, Any]) -> set[str]:
+        """The proxies that were listening when a spot was made; for one kept before that was: those that heard it."""
+        return set(spot["listening"] if "listening" in spot else spot["heard"])
+
+    def _known_finish_here(self, now: float) -> None:
         """The listening is over: keep the spot if a proxy heard enough of the device."""
         run, self.map_here = self.map_here, None
         assert run is not None  # noqa: S101
@@ -270,7 +279,11 @@ class BermudaMapKnownMixin:
         if heard:
             spot = {key: run[key] for key in ("device", "name", "x", "y", "floor_id")}
             spot.update(
-                id=uuid.uuid4().hex[:8], at=dt_util.utcnow().isoformat(timespec="seconds"), heard=heard, levels=True
+                id=uuid.uuid4().hex[:8],
+                at=dt_util.utcnow().isoformat(timespec="seconds"),
+                heard=heard,
+                levels=True,
+                listening=sorted({*self.map_listening(now), *heard}),
             )
             self.map_spots = [*self.map_spots, spot][-MAX_SPOTS:]
             self._known_store.async_delay_save(self._known_data, 1.0)
@@ -310,7 +323,7 @@ class BermudaMapKnownMixin:
                 else:
                     here["heard"].setdefault(advert.scanner_address, []).append(heard)  # type: ignore[index]
         if here is not None and self._known_here_over(here, now):
-            self._known_finish_here()
+            self._known_finish_here(now)
 
     def map_known(self) -> list[Known]:
         """Every (device at a known place, pinned proxy) pair heard often enough: the distance, the level, the place."""
@@ -493,6 +506,8 @@ class BermudaMapKnownMixin:
         """What the map page shows of all this."""
         now = monotonic_time_coarse()
         placed = self.map_placed()
+        pins = self.map_pins()
+        pinned = {scanner.address for scanner in self._scanners if scanner.address in pins}
 
         def run(state: dict[str, Any] | None, **more: Any) -> dict[str, Any] | None:
             if state is None:
@@ -526,6 +541,10 @@ class BermudaMapKnownMixin:
                 {
                     **{key: spot.get(key) for key in ("id", "device", "name", "x", "y", "floor_id", "at")},
                     "proxies": len(spot["heard"]),
+                    # Of the proxies pinned now: how many heard it, and which were not listening then.
+                    "counted": len(pinned.intersection(spot["heard"])),
+                    "of": len(pinned),
+                    "missing": sorted(self._known_name(proxy) for proxy in pinned - self._known_listened(spot)),
                 }
                 for spot in self.map_spots
             ],

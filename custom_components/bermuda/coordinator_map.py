@@ -1065,6 +1065,15 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             page["problem"] = self.map_walls_problem
         return page
 
+    def map_listening(self, now: float) -> set[str]:
+        """
+        The proxies that are listening now: every one that reported anything in the last ``ALIVE_SECONDS``.
+
+        When none is known to be reporting (Bermuda has only just started), every proxy.
+        """
+        alive = {scanner.address for scanner in self._scanners if now - scanner.last_seen <= ALIVE_SECONDS}
+        return alive or {scanner.address for scanner in self._scanners}
+
     def _map_page_walls(self, floor_id: str) -> dict[str, Any] | None:
         """A floor's scanned walls for the page, each room with the name of the area it is (``area``; nothing: none)."""
         drawn = self.map_walls.get(floor_id)

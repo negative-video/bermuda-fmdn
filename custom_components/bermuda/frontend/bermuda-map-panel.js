@@ -133,6 +133,7 @@ const STYLE = `
   .device.sel .hit { stroke: var(--primary-color, #03a9f4); stroke-width: 1.5; fill: rgba(3, 169, 244, 0.12); }
   .off { fill: none; stroke-width: 1.5; stroke-dasharray: 4 3; }
   .spot { fill: none; stroke: var(--secondary-text-color, #666); stroke-width: 1.5; }
+  .spot.lacks circle { stroke-dasharray: 3 2.5; }
   .listen { fill: rgba(3, 169, 244, 0.15); stroke: var(--primary-color, #03a9f4); stroke-width: 2; stroke-dasharray: 5 4; }
   .room { fill: var(--card-background-color, #fff); }
   .wall { stroke: var(--primary-text-color, #222); stroke-linecap: round; opacity: 0.85; }
@@ -604,6 +605,12 @@ class BermudaMapPanel extends HTMLElement {
     return (room && room.area) || "";
   }
 
+  /** The pinned proxies that were not listening when a spot was made, as a sentence ("": there are none). */
+  _lacks(spot) {
+    const missing = spot.missing || [];
+    return missing.length ? `${missing.join(", ")} ${missing.length === 1 ? "was" : "were"} not listening when this spot was made.` : "";
+  }
+
   _tracked(address) {
     return (this._data.tracked || []).find((device) => device.address === address) || null;
   }
@@ -894,8 +901,9 @@ class BermudaMapPanel extends HTMLElement {
     for (const spot of this._data.spots || []) {
       if (spot.floor_id !== this._floor) continue;
       const [sx, sy] = shifted(spot.x, spot.y);
+      const lacks = this._lacks(spot); // such a spot is drawn dashed
       out.push(
-        `<g class="spot"><title>${esc(spot.name)} was here: ${spot.proxies} ${spot.proxies === 1 ? "proxy" : "proxies"} heard it</title>` +
+        `<g class="spot${lacks ? " lacks" : ""}"><title>${esc(spot.name)} was here: ${spot.proxies} ${spot.proxies === 1 ? "proxy" : "proxies"} heard it${lacks ? `. ${esc(lacks)}` : ""}</title>` +
           `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="5"/><path d="M${(sx - 8).toFixed(1)},${sy.toFixed(1)}h16M${sx.toFixed(1)},${(sy - 8).toFixed(1)}v16"/></g>`,
       );
     }
@@ -1217,8 +1225,10 @@ class BermudaMapPanel extends HTMLElement {
     if (spots.length) {
       out.push("<h3>Spots on this floor</h3><ul>");
       for (const spot of spots) {
+        const lacks = this._lacks(spot);
+        const heard = lacks ? `<span title="${esc(lacks)}">heard by ${spot.counted} of ${spot.of}</span>` : `${spot.proxies} ${spot.proxies === 1 ? "proxy" : "proxies"}`;
         out.push(
-          `<li class="plain"><span>${esc(spot.name)} at x ${this._n(spot.x)}, y ${this._n(spot.y)}</span><span>${spot.proxies} ${spot.proxies === 1 ? "proxy" : "proxies"}` +
+          `<li class="plain"><span>${esc(spot.name)} at x ${this._n(spot.x)}, y ${this._n(spot.y)}</span><span>${heard}` +
             (admin ? ` <button class="small" data-forget="${esc(spot.id)}" title="Forget this spot">×</button>` : "") +
             "</span></li>",
         );
