@@ -9,6 +9,89 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downward are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.7.6] (2026-12-09)
+
+A review of the map's fundamentals after one flaw was found by chance: a proxy's pin could be moved and
+everything it had heard from its old place was silently read against the new one. The review found more of
+that kind. On the house this is tested on, the eleven known places come out as before (replayed for five
+minutes each: typically 1.0 m off with the place known to the map, 1.3 m with it left out; 1.0 m and 1.4 m
+before). What changes is what the replay cannot show: proxies that move or are added, proxies that say
+nothing, restarts, and floors that are moved.
+
+### Changed
+
+- **American spelling throughout**: meters, stories, enroll, color. The action `bermuda.enrol_private_device`
+  is now `bermuda.enroll_private_device`.
+- **A proxy that is not pinned is no longer used to place devices once three proxies are pinned.** Its place
+  is a guess that wanders by meters. With fewer than three pins every proxy is used, as before.
+
+### Added
+
+- **The map reaches what is pinned or put down outside the scanned floor.** A proxy pinned in a workshop that
+  was never scanned, or a device given a place out there, stretches the floor's squares to it (up to 40 m
+  out). Before, nothing could be placed more than 2 m outside the scan. The page keeps such pins in view, and
+  draws a device whose room is on no floor on every floor.
+- **Spots keep up with the proxies.** A spot remembers which proxies were listening when it was made; the page
+  shows "heard by 4 of 7" and marks the spots a newer proxy has said nothing about. Putting the phone down
+  again within a meter of a spot refreshes that spot (and the room it taught) instead of adding a second.
+  "Forget spots" forgets a floor's spots, all of them, or only those missing a proxy; forgetting a spot also
+  forgets what it taught its room.
+- **The page says which pinned proxies have no correction yet**, and which were heard at too few known places
+  to get one.
+
+### Fixed
+
+Proxies that move or are added:
+
+- A pin moved by more than a meter, or taken off, forgets what that proxy heard from its old place: its share
+  of every spot, its readings of the fixed devices, its distances to the other proxies and its part in the
+  taught rooms. The other proxies' readings are kept. The same from `pin_proxy`, `unpin_proxy`, `reset_map`
+  and the settings screen.
+- A proxy heard at fewer than three known places keeps the correction it has; one reading used to set it.
+- A new proxy no longer drags the corrections of those already calibrated.
+- A new fade rate is taken only when the readings pin it down (its standard error at most 0.25, and the change
+  at least twice that).
+- A known place right beside a proxy counts for less: at 0.3 m a hand's width of error in the pin is 10 dB.
+- Proxy-to-proxy distances measured under the old settings are measured again after "Use these settings".
+
+Proxies that say nothing:
+
+- Silent proxies together can no longer outvote the proxies that hear the device.
+- A proxy's silence counts only while it is really listening: not from a proxy with no history yet, not for
+  the time it was offline or restarting, and not when it has reported nothing for 10 seconds.
+
+Things that went stale:
+
+- What the proxies heard of the fixed devices is kept over a restart. Every restart, and every setting saved,
+  used to leave the map with the phone spots alone for up to ten minutes.
+- The wall model is worked out again as soon as a known place is added, moved or forgotten.
+- A scanned floor moved from the settings screen or `set_map_walls` takes its pins, fixed devices and spots
+  along, as a drag on the page does. What is on no floor goes with the lowest floor, and a proxy that is
+  unplugged is not left behind.
+- A device in a room on no floor (a patio, a workshop) keeps no level from the floor it came from.
+- Moving an area to another floor, or giving a floor a level, reaches proxies and devices at once.
+
+Placing:
+
+- A partition drawn twice (each room is outlined on its own, so the wall between two rooms is two lines 10 cm
+  apart) counts as one wall.
+- A fix that jumps once no longer counts as the device having moved, which cancelled the allowance a still
+  device gets (0.7.3 to 0.7.5).
+- A phone that has just changed its address gives each proxy one reading, not two.
+- A fixed device is weighed on the floor it was put on, not the one the room estimate guesses.
+- The circle around a fix is never smaller than the readings alone justify.
+- A pinned proxy stands on the grid exactly where it was pinned (it was rounded to 25 cm, which could put it
+  on the wrong side of the wall it hangs on).
+
+### Known
+
+- Two fixes from the review made the house's known places slightly worse and were left out: limiting what the
+  per-proxy correction map believes of one outlying place, and steadying how far a level is trusted when there
+  are few known places.
+- Left as they are, because the replay cannot test them: a proxy a device has just walked away from still
+  reads "near" for about 14 seconds; the distance sensors and the map read the same settings from two
+  different measures of a proxy's level (about 3 dB apart).
+
 ## [0.7.5] (2026-12-08)
 
 ### Fixed
