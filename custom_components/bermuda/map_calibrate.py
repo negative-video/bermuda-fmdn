@@ -21,7 +21,9 @@ What the readings cannot tell stays as it is: one device heard by one proxy only
 device's strength, and the fade rate moves only when the known distances differ enough to show it
 and the readings agree well enough to pin it down, to a rate clearly other than the one in use
 (``_rate_error``): noise alone moves the best-fitting rate by a few tenths from one day to the next.
-A few readings through a thick wall are weighed down rather than believed (Huber weights).
+A few readings through a thick wall are weighed down rather than believed (Huber weights), and so
+is a known place right beside a proxy, where a pin a hand's width off is worth as much as a wall
+(``_pin_weight``).
 
 A proxy heard at fewer than ``MIN_PLACES`` known places keeps the correction it has. One reading
 would otherwise set nearly all of it, wall and all: there is nothing to check that reading
@@ -70,6 +72,8 @@ TELLING: Final = 4.0  # the readings must say this many times more about the fad
 RATE_ERROR_MOST: Final = 0.25  # a fitted fade rate that may be further off than this (one standard error) is not taken
 RATE_ERRORS_APART: Final = 2.0  # ...nor one within this many standard errors of the rate in use
 HUBER_DB: Final = 6.0  # a reading further than this from the fit counts for less
+PIN_METERS: Final = 0.3  # how far off a pin or a known place may be on the plan (``_pin_weight``)
+PIN_DB: Final = 5.0  # a reading that such an error would shift by this much counts for half
 ROUNDS: Final = 4
 # The map's own model, with the walls counted (``wall_model``). Each number starts from what homes
 # usually have and is held to it as firmly as the given number of ordinary readings would hold it.
@@ -138,22 +142,41 @@ def _log_meters(meters: float) -> float:
     return math.log10(max(meters, NEAREST_METERS))
 
 
-def _telling(observations: Sequence[Observation], devices: Sequence[str], proxies: Sequence[str]) -> float:
+def _pin_weight(meters: float, rate: float) -> float:
+    """
+    What a reading counts for (an ordinary one: 1), from how far off its known distance may be.
+
+    A proxy's pin and a known place are put on the plan by hand, and are easily ``PIN_METERS``
+    off. Across a room that changes nothing. Right beside the proxy it changes everything: at
+    0.3 m, 0.3 m more is 9 dB at a fade rate of 3, more than a wall. So what that error could do
+    to the reading (dB, at fade rate ``rate``) is set against ``PIN_DB``, about what a reading
+    wanders by anyway, and the reading counts for less as the one passes the other: about a
+    quarter right beside a proxy, two thirds at 1 m, all but everything from 3 m.
+    """
+    pin_db = 10 * rate * math.log10(1 + PIN_METERS / max(meters, NEAREST_METERS))
+    return 1.0 / (1.0 + (pin_db / PIN_DB) ** 2)
+
+
+def _telling(
+    observations: Sequence[Observation], devices: Sequence[str], proxies: Sequence[str], weights: Sequence[float]
+) -> float:
     """
     How much the readings can say about the fade rate.
 
     Only distances that differ in a way neither "this device is louder" nor "this proxy hears
     better" could explain tell the fade rate apart from those. So: what is left of the distances
-    (their logarithms) once every device and every proxy has had its own level taken out.
+    (their logarithms) once every device and every proxy has had its own level taken out, each
+    reading counting for its weight.
     """
     size = len(devices) + len(proxies)
     rows, targets = [], []
-    for seen in observations:
+    for seen, weight in zip(observations, weights, strict=True):
+        root = math.sqrt(weight)
         row = [0.0] * size
-        row[devices.index(seen.device)] = 1.0
-        row[len(devices) + proxies.index(seen.proxy)] = 1.0
+        row[devices.index(seen.device)] = root
+        row[len(devices) + proxies.index(seen.proxy)] = root
         rows.append(row)
-        targets.append(_log_meters(seen.meters))
+        targets.append(root * _log_meters(seen.meters))
     for i in range(size):  # a breath of hold, so levels nothing pins down are still solved
         rows.append([1e-3 if j == i else 0.0 for j in range(size)])
         targets.append(0.0)
@@ -168,10 +191,10 @@ def _rate_error(left: Sequence[float], spare: int, tells: float) -> float:
     """
     How far off a fitted fade rate may be (one standard error).
 
-    The usual figure of least squares: how far the readings are from the fit (``left``, dB), with
-    the allowance for a fit sitting closer to its own readings than to new ones (the readings
-    there are over the ``spare`` ones), over the root of how much the known distances can say
-    about the rate (``_telling``).
+    The usual figure of least squares: how far the readings are from the fit (``left``, dB, each
+    times the root of its weight), with the allowance for a fit sitting closer to its own
+    readings than to new ones (the readings there are over the ``spare`` ones), over the root of
+    how much the known distances can say about the rate (``_telling``).
     """
     scatter = math.sqrt(sum(r * r for r in left) / spare)
     return scatter / math.sqrt(tells)
@@ -300,7 +323,9 @@ def wall_model(
     ranges = (OPEN_RATE_RANGE, WALL_DB_RANGE, FLOOR_DB_RANGE)
     holds = [HOLD_OPEN_RATE, HOLD_WALL_DB, HOLD_FLOOR_DB]
     held = list(starts)
-    weights = [1.0] * len(seen)
+    # A known place right beside a proxy counts for less (the fade rate is held near the open one: by that).
+    base = [_pin_weight(o.meters, OPEN_RATE) for o in seen]
+    weights = list(base)
     answer: list[float] = []
     residuals: list[float] = []
     for _ in range(ROUNDS + len(starts)):
@@ -336,7 +361,10 @@ def wall_model(
             )
             for o in seen
         ]
-        weights = [1.0 if abs(r) <= HUBER_DB else HUBER_DB / abs(r) for r in residuals]
+        weights = [
+            weight if abs(r) <= HUBER_DB else weight * HUBER_DB / abs(r)
+            for weight, r in zip(base, residuals, strict=True)
+        ]
         for i, (value, (least, most)) in enumerate(zip(answer[levels:], ranges, strict=True)):
             if not least <= value <= most:
                 # Out of what it can be: nailed to the nearest end, and the rest worked out again around it.
@@ -377,7 +405,8 @@ def _level(corrections: Mapping[str, float], powers: Mapping[str, float], typica
     low, high = ordered[(len(ordered) - 1) // 2], ordered[len(ordered) // 2]
     room = (min(-high, 0.0), max(-low, 0.0))
     wanted = typical - statistics.median(powers.values())
-    return float(math.trunc(min(max(wanted, room[0]), room[1])))
+    # (Rounded first to a millionth of a dB: a level of 10 that the sums made 9.9999999999999 is 10, not 9.)
+    return float(math.trunc(round(min(max(wanted, room[0]), room[1]), 6)))
 
 
 def meters_from(rssi: float, ref_power: float, offset: float, attenuation: float) -> float:
@@ -423,20 +452,23 @@ def propose(
     # count for next to nothing as well, which still settles the strength of a device nobody else hears.
     places = Counter(o.proxy for o in seen)
     thin = tuple(proxy for proxy in proxies if places[proxy] < MIN_PLACES)
-    base = [THIN_WEIGHT if o.proxy in thin else 1.0 for o in seen]
+    # A known place right beside a proxy counts for less: its distance is the least sure (``_pin_weight``).
+    pins = [_pin_weight(o.meters, attenuation) for o in seen]
+    base = [pin * (THIN_WEIGHT if o.proxy in thin else 1.0) for o, pin in zip(seen, pins, strict=True)]
     anchors = {proxy for proxy in settled if proxy in proxies and proxy not in thin}
     holds = [
         HOLD_THIN if proxy in thin else HOLD_OFFSET if proxy in anchors or not anchors else HOLD_UNSETTLED
         for proxy in proxies
     ]
     telling = [o for o in seen if o.proxy not in thin]
+    telling_pins = [pin for o, pin in zip(seen, pins, strict=True) if o.proxy not in thin]
     told_devices = sorted({o.device for o in telling})
     told_proxies = sorted({o.proxy for o in telling})
     # Every device and every proxy is an unknown (less one: see ``_level``), and so is the fade rate. With
     # barely more readings than that, a fade rate can be found that fits them all and means nothing: three
     # devices heard by two proxies came out at 1.7 one hour and off the scale the next.
     spare = len(telling) - (len(told_devices) + len(told_proxies) - 1) - 1
-    tells = _telling(telling, told_devices, told_proxies) if spare >= SPARE_READINGS else 0.0
+    tells = _telling(telling, told_devices, told_proxies, telling_pins) if spare >= SPARE_READINGS else 0.0
 
     def settings(*, free: bool) -> tuple[Proposal, list[float]]:
         """The proposal with the fade rate worked out (``free``) or kept, and how far each reading is from it."""
@@ -489,14 +521,15 @@ def propose(
         )
         return proposal, told
 
-    kept, _left = settings(free=False)
+    kept, _told = settings(free=False)
     if tells < TELLING * HOLD_ATTENUATION:
         return kept
-    found, left = settings(free=True)
+    found, told = settings(free=True)
     if not MIN_ATTENUATION <= found.attenuation <= MAX_ATTENUATION:
         return kept  # a fade rate no home has: the places or the pins are off somewhere, so it is left alone
     # A rate that fits a little better is found in any readings, noise alone moving it by a few tenths. It is
     # taken only when the readings pin it down, and to a rate that is clearly another than the one in use.
+    left = [r * math.sqrt(pin) for r, pin in zip(told, telling_pins, strict=True)]
     error = _rate_error(left, spare, tells)
     if error > RATE_ERROR_MOST or abs(found.attenuation - attenuation) < RATE_ERRORS_APART * error:
         return kept

@@ -18,6 +18,7 @@ from custom_components.bermuda.map_calibrate import (
     meters_from,
     propose,
     WallModel,
+    _pin_weight,
     wall_model,
 )
 
@@ -371,6 +372,27 @@ def test_right_beside_a_proxy_counts_as_a_hand_away():
         typical=-55.0,
     )
     assert found.ref_powers == {"tv": pytest.approx(-56.0, abs=1)}  # as if 0.3 m away, not 1 cm
+
+
+def test_a_known_place_right_beside_a_proxy_counts_for_less():
+    # A pin or a place 0.3 m off: 9 dB right beside a proxy at a fade rate of 3, nothing across a room.
+    assert _pin_weight(0.3, 3.0) == pytest.approx(1 / (1 + (30 * math.log10(2.0) / 5.0) ** 2))
+    assert _pin_weight(0.3, 3.0) == pytest.approx(0.235, abs=0.005)
+    assert _pin_weight(0.05, 3.0) == _pin_weight(0.3, 3.0)  # nearer than the formula holds: as at 0.3 m
+    assert _pin_weight(1.0, 3.0) == pytest.approx(0.68, abs=0.01)
+    assert _pin_weight(10.0, 3.0) > 0.99
+    assert _pin_weight(0.3, 2.2) > _pin_weight(0.3, 3.0)  # at a lower fade rate the same error is fewer dB
+    # The phone set down right beside the media proxy: 0.3 m away on the plan and 0.6 m really.
+    hears = {"hall": -2.0, "kitchen": -1.0, "media": 0.0, "bath": 1.0, "bedroom": 2.0}
+    beside = Observation("phone", "media", 0.3, POWERS["phone"] - 30 * math.log10(0.6), 20)
+    found = propose([*_home(hears), beside], attenuation=3.0, offsets=hears, ref_powers=POWERS, typical=-55.0)
+    assert found.offsets == pytest.approx(hears, abs=0.15)  # (counted in full it made media 0.6 dB deaf)
+    assert found.ref_powers == POWERS
+    # The map's wall model likewise: most of those dB are left over at that place and not fitted away.
+    near = Observation("phone", "media", 0.3, -57.0 - HEARS["media"] - 22 * math.log10(0.6), 20, 0.0, 0)
+    walled = wall_model([*_walled(), near], offsets={}, typical=-57.0)
+    assert walled.left_over[-1] < -4.6
+    assert walled.rate == pytest.approx(2.2, abs=0.08)
 
 
 def test_the_distance_bermuda_gives_a_reading():
