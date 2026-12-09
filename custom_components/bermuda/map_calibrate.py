@@ -18,7 +18,9 @@ reading of it is one equation::
 * each placed **device's own strength** at 1 m (its ``ref_power``).
 
 What the readings cannot tell stays as it is: one device heard by one proxy only settles that
-device's strength, and the fade rate moves only when the known distances differ enough to show it.
+device's strength, and the fade rate moves only when the known distances differ enough to show it
+and the readings agree well enough to pin it down, to a rate clearly other than the one in use
+(``_rate_error``): noise alone moves the best-fitting rate by a few tenths from one day to the next.
 A few readings through a thick wall are weighed down rather than believed (Huber weights).
 
 A proxy heard at fewer than ``MIN_PLACES`` known places keeps the correction it has. One reading
@@ -65,6 +67,8 @@ MIN_PLACES: Final = 3  # known places a proxy must be heard at before the readin
 HOLD_THIN: Final = 1e4  # how firmly a proxy heard at fewer is held to the correction it has: it does not move
 THIN_WEIGHT: Final = 1e-4  # ...and what each of its readings weighs: enough to settle a device nobody else hears
 TELLING: Final = 4.0  # the readings must say this many times more about the fade rate than the hold does
+RATE_ERROR_MOST: Final = 0.25  # a fitted fade rate that may be further off than this (one standard error) is not taken
+RATE_ERRORS_APART: Final = 2.0  # ...nor one within this many standard errors of the rate in use
 HUBER_DB: Final = 6.0  # a reading further than this from the fit counts for less
 ROUNDS: Final = 4
 # The map's own model, with the walls counted (``wall_model``). Each number starts from what homes
@@ -158,6 +162,19 @@ def _telling(observations: Sequence[Observation], devices: Sequence[str], proxie
         target - sum(c * v for c, v in zip(row, levels, strict=True)) for row, target in zip(rows, targets, strict=True)
     ]
     return sum((10 * value) ** 2 for value in left[: len(observations)])
+
+
+def _rate_error(left: Sequence[float], spare: int, tells: float) -> float:
+    """
+    How far off a fitted fade rate may be (one standard error).
+
+    The usual figure of least squares: how far the readings are from the fit (``left``, dB), with
+    the allowance for a fit sitting closer to its own readings than to new ones (the readings
+    there are over the ``spare`` ones), over the root of how much the known distances can say
+    about the rate (``_telling``).
+    """
+    scatter = math.sqrt(sum(r * r for r in left) / spare)
+    return scatter / math.sqrt(tells)
 
 
 def _fit(
@@ -419,10 +436,10 @@ def propose(
     # barely more readings than that, a fade rate can be found that fits them all and means nothing: three
     # devices heard by two proxies came out at 1.7 one hour and off the scale the next.
     spare = len(telling) - (len(told_devices) + len(told_proxies) - 1) - 1
-    fitted = spare >= SPARE_READINGS and _telling(telling, told_devices, told_proxies) >= TELLING * HOLD_ATTENUATION
+    tells = _telling(telling, told_devices, told_proxies) if spare >= SPARE_READINGS else 0.0
 
-    def settings(*, free: bool) -> Proposal:
-        """The proposal with the fade rate worked out (``free``) or kept as it is."""
+    def settings(*, free: bool) -> tuple[Proposal, list[float]]:
+        """The proposal with the fade rate worked out (``free``) or kept, and how far each reading is from it."""
         powers, corrections, rate, residuals = _fit(
             seen, devices, proxies, attenuation, offsets, free_attenuation=free, base=base, holds=holds
         )
@@ -459,7 +476,7 @@ def propose(
         def off(key: str) -> float:
             return round(statistics.median(abs(float(row[key]) - float(row["meters"])) for row in rows), 2)
 
-        return Proposal(
+        proposal = Proposal(
             attenuation=rate,
             attenuation_fitted=free,
             offsets=new_offsets,
@@ -470,13 +487,19 @@ def propose(
             rows=rows,
             thin=thin,
         )
+        return proposal, told
 
-    kept = settings(free=False)
-    if not fitted:
+    kept, _left = settings(free=False)
+    if tells < TELLING * HOLD_ATTENUATION:
         return kept
-    found = settings(free=True)
+    found, left = settings(free=True)
     if not MIN_ATTENUATION <= found.attenuation <= MAX_ATTENUATION:
         return kept  # a fade rate no home has: the places or the pins are off somewhere, so it is left alone
+    # A rate that fits a little better is found in any readings, noise alone moving it by a few tenths. It is
+    # taken only when the readings pin it down, and to a rate that is clearly another than the one in use.
+    error = _rate_error(left, spare, tells)
+    if error > RATE_ERROR_MOST or abs(found.attenuation - attenuation) < RATE_ERRORS_APART * error:
+        return kept
     # The settings are there to give distances. A lower fade rate can follow the readings a little more
     # closely in dB and still give worse distances, as it turns every dB a reading wanders into more
     # meters. A fade rate that does not better the distances of the one in use is not taken.

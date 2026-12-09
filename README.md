@@ -357,7 +357,8 @@ proxy heard at fewer than three known places keeps the correction it has, and th
 known places**: one reading through a wall would otherwise become its correction. The
 fade rate only moves once the known distances differ enough to show it and there are several more readings than
 settings to work out, which is what a phone set down in several places is for: three fixed devices heard by two
-proxies are not enough. A wall between a device and a proxy makes it look further away than it is, and no setting takes
+proxies are not enough. Even then it moves only when the readings agree well enough to pin it down, to a rate
+clearly different from the one in use: noise alone would otherwise suggest a slightly different rate every time. A wall between a device and a proxy makes it look further away than it is, and no setting takes
 that out; a few such readings are weighed down rather than believed. (On [a scanned floor](#a-scanned-floor-plan)
 the map does take walls into account, with a wall figure of its own that these settings do not show.) Only pinned proxies count, and only devices
 Bermuda tracks can be put down. Spots are kept across restarts; the readings of devices that stay in place are

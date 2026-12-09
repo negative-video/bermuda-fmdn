@@ -95,7 +95,9 @@ def test_known_places_give_back_the_homes_real_settings():
 def test_noisy_readings_still_improve_the_distances():
     seen = _house(noise=2.0)
     found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
-    assert found.attenuation == pytest.approx(2.7, abs=0.4)
+    # These readings fit 2.9 best, give or take 0.14: not clearly another rate than the 3.0 in use, which stays.
+    assert not found.attenuation_fitted
+    assert found.attenuation == 3.0
     assert found.meters_off_after < found.meters_off_before
     assert 0.5 < found.rms < 4
 
@@ -106,7 +108,8 @@ def test_a_reading_through_a_thick_wall_does_not_spoil_the_rest():
         Observation(o.device, o.proxy, o.meters, o.rssi - (25 if i == 4 else 0), o.count) for i, o in enumerate(seen)
     ]
     found = propose(walled, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
-    assert found.attenuation == pytest.approx(2.7, abs=0.3)
+    # (Readings that disagree by this much do not pin the fade rate down, so the one in use stays.)
+    assert not found.attenuation_fitted
     assert abs(found.rows[4]["after"] - found.rows[4]["meters"]) > 3  # that one stays wrong: nothing can fix a wall
     assert found.meters_off_after < 0.8
 
@@ -254,6 +257,29 @@ def test_a_fade_rate_that_follows_the_readings_better_but_gives_worse_distances_
     # The settings in use already fit these places about as well as any: nothing here moves far.
     assert abs(found.meters_off_after - found.meters_off_before) < 0.2
     assert all(abs(found.offsets[proxy] - now) < 4 for proxy, now in (("media", -6.9), ("kitchen", 11.6)))
+
+
+SEVEN = {"hall": -3.0, "kitchen": -1.0, "media": 0.0, "bath": 0.0, "bedroom": 2.0, "office": 4.0, "den": 1.0}
+
+
+def test_noise_alone_seldom_moves_the_fade_rate():
+    # A home the size of a real one (seven proxies, eleven known places) whose fade rate is the one in use,
+    # with readings 5 dB off, typically. Some other rate always fits them a little better; it is not taken.
+    moved = 0
+    for seed in range(200):
+        seen = _home(SEVEN, 11, noise=5.0, seed=seed)
+        found = propose(seen, attenuation=3.0, offsets=SEVEN, ref_powers=POWERS, typical=-55.0)
+        moved += found.attenuation != 3.0
+    assert moved < 20  # (it was every other time)
+
+
+def test_a_fade_rate_the_readings_pin_down_is_taken():
+    # The same home with the rate in use 0.8 off and readings that agree to 2 dB.
+    for seed in range(20):
+        seen = _home(SEVEN, 11, noise=2.0, seed=seed)
+        found = propose(seen, attenuation=2.2, offsets=SEVEN, ref_powers=POWERS, typical=-55.0)
+        assert found.attenuation_fitted
+        assert found.attenuation == pytest.approx(3.0, abs=0.25)
 
 
 def test_a_fade_rate_no_home_has_is_not_believed():
