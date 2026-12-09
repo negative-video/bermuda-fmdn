@@ -9,6 +9,24 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.7.2] (2026-12-08)
+
+Two more things the same house showed once 0.7.1 was running on it, both about
+[proxies that hear nothing](README.md#the-map). Neither is new in 0.7: they date from 0.6.8 and show more now
+that every place on a floor is weighed.
+
+### Fixed
+
+- **A proxy between two hearings is no longer taken to be silent.** A thermometer that every proxy hears about
+  every ten seconds goes unheard for a quarter of a minute all the time. After 15 seconds its proxies stopped
+  counting as hearing it and began to count as *not* hearing it, the one half a metre away included, and the
+  thermometer was drawn up to 4.6 m from where it stands. A proxy's silence now counts only once it has heard
+  nothing of the device for three times as long as it usually goes between two hearings of it.
+- **A proxy whose floor Bermuda does not know no longer says where a device is not.** Its silence was used as
+  if it were on the device's floor. A proxy in a workshop, in an area with no floor set, pushed a relay in the
+  kitchen about 2 m aside. Such a proxy is now left out, as one on another floor already was: give its area a
+  floor in Home Assistant and it counts again. Its readings are used as before.
+
 ## [0.7.1] (2026-12-08)
 
 0.7.0 was tried on a real house the day it came out: two storeys, five pinned proxies, and eleven known places

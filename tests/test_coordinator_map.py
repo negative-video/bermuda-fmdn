@@ -325,6 +325,8 @@ async def test_a_listening_proxy_that_hears_nothing_says_where_the_device_is_not
     c.last_seen = now
     c.floor_level, tag.floor_level = 1, 0
     assert coordinator._map_silent(tag, now) == []
+    c.floor_level = None  # a proxy whose floor is not known, for a device whose floor is: it may be anywhere
+    assert coordinator._map_silent(tag, now) == []
     c.floor_level = 0
     assert len(coordinator._map_silent(tag, now)) == 1
     del coordinator.map_plan[C]

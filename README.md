@@ -405,7 +405,8 @@ probably not near it. With two proxies in a row that hear a tag and a third off 
 is on the other side, and Bermuda now places it there. It is weak evidence and treated as such: it counts for less
 than any real reading, for nothing when the readings disagree among themselves, and only as far as the proxy can be
 expected to have heard the device by now, going by how often the proxies that do hear it hear it (see
-`bermuda.reception` below). A proxy on another floor, or one that
+`bermuda.reception` below). A proxy on another floor, one whose area has
+no floor set in Home Assistant, one that heard the device only a moment ago by its own measure, or one that
 has gone quiet altogether, is left out. It mostly helps quiet tags; a phone is loud enough to be heard from
 anywhere in most homes, so a proxy not hearing it says little about where it is. The `silent` number for a device
 in the `bermuda.map` response is how many such proxies were taken into account.

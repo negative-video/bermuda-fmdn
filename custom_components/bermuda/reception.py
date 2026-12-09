@@ -46,6 +46,7 @@ KEEP = 400  # hearings kept per device and proxy (a phone is heard once a cycle:
 LONG_GAP = 60.0  # a gap this long means the device was away or out of range, not that adverts were missed
 MIN_GAPS = 5  # gaps needed before an average gap is trusted
 STRONG_DBM = -80.0  # a device at least this loud at a proxy should be heard about as often as anywhere
+BETWEEN_GAPS = 3.0  # a proxy that heard a device within this many of its usual gaps is between two hearings, not silent
 SUMMARY_EVERY = 30.0  # seconds a worked-out summary is reused for: the gaps change slowly, the fixes ask often
 
 
@@ -154,6 +155,11 @@ class ReceptionLog:
         against the best in general (as well, if nothing shows otherwise). No proxy with enough
         hearings of the device yet means no opinion: 0. The gaps are worked out afresh every
         SUMMARY_EVERY seconds, not every time.
+
+        A proxy that heard the device not long ago by its own measure (within BETWEEN_GAPS of its
+        usual gaps) has no opinion either. It is between two hearings: a thermometer every proxy
+        hears about every ten seconds goes unheard for a quarter of a minute all the time, and
+        its last reading, loud and from half a metre away, says more than the pause after it.
         """
         if self._kept is None or not 0.0 <= now - self._kept[0] < SUMMARY_EVERY:
             self._kept = (now, self.summary())
@@ -163,8 +169,10 @@ class ReceptionLog:
             return 0.0
         against = known.proxy[proxy][0] if proxy in known.proxy else 1.0
         link = self.links.get((device, proxy))
-        quiet = now - max(stay[0], link.stamps[-1] if link is not None and link.stamps else -math.inf)
-        if quiet <= 0:
+        last = link.stamps[-1] if link is not None and link.stamps else -math.inf
+        quiet = now - max(stay[0], last)
+        own = known.gap.get((device, proxy))
+        if quiet <= 0 or (own is not None and now - last <= BETWEEN_GAPS * own):
             return 0.0
         return 1.0 - math.exp(-quiet * against / best)
 

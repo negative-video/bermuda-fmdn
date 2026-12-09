@@ -8,6 +8,7 @@ import pytest
 
 from custom_components.bermuda.reception import (
     KEEP,
+    BETWEEN_GAPS,
     LONG_GAP,
     MIN_GAPS,
     SUMMARY_EVERY,
@@ -97,10 +98,14 @@ def test_two_adverts_close_together_do_not_change_anything_much():
 
 def test_what_a_proxys_silence_is_worth():
     log = _log()
-    # The proxy that hears the tag a tenth as often as the best may well have missed it for 15 s...
-    assert log.chance_heard(TAG, TENTH, 615.0) == pytest.approx(1 - math.exp(-15 * 0.1 / 2.0))
-    # ...the one that hears it every 2 s would not have.
+    # The proxy that hears the tag every 20 s is between two hearings for a good while: no opinion...
+    assert log.chance_heard(TAG, TENTH, 615.0) == 0.0
+    assert log.chance_heard(TAG, TENTH, 600.0 + BETWEEN_GAPS * 20.0) == 0.0
+    # ...and after that it may still well have missed it, hearing it a tenth as often as the best.
+    assert log.chance_heard(TAG, TENTH, 665.0) == pytest.approx(1 - math.exp(-65 * 0.1 / 2.0))
+    # The one that hears it every 2 s would not have missed it for 15 s, though it may for 5.
     assert log.chance_heard(TAG, FULL, 615.0) > 0.99
+    assert log.chance_heard(TAG, FULL, 605.0) == 0.0
     assert log.chance_heard(TAG, FULL, 600.0) == 0.0  # heard this moment
     # A proxy that never heard the tag, and shows nothing about itself: taken to hear as well as
     # the best proxy does for this tag, silent since the tag's present stay began.

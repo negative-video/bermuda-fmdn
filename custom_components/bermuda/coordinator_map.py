@@ -828,8 +828,10 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         The placed proxies that are listening and do not hear a device, as the solver wants them.
 
         Left out: a proxy that has reported nothing at all lately (it may be offline), one on
-        another floor (how far it hears through a ceiling is anyone's guess), and one that may
-        simply have missed the device's adverts so far (see ``reception``). A proxy's reach for
+        another floor (how far it hears through a ceiling is anyone's guess), one whose floor is
+        not known when the device's is (it may be upstairs, or in an outbuilding: a puck in a
+        workshop pushed a relay in the kitchen 2 m aside), and one that may simply have missed
+        the device's adverts so far or is between two hearings (see ``reception``). A proxy's reach for
         the device is the distance at which the device would be as weak as the weakest signal
         that proxy still reports, by the same sum that turns a reading into metres.
         """
@@ -846,11 +848,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             place = self.map_plan.get(scanner.address)
             if place is None or scanner.address in heard or now - scanner.last_seen > ALIVE_SECONDS:
                 continue
-            if (
-                scanner.floor_level is not None
-                and device.floor_level is not None
-                and scanner.floor_level != device.floor_level
-            ):
+            if scanner.floor_level != device.floor_level:
                 continue
             sure = min(self.reception.chance_heard(device.address, scanner.address, now), SILENT_SURE)
             if sure < SILENT_LEAST:
