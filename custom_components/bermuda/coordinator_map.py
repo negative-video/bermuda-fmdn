@@ -749,6 +749,20 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         pinned = {address: place for address, place in self.map_plan.items() if address in pins}
         return pinned if len(pinned) >= PINS_ENOUGH else self.map_plan
 
+    def _map_device_floor(self, device: BermudaDevice) -> tuple[str | None, int | None]:
+        """
+        The floor a device is on, for the map: its id and its level.
+
+        A device that stays where it is was put on a floor by hand, and that is where it is,
+        whatever its room says: the room is only the nearest proxy's, which for a lamp under the
+        ceiling may well be the one upstairs. Any other device is on the floor of its room.
+        """
+        placed = self.map_placed().get(device.address)
+        floor = self.fr.async_get_floor(placed[2]) if placed is not None and placed[2] is not None else None
+        if floor is None:
+            return device.floor_id, device.floor_level
+        return floor.floor_id, floor.level
+
     def _map_readings(self, device: BermudaDevice, now: float) -> list[Reading]:
         """What the proxies a device is placed from (``_map_trusted``) measure to it now, as the solver wants it."""
         readings = []
@@ -758,15 +772,14 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         steady = self._map_steady(device)
         tracker = self._map_trackers.get(device.address)
         stayed = tracker.stayed(now) if tracker is not None else 0.0
+        level = self._map_device_floor(device)[1]
         for advert in self._map_heard(device, now):
             place = places.get(advert.scanner_address)
             if place is None:
                 continue
             proxy_level = advert.scanner_device.floor_level
-            other_floor = (
-                proxy_level is not None and device.floor_level is not None and proxy_level != device.floor_level
-            )
-            rise = floor_height * abs(proxy_level - device.floor_level) if other_floor else 0.0  # type: ignore[operator]
+            other_floor = proxy_level is not None and level is not None and proxy_level != level
+            rise = floor_height * abs(proxy_level - level) if other_floor else 0.0  # type: ignore[operator]
             readings.append(
                 proxy_reading(
                     advert,
@@ -791,7 +804,9 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         it (it was put down at known places): 0 otherwise.
         """
         model = self._map_grids.model
-        if model is None or device.floor_id not in self._map_grids.grids or device.address not in model.ref_powers:
+        if model is None or device.address not in model.ref_powers:
+            return 0.0
+        if self._map_device_floor(device)[0] not in self._map_grids.grids:
             return 0.0
         return model.ref_powers[device.address] - self._known_ref_power(device.address)
 
@@ -804,7 +819,8 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         is known of.
         """
         model = self._map_grids.model
-        return steady_db(model.unseen_rms if model is not None and device.floor_id in self._map_grids.grids else None)
+        on_grid = model is not None and self._map_device_floor(device)[0] in self._map_grids.grids
+        return steady_db(model.unseen_rms if model is not None and on_grid else None)
 
     def _map_grids_refresh(self, now: float) -> None:
         """
@@ -950,13 +966,14 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         offsets = self.options.get(CONF_RSSI_OFFSETS) or {}
         silent = []
         places = self._map_trusted()
+        level = self._map_device_floor(device)[1]
         for scanner in self._scanners:
             place = places.get(scanner.address)
             if place is None or scanner.address in heard:
                 continue
             if now - self.reception.last_report(scanner.address) > LISTENING_SECONDS:
                 continue
-            if scanner.floor_level != device.floor_level:
+            if scanner.floor_level != level:
                 continue
             sure = min(self.reception.chance_heard(device.address, scanner.address, now), SILENT_SURE)
             if sure < SILENT_LEAST:
@@ -989,12 +1006,13 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             if now - self._map_located[device.address] < LOCATE_EVERY:
                 break
             self._map_located[device.address] = now
+            floor_id = self._map_device_floor(device)[0]
             self._map_trackers[device.address].update(
                 self._map_readings(device, now),
                 now,
                 self._map_silent(device, now),
                 # On a scanned floor every place is weighed, with the walls counted.
-                self._map_grids.grids.get(device.floor_id) if device.floor_id else None,
+                self._map_grids.grids.get(floor_id) if floor_id else None,
             )
             if perf_counter() - started > LOCATE_BUDGET:
                 break  # at least one each cycle, however slow the machine

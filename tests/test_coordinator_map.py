@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -23,6 +24,7 @@ from custom_components.bermuda.const import (
     CONF_MAP_FLOOR_HEIGHT,
     CONF_MAP_MIRROR,
     CONF_MAP_PINS,
+    CONF_MAP_PLACED,
     CONF_MAP_WALLS,
     DOMAIN,
 )
@@ -1100,6 +1102,80 @@ async def test_devices_on_a_scanned_floor_are_placed_on_its_grid(
     assert live._map_grids.grids == {}
     assert live._map_louder(phone) == 0.0
     assert live._map_steady(phone) == STEADY_DB
+
+
+async def test_a_fixed_device_is_placed_on_the_floor_it_was_put_on(
+    hass, setup_bermuda_entry, coordinator, plans, home, monkeypatch
+):
+    monkeypatch.setattr(coordinator_map, "LOCATE_BUDGET", 60.0)
+    await _set_walls(hass, {"path": home})
+    live = setup_bermuda_entry.runtime_data.coordinator
+    main, up = (fr.async_get(hass).async_get_floor(floor) for floor in ("main_floor", "upstairs"))
+    pins = {A: (1.0, 1.0), B: (9.0, 1.0), C: (8.0, 5.0), D: (3.0, 4.0)}
+    kitchen, lounge = _proxy(live, A, "Kitchen"), _proxy(live, B, "Lounge")
+    bedroom, landing = _proxy(live, C, "Bedroom"), _proxy(live, D, "Landing")
+    for proxy, floor in ((kitchen, main), (lounge, main), (bedroom, up), (landing, up)):
+        _put_on(proxy, floor)
+    live.options[CONF_MAP_PINS] = {address: list(place) for address, place in pins.items()}
+    live._map_draw_plan()
+    now = 5000.0
+    live._map_grids_next = 0.0
+    live._map_grids_refresh(now)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert set(live._map_grids.grids) == {"main_floor", "upstairs"}
+    looks = []
+    for floor_id, grid in live._map_grids.grids.items():
+        monkeypatch.setattr(
+            grid,
+            "look",
+            lambda *args, floor_id=floor_id, grid=grid, **kwargs: (
+                looks.append(floor_id) or Grid.look(grid, *args, **kwargs)
+            ),
+        )
+    # Every proxy listens, and would have heard the lamp by now.
+    monkeypatch.setattr(live.reception, "last_report", lambda _proxy: now)
+    monkeypatch.setattr(live.reception, "chance_heard", lambda *_args: 0.9)
+
+    # A lamp upstairs that the Kitchen below hears best: its room, and so its floor, is the Kitchen's.
+    lamp = _device(live, "ec:00:00:00:00:05", "Lamp")
+    _put_on(lamp, main)
+    _hear(lamp, kitchen, 2.5, now)
+    _hear(lamp, bedroom, 4.0, now)
+
+    def weighed() -> tuple[list[tuple[str, bool]], list[str], list[str]]:
+        looks.clear()
+        live._map_located = {}
+        live._map_locate(now)
+        return (
+            [(reading.proxy, reading.other_floor) for reading in live._map_readings(lamp, now)],
+            [silent.proxy for silent in live._map_silent(lamp, now)],
+            list(looks),
+        )
+
+    assert live._map_device_floor(lamp) == ("main_floor", 0)
+    assert weighed() == ([(A, False), (C, True)], [B], ["main_floor"])
+    # Put on the plan upstairs, it is upstairs: on that floor's squares, with the proxies there on its own floor.
+    live.options[CONF_MAP_PLACED] = {lamp.address: [3.0, 2.0, "upstairs"]}
+    assert live._map_device_floor(lamp) == ("upstairs", 1)
+    assert weighed() == ([(A, True), (C, False)], [D], ["upstairs"])
+    rise = live.map_floor_height()
+    assert [reading.dz for reading in live._map_readings(lamp, now)] == [rise, 0.0]
+    # What the home's known places say holds for it too, though its room is on no floor at all.
+    live._map_grids.model = SimpleNamespace(unseen_rms=2.0, ref_powers={lamp.address: -50.0})
+    lamp.floor_id = lamp.floor_level = None
+    assert live._map_steady(lamp) == steady_db(2.0)
+    assert live._map_louder(lamp) == -50.0 - live._known_ref_power(lamp.address)
+    assert weighed()[2] == ["upstairs"]
+    # Put down without a floor, or on one that is gone since: the floor of its room, as for any device.
+    _put_on(lamp, main)
+    lamp.floor_level = 0
+    for placed in ([3.0, 2.0], [3.0, 2.0, "attic"]):
+        live.options[CONF_MAP_PLACED] = {lamp.address: placed}
+        assert live._map_device_floor(lamp) == ("main_floor", 0)
+    lamp.floor_id = lamp.floor_level = None
+    assert live._map_steady(lamp) == STEADY_DB
+    assert live._map_louder(lamp) == 0.0
+    assert weighed()[2] == []
 
 
 async def test_scanned_floors_can_be_paired_and_moved_by_hand(hass, setup_bermuda_entry, coordinator, plans, home):
