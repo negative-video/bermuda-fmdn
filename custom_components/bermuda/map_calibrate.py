@@ -21,6 +21,12 @@ What the readings cannot tell stays as it is: one device heard by one proxy only
 device's strength, and the fade rate moves only when the known distances differ enough to show it.
 A few readings through a thick wall are weighed down rather than believed (Huber weights).
 
+A proxy heard at fewer than ``MIN_PLACES`` known places keeps the correction it has. One reading
+would otherwise set nearly all of it, wall and all: there is nothing to check that reading
+against. Such a proxy is held to its present correction, and what it heard says next to nothing
+about anything else either (a reading taken with a correction nobody has measured does not tell
+how loud the device is). ``Proposal.thin`` names them: they need more known places.
+
 One thing no reading can tell: whether every proxy hears a little better or every device is a
 little louder (add the same to every strength and every correction and each reading still fits).
 Proxies that hear worse than they should are common (one in a closet loses 20 dB); proxies that
@@ -36,6 +42,7 @@ from __future__ import annotations
 
 import math
 import statistics
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
@@ -53,6 +60,9 @@ MIN_REF_POWER: Final = -110.0  # what a device's strength at 1 m may be
 MAX_REF_POWER: Final = -20.0
 HOLD_OFFSET: Final = 0.05  # how firmly a proxy's correction is held to what it is now (a reading weighs 1)
 HOLD_ATTENUATION: Final = 1.0  # the same for the fade rate
+MIN_PLACES: Final = 3  # known places a proxy must be heard at before the readings may move its correction
+HOLD_THIN: Final = 1e4  # how firmly a proxy heard at fewer is held to the correction it has: it does not move
+THIN_WEIGHT: Final = 1e-4  # ...and what each of its readings weighs: enough to settle a device nobody else hears
 TELLING: Final = 4.0  # the readings must say this many times more about the fade rate than the hold does
 HUBER_DB: Final = 6.0  # a reading further than this from the fit counts for less
 ROUNDS: Final = 4
@@ -94,6 +104,7 @@ class Proposal:
     meters_off_before: float  # the middle error of the distances Bermuda gives now, in meters
     meters_off_after: float  # ... and with these settings
     rows: list[dict[str, float | str | int]] = field(default_factory=list)  # one per observation, for the page
+    thin: tuple[str, ...] = ()  # proxies heard at too few known places: their correction is the one they had
 
 
 def _solve(rows: Sequence[Sequence[float]], targets: Sequence[float], size: int) -> list[float]:
@@ -156,10 +167,18 @@ def _fit(
     offsets: Mapping[str, float],
     *,
     free_attenuation: bool,
+    base: Sequence[float],
+    holds: Sequence[float],
 ) -> tuple[dict[str, float], dict[str, float], float, list[float]]:
-    """Strengths, corrections, fade rate and each observation's distance from the fit (dB)."""
+    """
+    Strengths, corrections, fade rate and each observation's distance from the fit (dB).
+
+    ``base`` is what each observation weighs before its distance from the fit is looked at, and
+    ``holds`` how firmly each proxy's correction is held to what it is now (an ordinary reading
+    weighs 1).
+    """
     size = len(devices) + len(proxies) + (1 if free_attenuation else 0)
-    weights = [1.0] * len(observations)
+    weights = list(base)
     answer: list[float] = []
     residuals: list[float] = []
     for _ in range(ROUNDS):
@@ -176,11 +195,11 @@ def _fit(
             else:
                 targets.append(root * (seen.rssi - fade * attenuation))
             rows.append(row)
-        for i, proxy in enumerate(proxies):  # each correction held, weakly, to what it is now
+        for i, (proxy, hold) in enumerate(zip(proxies, holds, strict=True)):  # each correction held to what it is now
             row = [0.0] * size
-            row[len(devices) + i] = math.sqrt(HOLD_OFFSET)
+            row[len(devices) + i] = math.sqrt(hold)
             rows.append(row)
-            targets.append(math.sqrt(HOLD_OFFSET) * offsets.get(proxy, 0.0))
+            targets.append(math.sqrt(hold) * offsets.get(proxy, 0.0))
         if free_attenuation:
             row = [0.0] * size
             row[-1] = math.sqrt(HOLD_ATTENUATION)
@@ -197,7 +216,10 @@ def _fit(
             )
             for seen in observations
         ]
-        weights = [1.0 if abs(r) <= HUBER_DB else HUBER_DB / abs(r) for r in residuals]
+        weights = [
+            weight if abs(r) <= HUBER_DB else weight * HUBER_DB / abs(r)
+            for weight, r in zip(base, residuals, strict=True)
+        ]
     powers = dict(zip(devices, answer[: len(devices)], strict=True))
     corrections = dict(zip(proxies, answer[len(devices) : len(devices) + len(proxies)], strict=True))
     return powers, corrections, (answer[-1] if free_attenuation else attenuation), residuals
@@ -360,25 +382,46 @@ def propose(
     it now) are the present settings: where the readings start from, and what "before" means.
     ``typical`` is the strength at 1 m of a device with no setting of its own (the reference
     power). Nothing to go on (no observations): None.
+
+    A proxy heard at fewer than ``MIN_PLACES`` known places keeps its correction (but for the level
+    every correction shares, see ``_level``) and is named in ``Proposal.thin``.
     """
     seen = [o for o in observations if o.count >= MIN_READINGS and o.meters > 0]
     if not seen:
         return None
     devices = sorted({o.device for o in seen})
     proxies = sorted({o.proxy for o in seen})
+    # A proxy heard at too few known places keeps its correction. Holding it is not enough: a reading
+    # believed at a correction that cannot move would pull every device it heard, and through them every
+    # other proxy, toward itself (all of them shifting together costs next to nothing). So its readings
+    # count for next to nothing as well, which still settles the strength of a device nobody else hears.
+    places = Counter(o.proxy for o in seen)
+    thin = tuple(proxy for proxy in proxies if places[proxy] < MIN_PLACES)
+    base = [THIN_WEIGHT if o.proxy in thin else 1.0 for o in seen]
+    holds = [HOLD_THIN if proxy in thin else HOLD_OFFSET for proxy in proxies]
+    telling = [o for o in seen if o.proxy not in thin]
+    told_devices = sorted({o.device for o in telling})
+    told_proxies = sorted({o.proxy for o in telling})
     # Every device and every proxy is an unknown (less one: see ``_level``), and so is the fade rate. With
     # barely more readings than that, a fade rate can be found that fits them all and means nothing: three
     # devices heard by two proxies came out at 1.7 one hour and off the scale the next.
-    spare = len(seen) - (len(devices) + len(proxies) - 1) - 1
-    fitted = spare >= SPARE_READINGS and _telling(seen, devices, proxies) >= TELLING * HOLD_ATTENUATION
+    spare = len(telling) - (len(told_devices) + len(told_proxies) - 1) - 1
+    fitted = spare >= SPARE_READINGS and _telling(telling, told_devices, told_proxies) >= TELLING * HOLD_ATTENUATION
 
     def settings(*, free: bool) -> Proposal:
         """The proposal with the fade rate worked out (``free``) or kept as it is."""
-        powers, corrections, rate, residuals = _fit(seen, devices, proxies, attenuation, offsets, free_attenuation=free)
+        powers, corrections, rate, residuals = _fit(
+            seen, devices, proxies, attenuation, offsets, free_attenuation=free, base=base, holds=holds
+        )
         rate = round(rate, 2) if free else attenuation
-        level = _level(corrections, powers, typical)
-        new_offsets = {
-            proxy: round(min(max(value + level, MIN_OFFSET), MAX_OFFSET), 1) for proxy, value in corrections.items()
+        # The level is found among the proxies the readings say something of, and every proxy takes it:
+        # one left out would give other distances than before to devices whose strength moved with it.
+        level = _level({proxy: value for proxy, value in corrections.items() if proxy not in thin}, powers, typical)
+        # How far the readings are from the fit: those of a proxy that was not fitted say nothing of that.
+        told = [r for o, r in zip(seen, residuals, strict=True) if o.proxy not in thin] or residuals
+        new_offsets = {  # (+ 0.0: a correction held at nothing is 0.0, not -0.0)
+            proxy: round(min(max(value + level, MIN_OFFSET), MAX_OFFSET), 1) + 0.0
+            for proxy, value in corrections.items()
         }
         new_powers = {
             device: float(round(min(max(value + level, MIN_REF_POWER), MAX_REF_POWER)))
@@ -408,10 +451,11 @@ def propose(
             attenuation_fitted=free,
             offsets=new_offsets,
             ref_powers=new_powers,
-            rms=round(math.sqrt(sum(r * r for r in residuals) / len(residuals)), 1),
+            rms=round(math.sqrt(sum(r * r for r in told) / len(told)), 1),
             meters_off_before=off("before"),
             meters_off_after=off("after"),
             rows=rows,
+            thin=thin,
         )
 
     kept = settings(free=False)

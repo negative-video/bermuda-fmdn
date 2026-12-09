@@ -503,6 +503,8 @@ class BermudaMapKnownMixin:
                 {"address": a, "name": self._known_name(a), "now": float(offsets.get(a, 0.0)), "then": then}
                 for a, then in proposal.offsets.items()
             ],
+            # Proxies heard at too few known places to be corrected: they need more.
+            "thin": [self._known_name(a) for a in proposal.thin],
             "devices": [
                 {"address": a, "name": self._known_name(a), "now": self._known_ref_power(a), "then": then}
                 for a, then in proposal.ref_powers.items()
@@ -545,7 +547,9 @@ class BermudaMapKnownMixin:
             apply_scanner_offsets(self.hass, self.config_entry, changed)
         changes: dict[str, Any] = {}
         # These proxies' corrections now come from real distances: the room estimate may rely on them.
-        hearing = sorted({*(self.options.get(CONF_MAP_HEARING) or ()), *proposal.offsets})
+        # (Not one heard at too few known places: its correction is the one it had.)
+        measured = set(proposal.offsets).difference(proposal.thin)
+        hearing = sorted({*(self.options.get(CONF_MAP_HEARING) or ()), *measured})
         if hearing != list(self.options.get(CONF_MAP_HEARING) or ()):
             changes[CONF_MAP_HEARING] = hearing
         if proposal.attenuation != float(self.options.get(CONF_ATTENUATION, DEFAULT_ATTENUATION)):

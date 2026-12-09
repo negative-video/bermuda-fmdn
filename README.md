@@ -351,7 +351,9 @@ in raw signal, because corrections measured by hand proved too rough for that. C
 places are measured against real distances, so for those proxies the corrected signal is used: without that, a
 room whose proxy sits in a closet could never win.
 
-What it can and cannot tell: one device heard by one proxy settles that device's strength and nothing else. The
+What it can and cannot tell: one device heard by one proxy settles that device's strength and nothing else. A
+proxy heard at fewer than three known places keeps the correction it has, and the list names it under **Needs more
+known places**: one reading through a wall would otherwise become its correction. The
 fade rate only moves once the known distances differ enough to show it and there are several more readings than
 settings to work out, which is what a phone set down in several places is for: three fixed devices heard by two
 proxies are not enough. A wall between a device and a proxy makes it look further away than it is, and no setting takes

@@ -1333,6 +1333,7 @@ class BermudaMapPanel extends HTMLElement {
         "</table>" +
         (rate.fitted ? "" : '<p class="fine">The known places are too alike in distance (or disagree too much) to tell the fade rate. Spots near a proxy and far from it settle it.</p>') +
         `<table><tr><th>Proxy hears</th><th class="n">now</th><th class="n">then</th></tr>${cal.proxies.map((p) => row(p.name, signed(p.now), signed(p.then), " dB")).join("")}</table>` +
+        (cal.thin && cal.thin.length ? `<p class="fine">Needs more known places: ${cal.thin.map(esc).join(", ")}. A proxy heard at fewer than three keeps the correction it has.</p>` : "") +
         (cal.proxies.some((p) => Math.abs(p.then - p.now) >= 10)
           ? '<p class="fine">A change of 10 dB or more is a lot. Either that proxy really hears much better or worse than the others (one boxed in behind metal does), or a proxy or a device is not where the map has it. Worth a look before using these.</p>'
           : "") +

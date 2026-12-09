@@ -12,6 +12,7 @@ from custom_components.bermuda.map_calibrate import (
     MAX_OFFSET,
     MAX_REF_POWER,
     MIN_OFFSET,
+    MIN_PLACES,
     MIN_READINGS,
     Observation,
     meters_from,
@@ -46,6 +47,33 @@ def _house(rate: float = 2.7, noise: float = 0.0, places=PLACES) -> list[Observa
 
 def _now(seen, power: float = -55.0) -> dict[str, float]:
     return {one.device: power for one in seen}
+
+
+POWERS = {"tv": -50.0, "relay": -60.0, "base": -53.0, "phone": -57.0}
+
+
+def _home(
+    hears: dict[str, float], places: int = 8, *, rate: float = 3.0, noise: float = 0.0, seed: int = 5
+) -> list[Observation]:
+    """What proxies that hear so (dB to add) make of three fixed devices and of a phone set down at the other places."""
+    rng = random.Random(seed)
+    pins = {proxy: (rng.uniform(0.0, 12.0), rng.uniform(0.0, 9.0)) for proxy in hears}
+    seen = []
+    for number in range(places):
+        device = ("tv", "relay", "base")[number] if number < 3 else "phone"
+        x, y = rng.uniform(0.0, 12.0), rng.uniform(0.0, 9.0)
+        for proxy, (px, py) in pins.items():
+            meters = max(math.hypot(x - px, y - py), 0.5)
+            rssi = (
+                POWERS[device] - hears[proxy] - 10 * rate * math.log10(meters) + (rng.gauss(0, noise) if noise else 0)
+            )
+            seen.append(Observation(device, proxy, meters, rssi, 20))
+    return seen
+
+
+def _closet_hears(meters: float, device: str = "phone", power: float = -57.0) -> Observation:
+    """What a proxy in a closet, 20 dB hard of hearing, hears of a device that far away (fade rate 3)."""
+    return Observation(device, "closet", meters, power - 20.0 - 30 * math.log10(meters), 20)
 
 
 def test_known_places_give_back_the_homes_real_settings():
@@ -154,7 +182,9 @@ def test_quiet_devices_do_not_make_two_good_proxies_look_deaf():
 def test_places_all_alike_in_distance_leave_the_fade_rate_alone():
     # Every device the same distance from every proxy: louder devices and deafer proxies explain it all.
     seen = [
-        Observation(d, p, 4.0, -70.0 - i - j, 20) for i, d in enumerate(("tv", "relay")) for j, p in enumerate(PROXIES)
+        Observation(d, p, 4.0, -70.0 - i - j, 20)
+        for i, d in enumerate(("tv", "relay", "base", "phone"))
+        for j, p in enumerate(PROXIES)
     ]
     found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
     assert not found.attenuation_fitted
@@ -234,12 +264,52 @@ def test_a_fade_rate_no_home_has_is_not_believed():
 
 
 def test_settings_stay_within_what_bermuda_allows():
-    seen = [Observation("tv", "kitchen", 3.0, -5.0, 20), Observation("tv", "media", 3.0, -95.0, 20)]
-    seen += [Observation("relay", "kitchen", 3.0, -5.0, 20), Observation("relay", "media", 3.0, -95.0, 20)]
+    seen = [
+        Observation(device, proxy, 3.0, rssi, 20)
+        for device in ("tv", "relay", "base")
+        for proxy, rssi in (("kitchen", -5.0), ("media", -95.0))
+    ]
     found = propose(seen, attenuation=3.0, offsets={}, ref_powers=_now(seen), typical=-55.0)
     assert min(found.offsets.values()) == MIN_OFFSET
     assert all(MIN_OFFSET <= offset <= MAX_OFFSET for offset in found.offsets.values())
     assert all(power <= MAX_REF_POWER for power in found.ref_powers.values())
+
+
+def test_a_proxy_heard_at_fewer_than_three_known_places_keeps_the_correction_it_has():
+    hears = {"hall": -2.0, "kitchen": -1.0, "media": 0.0, "bath": 1.0, "bedroom": 2.0}
+    now = {**hears, "closet": 3.0}
+    # A new proxy in a closet heard the phone at one of the places, and a tag nobody else hears.
+    seen = [*_home(hears), _closet_hears(4.0), _closet_hears(2.0, "tag", -60.0)]
+    assert MIN_PLACES == 3
+    found = propose(seen, attenuation=3.0, offsets=now, ref_powers={**POWERS, "tag": -55.0}, typical=-55.0)
+    assert found.thin == ("closet",)
+    # Two readings are not enough to believe 20 dB of: the closet stays as it was, and nobody else moves for it.
+    assert found.offsets == pytest.approx(now, abs=0.05)
+    assert found.offsets["closet"] == 3.0
+    assert found.ref_powers == pytest.approx({**POWERS, "tag": -77.0}, abs=0.5)  # the tag: as the closet hears now
+    assert found.rms < 0.2  # how far the closet's readings are from the fit is not held against the rest
+    assert len(found.rows) == len(seen)
+    # A third known place, and the readings are believed.
+    found = propose(
+        [*seen, _closet_hears(2.5)], attenuation=3.0, offsets=now, ref_powers={**POWERS, "tag": -55.0}, typical=-55.0
+    )
+    assert found.thin == ()
+    assert found.offsets["closet"] - found.offsets["media"] == pytest.approx(20.0, abs=1.5)
+
+
+def test_proxies_all_heard_at_too_few_known_places_only_settle_the_devices():
+    seen = [
+        Observation(device, proxy, 3.0, rssi, 20)
+        for device in ("tv", "relay")
+        for proxy, rssi in (("kitchen", -60.0), ("media", -80.0))
+    ]
+    found = propose(seen, attenuation=3.0, offsets={"media": 4.0}, ref_powers=_now(seen), typical=-55.0)
+    assert found.thin == ("kitchen", "media")
+    assert not found.attenuation_fitted
+    assert found.offsets == {"kitchen": 0.0, "media": 4.0}
+    assert str(found.offsets["kitchen"]) == "0.0"
+    # Each device as loud as the two proxies make it between them: -60 and -80 + 4 at 3 m, in the middle.
+    assert found.ref_powers == pytest.approx(dict.fromkeys(("tv", "relay"), -68 + 30 * math.log10(3.0)), abs=0.5)
 
 
 def test_too_few_readings_are_nothing_to_go_on():

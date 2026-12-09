@@ -864,6 +864,7 @@ async def test_known_places_calibrate_the_distances(hass, setup_bermuda_entry, c
     assert set(by_name) == {"Kitchen", "Bedroom", "Lounge"}
     assert by_name["Bedroom"]["then"] - by_name["Kitchen"]["then"] == pytest.approx(6.0, abs=0.3)
     assert all(proxy["now"] == 0.0 for proxy in said["proxies"])
+    assert said["thin"] == []  # every proxy was heard at enough known places
     strengths = {device["name"]: (device["now"], device["then"]) for device in said["devices"]}
     assert set(strengths) == {"TV", "Relay", "Phone", "Old tag"}
     assert strengths["TV"][0] == -50.0  # its own
@@ -900,3 +901,29 @@ async def test_known_places_calibrate_the_distances(hass, setup_bermuda_entry, c
     assert entry.options[CONF_MAP_HEARING] == sorted(proxy["address"] for proxy in said["proxies"])
     assert again.options[CONF_MAP_HEARING] == entry.options[CONF_MAP_HEARING]
     assert again.map_corrected() == {A, B, C}  # and the page no longer says they have no correction
+
+
+async def test_a_proxy_heard_at_too_few_known_places_is_named_and_not_corrected(
+    hass, setup_bermuda_entry, coordinator, plans, home
+):  # noqa: F811
+    entry = setup_bermuda_entry
+    live, _kitchen, _bedroom, _lounge = await _house(hass, entry, home)
+    tv = _device(live, TV, "TV")
+    _device(live, RELAY, "Relay")
+    live.map_place(devices={TV: [8.0, 1.0, "main_floor"], RELAY: [2.0, 2.5, "main_floor"]})
+    for address in (TV, RELAY):
+        for proxy, rssi in ((A, -70.0), (B, -84.0)):
+            live._known_heard[(address, proxy)] = deque([rssi] * 8)
+    # Two known places: each device's strength can be worked out, a proxy's correction cannot.
+    said = live.map_calibration()
+    assert said["thin"] == ["Kitchen", "Bedroom"]
+    assert all(proxy["then"] == proxy["now"] == 0.0 for proxy in said["proxies"])
+    strengths = {device["name"]: device["then"] for device in said["devices"]}
+    assert strengths["TV"] != -55.0
+
+    await live.map_calibrate()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert tv.ref_power == strengths["TV"]
+    # Nothing was measured of how these proxies hear, so the room estimate is not told to rely on them.
+    assert not entry.options.get(CONF_MAP_HEARING)
+    assert not [se for se in entry.subentries.values() if se.subentry_type == SUBENTRY_TYPE_CALIBRATION]
