@@ -71,6 +71,9 @@ if TYPE_CHECKING:
 # is the middle of many squares anyway.
 CELL = 0.75
 MARGIN = 2.0  # meters around the scanned floor that are still weighed (a patio, the sidewalk)
+# What stands beyond that margin (a proxy pinned in a workshop across the yard, a device given a place
+# out there) is still on the grid, with the same margin around it, as long as it is no farther out than this.
+REACH_MOST = 40.0
 MOST_CELLS = 2500  # a floor too large for that many squares gets larger squares
 KEEP_COST = 14.0  # squares this much worse than the best (a thousandth as likely) do not count
 # A proxy on another floor is trusted less (``position.OTHER_FLOOR_SIGMA``) because the ceiling's
@@ -166,16 +169,28 @@ class Shape:
 
 
 def build_shape(
-    plan: ScannedFloor, proxies: Sequence[GridProxy], *, cell: float | None = None, margin: float | None = None
+    plan: ScannedFloor,
+    proxies: Sequence[GridProxy],
+    *,
+    cell: float | None = None,
+    margin: float | None = None,
+    reach: Sequence[tuple[float, float]] = (),
 ) -> Shape:
     """
     Cut a scanned floor into squares and count the walls between every proxy and every square.
+
+    The squares cover the scan and ``margin`` around it, and every place in ``reach`` with the same
+    margin: what was pinned or put down outside the scan (a workshop that was never scanned) is a
+    place a device can be. A place more than ``REACH_MOST`` out is not followed.
 
     This is the slow part (tens of thousands of lines checked against every wall): a second or
     so for a large home. Call it off the event loop, and only when the plan or a proxy's place changed.
     """
     cell, margin = CELL if cell is None else cell, MARGIN if margin is None else margin
     left, top, right, bottom = plan.bounds()
+    for x, y in reach:
+        if left - REACH_MOST <= x <= right + REACH_MOST and top - REACH_MOST <= y <= bottom + REACH_MOST:
+            left, top, right, bottom = min(left, x), min(top, y), max(right, x), max(bottom, y)
     left, top, right, bottom = left - margin, top - margin, right + margin, bottom + margin
     cell = max(cell, math.sqrt((right - left) * (bottom - top) / MOST_CELLS))
     cols, rows = max(math.ceil((right - left) / cell), 1), max(math.ceil((bottom - top) / cell), 1)
@@ -611,7 +626,11 @@ def floor_grids(
             # A proxy on a floor that was not scanned has the walls of this one above or below it.
             there = solid.get(proxy.floor or "") if between else None
             on_grid.append(GridProxy(proxy.key, proxy.x, proxy.y, height * between, between, there))
-        out.shapes[floor] = build_shape(plan, on_grid)
+        # Proxies on this floor's own level, or on no floor at all, and the known places put down on
+        # this floor: the grid reaches each of them, wherever outside the scan it is.
+        out_there = [(proxy.x, proxy.y) for proxy in proxies if not stories(floor, proxy)]
+        out_there += [(one.x, one.y) for one in known if one.floor == floor]
+        out.shapes[floor] = build_shape(plan, on_grid, reach=out_there)
 
     seen, places = [], []
     for one in known:

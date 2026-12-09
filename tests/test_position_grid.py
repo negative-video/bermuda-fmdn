@@ -107,6 +107,41 @@ def test_a_floor_too_large_for_fine_squares_gets_larger_ones(monkeypatch):
     assert build_shape(_floor(), [], cell=2.0, margin=0.0).cols == 4
 
 
+def test_the_squares_reach_what_was_pinned_outside_the_scan():
+    """A workshop across the yard was never scanned: a proxy pinned there is still a place a device can be."""
+    plain = build_shape(_floor(), [])
+    shape = build_shape(_floor(), [], reach=[(4.0, -9.0)])
+    assert shape.y0 == pytest.approx(-9.0 - position_grid.MARGIN)
+    assert (shape.x0, shape.cols) == (plain.x0, plain.cols)
+    assert shape.rows > plain.rows
+    near = shape.cell_at(4.0, -9.0)
+    assert math.hypot(shape.xs[near] - 4.0, shape.ys[near] + 9.0) <= shape.cell
+
+    # A pin dropped a mile off by mistake does not stretch the squares over the whole street.
+    far = build_shape(_floor(), [], reach=[(4.0, -9.0 - position_grid.REACH_MOST)])
+    assert (far.y0, far.rows) == (plain.y0, plain.rows)
+
+
+def test_a_homes_grid_reaches_a_proxy_on_no_floor_and_a_place_put_down_outside():
+    plans, levels = {"down": _floor(), "up": _floor(wall=False)}, {"down": 0, "up": 1}
+    settings = {"height": 2.8, "rate": 3.0, "offsets": {}, "typical": -59.0}
+    inside = floor_grids(plans, levels, [Placed("a", 1.0, 1.0, "down", 0)], [], **settings)
+    workshop = Placed("workshop", 4.0, -9.0, None, None)
+    out = floor_grids(plans, levels, [Placed("a", 1.0, 1.0, "down", 0), workshop], [], **settings)
+    # On no floor: it may be level with either, so both floors' squares reach it.
+    assert out.shapes["down"].y0 < inside.shapes["down"].y0
+    assert out.shapes["up"].y0 < inside.shapes["up"].y0
+
+    # A proxy upstairs does not stretch the squares downstairs, but a known place put down there does.
+    upstairs = Placed("far", 30.0, 3.0, "up", 1)
+    known = [Known(Observation("tv", "a", 12.0, -80.0, 20), 13.0, 3.0, "down")]
+    out = floor_grids(plans, levels, [Placed("a", 1.0, 1.0, "down", 0), upstairs], known, **settings)
+    down, same = out.shapes["down"], inside.shapes["down"]
+    assert down.x0 + down.cols * down.cell < 30.0
+    assert down.x0 + down.cols * down.cell > same.x0 + same.cols * same.cell
+    assert out.shapes["up"].x0 + out.shapes["up"].cols * out.shapes["up"].cell >= 30.0
+
+
 def test_a_proxy_on_another_floor_has_half_of_each_floors_walls_in_the_way():
     upstairs = [(2.0, 0.0, 2.0, 6.0)]  # one wall up there, where there is none down here
     here = solid_walls(_floor())
