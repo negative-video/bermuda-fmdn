@@ -41,6 +41,11 @@ OPENING_KINDS = ("door", "entryway", "window")
 INSIDE_MARGIN = 0.25  # meters from the wall a place is put that is moved into a room
 ON_WALL = 0.05  # meters: an opening this close to a wall's line is in that wall
 SAME_WALL = 0.02  # meters: two stretches of wall whose ends are this close are one stretch drawn twice
+# A scan outlines every room on its own, so the wall between two rooms is in it twice: two stretches
+# side by side, a wall's thickness apart. Closer than this, and running the same way to within
+# about five degrees, they are one wall.
+TWIN_WALL = 0.25  # meters
+TWIN_SLANT = math.sin(math.radians(5.0))
 BESIDE_WALL = 0.3  # meters: a wall this close to a proxy is the one it hangs on, whichever side its pin is
 _WORDS = re.compile(r"[^a-z0-9]+")
 
@@ -208,7 +213,9 @@ def solid_walls(floor: ScannedFloor) -> list[tuple[float, float, float, float]]:
     """
     The stretches of wall a radio signal has to go through: every wall, less its doors and windows.
 
-    Each is ``(x1, y1, x2, y2)``. A wall drawn twice (two rooms each bringing their own) is kept once.
+    Each is ``(x1, y1, x2, y2)``. A wall drawn twice (two rooms each bringing their own) is kept once,
+    whether the two lie on top of each other or side by side (``_beside_none``): a line through
+    the wall between two rooms goes through one wall, as one through an outside wall does.
     """
     solid: list[tuple[float, float, float, float]] = []
     for wall in floor.walls:
@@ -237,9 +244,44 @@ def solid_walls(floor: ScannedFloor) -> list[tuple[float, float, float, float]]:
                     for other in solid
                 )
                 if not twice:
-                    solid.append(stretch)
+                    solid.extend(_beside_none(stretch, solid))
             at = max(at, end)
     return solid
+
+
+def _beside_none(
+    stretch: tuple[float, float, float, float], solid: Sequence[tuple[float, float, float, float]]
+) -> list[tuple[float, float, float, float]]:
+    """
+    The parts of a stretch of wall that do not run alongside a stretch already kept (``solid``).
+
+    Alongside: within TWIN_WALL of it and the same way to within TWIN_SLANT. What is left of the
+    second of two such walls is where the first has an opening that the second does not: that
+    stays closed, and a doorway both have stays open.
+    """
+    x1, y1, x2, y2 = stretch
+    length = math.hypot(x2 - x1, y2 - y1)
+    ux, uy = (x2 - x1) / length, (y2 - y1) / length
+    covered = []
+    for ox1, oy1, ox2, oy2 in solid:
+        if abs(ux * (oy2 - oy1) - uy * (ox2 - ox1)) > TWIN_SLANT * math.hypot(ox2 - ox1, oy2 - oy1):
+            continue
+        # Where the other stretch's ends are along this one, and how far to the side of it.
+        (a1, d1), (a2, d2) = sorted(
+            ((x - x1) * ux + (y - y1) * uy, (x - x1) * uy - (y - y1) * ux) for x, y in ((ox1, oy1), (ox2, oy2))
+        )
+        start, end = max(a1, 0.0), min(a2, length)
+        if end - start <= SAME_WALL:
+            continue  # end to end, or nowhere near
+        aside = max(abs(d1 + (d2 - d1) * (at - a1) / (a2 - a1)) for at in (start, end))
+        if aside < TWIN_WALL:
+            covered.append((start, end))
+    left, at = [], 0.0
+    for start, end in [*sorted(covered), (length, length)]:
+        if start - at > SAME_WALL:
+            left.append((x1 + at * ux, y1 + at * uy, x1 + start * ux, y1 + start * uy))
+        at = max(at, end)
+    return left
 
 
 def walls_between(

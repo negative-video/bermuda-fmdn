@@ -10,6 +10,7 @@ import pytest
 from custom_components.bermuda import map_walls
 from custom_components.bermuda.map_walls import (
     BESIDE_WALL,
+    TWIN_WALL,
     Opening,
     ScannedFloor,
     Wall,
@@ -297,3 +298,52 @@ def test_a_signal_goes_through_walls_and_not_through_their_doors():
     on_the_wall = (4.0 + BESIDE_WALL / 2, 4.0)
     assert walls_between(solid, on_the_wall, (1.0, 4.0)) == 0
     assert walls_between(solid, (4.0 + 2 * BESIDE_WALL, 4.0), (1.0, 4.0)) == 1
+
+
+def twin_floor() -> ScannedFloor:
+    """Two rooms side by side, each outlined on its own: the wall between them is there twice, 10 cm apart."""
+    kitchen = [Wall(0.0, 0.0, 4.0, 0.0, 0.1), Wall(4.0, 0.0, 4.0, 6.0, 0.1), Wall(4.0, 6.0, 0.0, 6.0, 0.1)]
+    lounge = [Wall(4.1, 6.0, 4.1, 0.0, 0.1), Wall(4.1, 0.0, 8.0, 0.0, 0.1), Wall(8.0, 0.0, 8.0, 6.0, 0.1)]
+    return ScannedFloor(
+        "Ground",
+        (),
+        (*kitchen, *lounge, Wall(0.0, 6.0, 0.0, 0.0, 0.1), Wall(8.0, 6.0, 4.1, 6.0, 0.1)),
+        (
+            Opening("door", 4.0, 1.0, 4.0, 2.0),  # the doorway between them, seen from the kitchen...
+            Opening("door", 4.1, 2.0, 4.1, 1.0),  # ...and from the lounge
+            Opening("entryway", 4.0, 4.0, 4.0, 5.0),  # drawn in the kitchen's wall only: the lounge's closes it
+        ),
+    )
+
+
+def test_a_wall_between_two_rooms_drawn_from_each_side_is_one_wall():
+    solid = solid_walls(twin_floor())
+    between = [stretch for stretch in solid if stretch[0] in (4.0, 4.1) and stretch[2] in (4.0, 4.1)]
+    assert between == [
+        pytest.approx((4.0, 0.0, 4.0, 1.0)),
+        pytest.approx((4.0, 2.0, 4.0, 4.0)),
+        pytest.approx((4.0, 5.0, 4.0, 6.0)),
+        pytest.approx((4.1, 5.0, 4.1, 4.0)),  # what the lounge's wall adds: where the kitchen's is open and it is not
+    ]
+    assert len(solid) == len(between) + 6  # the outside walls and the two rooms' own are all still there
+    kitchen = (1.0, 3.0)
+    assert walls_between(solid, kitchen, (7.0, 3.0)) == 1  # one wall between the rooms, not two
+    assert walls_between(solid, kitchen, (7.0, 0.2)) == 0  # the doorway both rooms have is a gap
+    assert walls_between(solid, kitchen, (7.0, 5.8)) == 1  # an opening only one of them has is not
+    assert walls_between(solid, kitchen, (9.0, 3.0)) == 2  # and an outside wall counts as much as the one between
+    assert walls_between(solid, kitchen, (-1.0, 3.0)) == 1
+
+    def count(*walls: Wall) -> int:
+        return len(solid_walls(ScannedFloor("Ground", (), walls, ())))
+
+    first = Wall(0.0, 0.0, 6.0, 0.0, 0.1)
+    # Side by side is: closer than TWIN_WALL, the same way to within a few degrees, and alongside for some length.
+    assert count(first, Wall(0.0, TWIN_WALL - 0.01, 6.0, TWIN_WALL - 0.01, 0.1)) == 1
+    assert count(first, Wall(0.0, TWIN_WALL + 0.01, 6.0, TWIN_WALL + 0.01, 0.1)) == 2
+    assert count(first, Wall(1.0, 0.05, 2.0, 0.05 + math.tan(math.radians(3.0)), 0.1)) == 1
+    assert count(first, Wall(1.0, 0.05, 2.0, 0.05 + math.tan(math.radians(8.0)), 0.1)) == 2
+    assert count(first, Wall(6.0, 0.1, 9.0, 0.1, 0.1)) == 2  # it goes on where the first ends
+    assert count(first, Wall(3.0, 0.0, 3.0, 4.0, 0.1)) == 2  # a wall that meets it
+    # A second wall that runs on past the first keeps the part beyond it.
+    longer = solid_walls(ScannedFloor("Ground", (), (first, Wall(8.0, 0.1, 2.0, 0.1, 0.1)), ()))
+    assert longer == [pytest.approx((0.0, 0.0, 6.0, 0.0)), pytest.approx((8.0, 0.1, 6.0, 0.1))]

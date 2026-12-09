@@ -18,6 +18,7 @@ from custom_components.bermuda.position import (
     Silent,
     solve_position,
 )
+from tests.test_map_walls import twin_floor
 from custom_components.bermuda.position_grid import (
     CELL,
     FLOOR_KNOWN_SIGMA,
@@ -94,6 +95,14 @@ def test_a_floor_is_cut_into_squares_with_the_walls_to_each_counted():
         assert shape.walls[key] == [
             float(walls_between(solid, place, there)) for there in zip(shape.xs, shape.ys, strict=True)
         ]
+    # ...also where the wall between two rooms is drawn twice, once from each side.
+    twin = build_shape(twin_floor(), [GridProxy(key, x, y) for key, (x, y) in PROXIES.items()])
+    for key, place in PROXIES.items():
+        assert twin.walls[key] == [
+            float(walls_between(solid_walls(twin_floor()), place, there))
+            for there in zip(twin.xs, twin.ys, strict=True)
+        ]
+    assert twin.walls["a"][twin.cell_at(*WALLED)] == 1.0  # one wall, not two
     assert shape.walls["a"][square] == 1.0  # through the wall between the rooms
     assert shape.walls["a"][shape.cell_at(*BY_DOOR)] == 0.0  # through its door
     assert shape.walls["d"][square] == 0.0
