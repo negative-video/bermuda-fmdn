@@ -7,27 +7,27 @@ that catches a fifth of its adverts still hears it every second or so. A Google 
 advertises once every two seconds: the same proxy then hears it about once every ten seconds,
 and its readings arrive too sparsely to place it.
 
-So this keeps, for each tracked device and proxy, when the proxy heard it lately, and works out:
+So this keeps, for each tracked device and proxy, when the proxy heard it lately, and works out
+only what the hearings themselves show:
 
-* how often the device advertises (``every``): the shortest gap between two hearings at any
-  proxy. Two hearings in a row are one advert apart; a missed advert only ever makes a gap longer.
-  Never shorter than the update cycle, which is as often as Bermuda looks.
-* what **share** of the device's adverts a proxy hears: the advert interval against the proxy's
-  average gap. Gaps of a minute or more are left out: the device was away or out of range, which
-  says nothing about the proxy.
-* how a **proxy** does overall: its middle share over the devices that are loud at it and
-  advertise slowly. Loud, so that a low share is not just a weak signal; slow, because a device
-  that advertises many times a cycle is heard every cycle by any proxy and shows nothing.
+* the **gap**: the average time between one hearing and the next. Gaps of a minute or more are
+  left out: the device was away or out of range, which says nothing about the proxy.
+* how a **proxy** does **against the best**: for each device that is loud at it, the shortest gap
+  any proxy has of that device over its own gap; the proxy's figure is the middle one. 1 means it
+  hears such devices as often as whichever proxy hears each of them most often, 0.3 a third as
+  often. Loud, so that a low figure is not just a weak signal. A device only one proxy hears
+  shows nothing and is left out.
 
-The same numbers say what a proxy's silence is worth (:meth:`ReceptionLog.chance_heard`): a
-proxy that hears a tenth of a tag's adverts may well have missed all of them for half a minute.
+What is not worked out: how often a device really advertises, and so what share of its adverts
+a proxy hears. 0.6.8 did both, taking the shortest gap between two hearings as the advert
+interval, and neither held up. The shortest gap is not the interval (a device may send two
+different adverts close together, and Bermuda looks only once a cycle): for one thermometer it
+read 1.7 s, then 1.1 s. And proxies on one Wi-Fi access point were seen to hear the same adverts
+of a device and miss the same ones (2026-12-08, four proxies), which a share cannot tell from a
+proxy that listens too little. Comparing proxies with each other needs neither.
 
-What these numbers are not. ``every`` is rough: it is read off the shortest gaps at the
-resolution of the update cycle, and one lucky pair of hearings moves it and every share with
-it; the average gap is the measurement, the share an estimate from it. And a low share does not
-show that the proxy is at fault. Proxies on the same Wi-Fi access point were seen to hear the
-same adverts of a device and miss the same ones (2026-12-08, four proxies, one thermometer),
-which each proxy's share on its own cannot tell from a proxy that listens too little.
+The gaps also say what a proxy's silence is worth (:meth:`ReceptionLog.chance_heard`): a proxy
+that would hear a tag every ten seconds may well have missed it for a quarter of a minute.
 
 Pure maths: nothing here touches Home Assistant.
 """
@@ -35,7 +35,7 @@ Pure maths: nothing here touches Home Assistant.
 from __future__ import annotations
 
 import math
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from itertools import pairwise
 from statistics import fmean, median
@@ -43,13 +43,10 @@ from typing import Any
 
 WINDOW = 900.0  # seconds of hearings kept
 KEEP = 400  # hearings kept per device and proxy (a phone is heard once a cycle: about 7 minutes' worth)
-CYCLE = 1.05  # seconds between Bermuda's looks: a device is never seen to advertise faster than this
 LONG_GAP = 60.0  # a gap this long means the device was away or out of range, not that adverts were missed
-MIN_GAPS = 5  # gaps needed before a share is worked out
-STRONG_DBM = -80.0  # a device at least this loud at a proxy should be heard nearly every time
-SLOW_SECONDS = 1.5  # only devices advertising slower than this show how much of the time a proxy listens
-PART_TIME = 0.5  # a proxy hearing less than this share of loud, slow devices is listening only part of the time
-SUMMARY_EVERY = 30.0  # seconds a worked-out summary is reused for: the shares change slowly, the fixes ask often
+MIN_GAPS = 5  # gaps needed before an average gap is trusted
+STRONG_DBM = -80.0  # a device at least this loud at a proxy should be heard about as often as anywhere
+SUMMARY_EVERY = 30.0  # seconds a worked-out summary is reused for: the gaps change slowly, the fixes ask often
 
 
 @dataclass
@@ -73,31 +70,26 @@ class Link:
 class Summary:
     """What the hearings add up to at one moment (see the module's notes for what each means)."""
 
-    every: dict[str, float] = field(default_factory=dict)  # device -> seconds between its adverts
-    share: dict[tuple[str, str], float] = field(default_factory=dict)  # (device, proxy) -> share of adverts heard
-    best: dict[str, float] = field(default_factory=dict)  # device -> the largest share any proxy has of it
-    proxy: dict[str, tuple[float, int]] = field(default_factory=dict)  # proxy -> (its share, devices it rests on)
+    gap: dict[tuple[str, str], float] = field(default_factory=dict)  # (device, proxy) -> seconds between hearings
+    best: dict[str, float] = field(default_factory=dict)  # device -> the shortest such gap at any proxy
+    proxy: dict[str, tuple[float, int]] = field(default_factory=dict)  # proxy -> (against the best, devices behind it)
 
 
 @dataclass
 class ReceptionLog:
-    """When each proxy heard each tracked device lately, and what that says about the proxies."""
+    """When each proxy heard each tracked device lately, and how the proxies compare."""
 
     links: dict[tuple[str, str], Link] = field(default_factory=dict)  # (device, proxy) -> hearings
     # device -> [when its present stay began, when any proxy last heard it]: a stay ends with LONG_GAP unheard
     around: dict[str, list[float]] = field(default_factory=dict)
-    at_most: dict[str, float] = field(default_factory=dict)  # device -> its advert interval is no longer than this
     _kept: tuple[float, Summary] | None = None  # the summary last worked out for chance_heard, and when
 
-    def note(self, device: str, proxy: str, stamp: float, level: float | None, at_most: float | None = None) -> None:
+    def note(self, device: str, proxy: str, stamp: float, level: float | None) -> None:
         """
         Take in a proxy's latest hearing of a device (``stamp`` in monotonic seconds).
 
-        The same hearing may be noted every cycle; only a newer one counts. ``at_most`` is for a
-        kind of device whose advert interval is known not to be longer than that (a Find Hub tag: 2 s).
+        The same hearing may be noted every cycle; only a newer one counts.
         """
-        if at_most is not None:
-            self.at_most[device] = at_most
         link = self.links.setdefault((device, proxy), Link())
         if link.stamps and stamp <= link.stamps[-1]:
             return
@@ -118,47 +110,38 @@ class ReceptionLog:
             if not link.stamps or (devices is not None and key[0] not in devices):
                 del self.links[key]
         heard = {device for device, _proxy in self.links}
-        for store in (self.around, self.at_most):
-            for device in list(store):
-                if device not in heard:
-                    del store[device]
+        for device in list(self.around):
+            if device not in heard:
+                del self.around[device]
         self._kept = None
 
     def summary(self) -> Summary:
         """Work everything out from the hearings as they stand."""
         out = Summary()
-        gaps = {key: link.gaps() for key, link in self.links.items()}
-        for (device, _proxy), some in gaps.items():
-            if some:
-                out.every[device] = min(out.every.get(device, math.inf), *some)
-        for device, shortest in out.every.items():
-            out.every[device] = max(min(shortest, self.at_most.get(device, math.inf)), CYCLE)
-        by_proxy: dict[str, list[float]] = {}
-        for (device, proxy), some in gaps.items():
-            by_proxy.setdefault(proxy, [])
-            if len(some) < MIN_GAPS:
-                continue
-            share = out.share[(device, proxy)] = min(out.every[device] / fmean(some), 1.0)
-            out.best[device] = max(out.best.get(device, 0.0), share)
+        for key, link in self.links.items():
+            gaps = link.gaps()
+            if len(gaps) >= MIN_GAPS:
+                out.gap[key] = fmean(gaps)
+        for (device, _proxy), gap in out.gap.items():
+            out.best[device] = min(out.best.get(device, math.inf), gap)
+        heard_by = Counter(device for device, _proxy in out.gap)
+        against: dict[str, list[float]] = {}
+        for (device, proxy), gap in out.gap.items():
             level = self.links[(device, proxy)].level()
-            if out.every[device] >= SLOW_SECONDS and level is not None and level >= STRONG_DBM:
-                by_proxy[proxy].append(share)
-        out.proxy = {proxy: (median(shares), len(shares)) for proxy, shares in by_proxy.items() if shares}
+            if heard_by[device] > 1 and level is not None and level >= STRONG_DBM:
+                against.setdefault(proxy, []).append(out.best[device] / gap)
+        out.proxy = {proxy: (median(some), len(some)) for proxy, some in against.items()}
         return out
 
-    def every(self, device: str) -> float | None:
-        """Seconds between the device's adverts, as near as the hearings show (None = not heard twice in a row yet)."""
-        return self.summary().every.get(device)
+    def gap(self, device: str, proxy: str) -> float | None:
+        """The average seconds between this proxy's hearings of the device (None = too few to say)."""
+        return self.summary().gap.get((device, proxy))
 
-    def share(self, device: str, proxy: str) -> float | None:
-        """The share of the device's adverts this proxy hears while the device is around (None = too little to say)."""
-        return self.summary().share.get((device, proxy))
-
-    def proxy_share(self, proxy: str) -> tuple[float | None, int]:
+    def against_best(self, proxy: str) -> tuple[float | None, int]:
         """
-        How much of the time the proxy listens: its middle share over loud, slowly advertising devices.
+        How often the proxy hears devices that are loud at it, against the proxy that hears each most often.
 
-        Returns (share, how many devices it rests on); the share is None when there are none.
+        Returns (1 for as often, less for less often, None when nothing shows it; how many devices it rests on).
         """
         return self.summary().proxy.get(proxy, (None, 0))
 
@@ -167,31 +150,31 @@ class ReceptionLog:
         How likely the proxy would have heard the device by now if the device were well within its reach.
 
         It rests on how long the proxy has heard nothing of the device during the device's present
-        stay, how often the device advertises, and the share of adverts the proxy usually catches
-        (failing that, the best share any proxy has of this device). Nothing known yet means no
-        opinion: 0. The shares are worked out afresh every SUMMARY_EVERY seconds, not every time.
+        stay, how often the proxy that hears the device most often hears it, and how this proxy does
+        against the best in general (as well, if nothing shows otherwise). No proxy with enough
+        hearings of the device yet means no opinion: 0. The gaps are worked out afresh every
+        SUMMARY_EVERY seconds, not every time.
         """
         if self._kept is None or not 0.0 <= now - self._kept[0] < SUMMARY_EVERY:
             self._kept = (now, self.summary())
         known = self._kept[1]
-        every, stay = known.every.get(device), self.around.get(device)
-        share = known.proxy[proxy][0] if proxy in known.proxy else known.best.get(device)
-        if every is None or share is None or stay is None:
+        best, stay = known.best.get(device), self.around.get(device)
+        if best is None or stay is None:
             return 0.0
+        against = known.proxy[proxy][0] if proxy in known.proxy else 1.0
         link = self.links.get((device, proxy))
         quiet = now - max(stay[0], link.stamps[-1] if link is not None and link.stamps else -math.inf)
         if quiet <= 0:
             return 0.0
-        return 1.0 - math.exp(-quiet * share / every)
+        return 1.0 - math.exp(-quiet * against / best)
 
     def report(self, now: float) -> dict[str, dict[str, Any]]:
         """
-        Everything worked out, by address: ``{"proxies": {proxy: {...}}, "devices": {device: {...}}}``.
+        Everything worked out, by address: ``{"proxies": {proxy: {...}}, "devices": {device: {proxy: {...}}}}``.
 
-        A proxy's entry: ``share`` (None when nothing shows it), ``devices`` (how many it rests on),
-        ``part_time`` (it hears under PART_TIME of them). A device's entry: ``every`` and, per proxy,
-        ``heard`` (hearings kept), ``gap`` (average seconds between them), ``share``, ``level`` (dBm)
-        and ``quiet`` (seconds since the last one).
+        A proxy's entry: ``against_best`` (None when nothing shows it) and ``devices`` (how many it
+        rests on). A device's entry, per proxy: ``heard`` (hearings kept, never more than KEEP),
+        ``gap`` (average seconds between them), ``level`` (dBm) and ``quiet`` (seconds since the last one).
         """
         known = self.summary()
         proxies: dict[str, dict[str, Any]] = {}
@@ -199,20 +182,12 @@ class ReceptionLog:
         for device, proxy in sorted(self.links):
             link = self.links[(device, proxy)]
             gaps, level = link.gaps(), link.level()
-            share = known.share.get((device, proxy))
-            every = known.every.get(device)
-            entry = devices.setdefault(device, {"every": round(every, 1) if every is not None else None, "proxies": {}})
-            entry["proxies"][proxy] = {
+            devices.setdefault(device, {})[proxy] = {
                 "heard": len(link.stamps),
                 "gap": round(fmean(gaps), 1) if gaps else None,
-                "share": round(share, 2) if share is not None else None,
                 "level": round(level) if level is not None else None,
                 "quiet": round(now - link.stamps[-1], 1),
             }
-            overall, count = known.proxy.get(proxy, (None, 0))
-            proxies[proxy] = {
-                "share": round(overall, 2) if overall is not None else None,
-                "devices": count,
-                "part_time": overall is not None and overall < PART_TIME,
-            }
+            against, count = known.proxy.get(proxy, (None, 0))
+            proxies[proxy] = {"against_best": round(against, 2) if against is not None else None, "devices": count}
         return {"proxies": proxies, "devices": devices}

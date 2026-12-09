@@ -388,7 +388,8 @@ device and settled which side it is on, it is kept there while it moves.
 probably not near it. With two proxies in a row that hear a tag and a third off to one side that does not, the tag
 is on the other side, and Bermuda now places it there. It is weak evidence and treated as such: it counts for less
 than any real reading, for nothing when the readings disagree among themselves, and only as far as the proxy can be
-expected to have heard the device by now (see `bermuda.reception` below; that expectation is an estimate). A proxy on another floor, or one that
+expected to have heard the device by now, going by how often the proxies that do hear it hear it (see
+`bermuda.reception` below). A proxy on another floor, or one that
 has gone quiet altogether, is left out. It mostly helps quiet tags; a phone is loud enough to be heard from
 anywhere in most homes, so a proxy not hearing it says little about where it is. The `silent` number for a device
 in the `bermuda.map` response is how many such proxies were taken into account.
@@ -401,15 +402,15 @@ device and each proxy, how many times the proxy heard it over the last quarter o
 time between hearings (`gap`, in seconds). The gap is the number to go by: set it against how often the device is
 known to advertise.
 
-The action also gives a `share` of adverts heard and says of each proxy `all the time` or `part of the time`. Take
-both as a hint, not a finding:
+The action also sets each proxy `against_best`: for the devices that are loud at it, how often it hears them
+compared with whichever proxy hears each of them most often. 1 is as often, 0.3 a third as often, and `devices` is
+how many devices the figure rests on. A proxy well below the others is the one to look at; proxies that all sit
+near 1 are doing as well as each other, whatever the gap.
 
-- They rest on Bermuda's own estimate of how often the device advertises (`every`), which is the shortest time
-  it has seen between two hearings. Bermuda looks about once a second, and one lucky pair of hearings moves the
-  estimate, and every share with it.
-- They cannot tell a proxy that misses adverts from a device that is heard about as often as it can be. Proxies on
-  the same Wi-Fi access point tend to hear the same adverts and miss the same ones, so several proxies agreeing
-  on a long gap does not show that each of them is at fault.
+It does not say what share of a device's adverts a proxy hears, or whether a proxy "listens all the time". 0.6.8
+did, and the figures did not hold up: Bermuda cannot see how often a device really advertises (the shortest time
+between two hearings is not it), and proxies on the same Wi-Fi access point tend to hear the same adverts and miss
+the same ones, so several proxies agreeing on a long gap does not show that each of them is at fault.
 
 What can be done about a long gap is limited. ESPHome 2026.8 and later already scan for the whole of each scan
 interval on a Wi-Fi proxy (`window` defaults to `interval`), so there is no window left to widen; a proxy still on
@@ -557,7 +558,7 @@ Every setting that matters can be driven without the menus, so automations, Assi
 | Action | What it does |
 |---|---|
 | `bermuda.map` | The map as data: proxies, device positions with error radius, measured distances. |
-| `bermuda.reception` | How often each proxy hears each tracked device: hearings, the time between them, signal. |
+| `bermuda.reception` | How often each proxy hears each tracked device, and how the proxies compare with each other. |
 | `bermuda.pin_proxy` · `unpin_proxy` · `flip_map` · `reset_map` | Fit [the map](#the-map) to your home, or measure it afresh. |
 | `bermuda.set_map_background` | Draw the map on your floor plan image, or remove it. With `floor`, the image is for that floor's own map. |
 | `bermuda.set_map_walls` | Draw each floor's map on a [scanned floor plan](#a-scanned-floor-plan) (an FML export), or remove it. |

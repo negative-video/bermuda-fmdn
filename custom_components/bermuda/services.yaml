@@ -244,11 +244,10 @@ reception:
   name: Reception
   description: >-
     Returns how often each proxy hears each tracked device over the last quarter of an hour:
-    how many times it heard it, the average time between hearings and how strongly. It also
-    estimates how often the device advertises and the share of those adverts each proxy heard,
-    and says of each proxy whether it seems to listen all the time or only part of the time.
-    Take those as a hint: the device's own rate is only estimated, and proxies on the same
-    Wi-Fi tend to miss the same adverts.
+    how many times it heard it (400 at most are kept), the average time between hearings, how
+    strongly, and how long ago last. For each proxy it also says how it does against the best:
+    how often it hears the devices that are loud at it, compared with whichever proxy hears
+    each of them most often (1 is as often).
 
 pin_proxy:
   name: Pin a proxy on the map

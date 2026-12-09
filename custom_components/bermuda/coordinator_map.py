@@ -29,7 +29,7 @@ says otherwise.
 **Proxies that hear nothing.** A placed proxy that is listening and does not hear a device also
 says where it is not (``_map_silent``, see ``position.Silent``). How much that is worth rests on
 how often each proxy hears each tracked device (``reception``), which the ``reception`` action
-also reports, as a hint at a proxy that listens only part of the time.
+also reports, with how each proxy does against the best of them.
 
 Nothing here changes a device's Area: the room logic stays in charge of rooms, and the map is an
 extra. Until the proxies have heard enough to be placed (or been pinned), devices simply have
@@ -64,7 +64,6 @@ from .const import (
     CONF_RSSI_OFFSETS,
     DEFAULT_MAP_FLOOR_HEIGHT,
     DOMAIN,
-    METADEVICE_FMDN_DEVICE,
 )
 from .coordinator_map_known import BermudaMapKnownMixin
 from .map_background import Background, BackgroundError, background_setting, load_background
@@ -107,7 +106,6 @@ FLOOR_DBM = -95.0  # that weakest signal, until a proxy has reported enough to s
 FLOOR_MIN_ADVERTS = 10  # devices a proxy must be hearing before its own weakest signal is believed
 FLOOR_LOWEST, FLOOR_HIGHEST = -100.0, -85.0  # dBm: what a proxy's weakest signal may come out as
 REACH_MIN, REACH_MAX = 1.0, 40.0  # metres: what a proxy's reach for a device may come out as
-FIND_HUB_EVERY = 2.0  # seconds: a Google Find Hub tag advertises at least this often
 RECEPTION_TRIM_EVERY = 60.0  # seconds between clearing old hearings out of the reception log
 
 
@@ -660,10 +658,9 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             if not device.create_sensor or device.is_scanner:
                 continue
             tracked.add(device.address)
-            at_most = FIND_HUB_EVERY if METADEVICE_FMDN_DEVICE in device.metadevice_type else None
             for advert in device.adverts.values():
                 if advert.scanner_address in proxies and advert.stamp:
-                    self.reception.note(device.address, advert.scanner_address, advert.stamp, advert.rssi, at_most)
+                    self.reception.note(device.address, advert.scanner_address, advert.stamp, advert.rssi)
         if now >= self._reception_trim_next:
             self._reception_trim_next = now + RECEPTION_TRIM_EVERY
             self.reception.trim(now, tracked)
@@ -967,9 +964,6 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             "proxies_pinned": len(self.map_pins()),
             "pairs_measured": len(self.map_pairs.samples),
             "devices_located": len(self.map_fixes),
-            "proxies_listening_part_time": sum(
-                1 for proxy in self.reception.report(0.0)["proxies"].values() if proxy["part_time"]
-            ),
             "background": self.map_background is not None,
             "background_problem": self.map_background_problem,
             "floors": len(self.map_floors()),
@@ -998,10 +992,10 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         """
         How often each proxy hears each tracked device, for the ``reception`` action.
 
-        ``proxies``: for each, the share of adverts it hears from devices that are loud at it and
-        advertise slowly (``share``, with how many such ``devices`` it rests on) and what that
-        says (``listening``). ``devices``: for each, how often it advertises (``every``, seconds)
-        and what each proxy made of it over the last quarter of an hour.
+        ``proxies``: for each, how often it hears the devices that are loud at it, against the
+        proxy that hears each of them most often (``against_best``: 1 is as often; with how many
+        such ``devices`` it rests on). ``devices``: for each, what each proxy made of it over the
+        last quarter of an hour. Only what was measured: see ``reception`` for what is left out.
         """
         report = self.reception.report(monotonic_time_coarse())
 
@@ -1009,28 +1003,17 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             device = self.devices.get(address)
             return {"address": address, "name": device.name if device is not None else address}
 
-        proxies = []
-        for scanner in self._scanners:
-            # A proxy that hears no tracked device at all is listed too, with nothing to say about it.
-            entry = report["proxies"].get(scanner.address, {"share": None, "devices": 0, "part_time": False})
-            listening = None
-            if entry["share"] is not None:
-                listening = "part of the time" if entry["part_time"] else "all the time"
-            proxies.append(
-                {
-                    **named(scanner.address),
-                    "area": scanner.area_name,
-                    "share": entry["share"],
-                    "devices": entry["devices"],
-                    "listening": listening,
-                }
-            )
+        # A proxy that hears no tracked device at all is listed too, with nothing to say about it.
+        nothing = {"against_best": None, "devices": 0}
+        proxies = [
+            {**named(scanner.address), "area": scanner.area_name, **report["proxies"].get(scanner.address, nothing)}
+            for scanner in self._scanners
+        ]
         devices = [
             {
                 **named(address),
-                "every": entry["every"],
                 "proxies": sorted(
-                    ({**named(proxy), **heard} for proxy, heard in entry["proxies"].items()),
+                    ({**named(proxy), **heard} for proxy, heard in entry.items()),
                     key=lambda one: one["name"],
                 ),
             }

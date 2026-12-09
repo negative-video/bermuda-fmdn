@@ -9,6 +9,26 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.6.10] (2026-12-08)
+
+### Changed
+
+- **`bermuda.reception` now reports only what it measures.** Gone are `every` (how often a device advertises),
+  each proxy's `share` of a device's adverts, and the `listening` verdict (`all the time` / `part of the time`),
+  along with the count of such proxies in the diagnostics download. They rested on taking the shortest time
+  between two hearings as the device's advert interval, which it is not: for one thermometer it read 1.7 s and
+  then 1.1 s, and every share moved with it. What stays is what was measured for each device and proxy: `heard`,
+  `gap`, `level`, `quiet`. New is `against_best` for each proxy: how often it hears the devices that are loud at
+  it, compared with whichever proxy hears each of them most often (1 is as often, 0.3 a third as often). That
+  needs no guess at the device's own rate, and it is what shows a proxy that really does hear less than the rest.
+  If you read `share`, `every` or `listening` from the action's response, use `gap` and `against_best` instead.
+
+### Fixed
+
+- **How much a silent proxy counts no longer jumps about.** It was weighed by those same shares, so it changed
+  several-fold whenever the guess at a device's advert interval moved. It now goes by how often the proxy that
+  hears the device most often hears it, and by how the silent proxy does against the best.
+
 ## [0.6.9] (2026-12-08)
 
 ### Fixed
@@ -20,7 +40,7 @@ which the fork was taken from.
   `share` and the `all the time` / `part of the time` verdict are a hint: they rest on a rough estimate of how
   often the device advertises, and proxies on the same Wi-Fi access point miss the same adverts, which the
   verdict cannot tell from a proxy at fault. The action's own description says the same. Nothing in how
-  positions are worked out has changed.
+  positions are worked out has changed. (0.6.10 then removed those figures.)
 
 ## [0.6.8] (2026-12-08)
 

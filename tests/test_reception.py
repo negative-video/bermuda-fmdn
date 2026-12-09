@@ -7,7 +7,6 @@ import math
 import pytest
 
 from custom_components.bermuda.reception import (
-    CYCLE,
     KEEP,
     LONG_GAP,
     MIN_GAPS,
@@ -29,83 +28,81 @@ def _heard(log: ReceptionLog, device: str, proxy: str, every: float, until: floa
 
 
 def _log() -> ReceptionLog:
-    """A tag advertising every 2 s: one proxy hears all of it, one a tenth, one all of it but faintly."""
+    """A tag heard every 2 s by one proxy, every 20 s by another, and every 2 s but faintly by a third."""
     log = ReceptionLog()
     _heard(log, TAG, FULL, 2.0, 600.0)
     _heard(log, TAG, TENTH, 20.0, 600.0)
     _heard(log, TAG, FAR, 2.0, 600.0, level=-92.0)
-    _heard(log, PHONE, TENTH, CYCLE, 300.0)  # a phone: heard every cycle by any proxy
+    _heard(log, PHONE, TENTH, 1.05, 300.0)  # a phone only this proxy hears
     return log
 
 
-def test_how_often_a_device_advertises_and_the_share_each_proxy_hears():
+def test_the_gap_between_one_hearing_and_the_next():
     log = _log()
-    assert log.every(TAG) == 2.0
-    assert log.share(TAG, FULL) == pytest.approx(1.0)
-    assert log.share(TAG, TENTH) == pytest.approx(0.1)
+    assert log.gap(TAG, FULL) == pytest.approx(2.0)
+    assert log.gap(TAG, TENTH) == pytest.approx(20.0)
     assert log.links[(TAG, FAR)].level() == -92.0
-    # Never faster than Bermuda looks.
-    assert log.every(PHONE) == pytest.approx(CYCLE)
-    assert log.share(PHONE, TENTH) == pytest.approx(1.0)
     # Nothing known: a device not heard, a proxy that never heard it, too few hearings.
-    assert log.every("nobody") is None
-    assert log.share("nobody", FULL) is None
-    assert log.share(TAG, "elsewhere") is None
+    assert log.gap("nobody", FULL) is None
+    assert log.gap(TAG, "elsewhere") is None
     few = ReceptionLog()
     _heard(few, TAG, FULL, 2.0, 2.0 * (MIN_GAPS - 1))
-    assert few.every(TAG) == 2.0
-    assert few.share(TAG, FULL) is None
-
-
-def test_a_known_kind_of_device_is_not_taken_to_advertise_slower_than_it_does():
-    log = ReceptionLog()
-    for step in range(20):  # only ever heard every 6 s or more
-        log.note(TAG, TENTH, 6.0 * step, -60.0, at_most=2.0)
-    assert log.every(TAG) == 2.0
-    assert log.share(TAG, TENTH) == pytest.approx(1 / 3)
+    assert few.gap(TAG, FULL) is None
 
 
 def test_time_away_is_not_counted_against_a_proxy():
     log = ReceptionLog()
     _heard(log, TAG, FULL, 2.0, 100.0)
     _heard(log, TAG, FULL, 2.0, 300.0, start=100.0 + LONG_GAP + 30.0)  # out for a walk in between
-    assert log.share(TAG, FULL) == pytest.approx(1.0)
+    assert log.gap(TAG, FULL) == pytest.approx(2.0)
 
 
-def test_a_proxy_is_judged_on_loud_slow_devices_only():
+def test_a_proxy_is_set_against_the_best_on_devices_that_are_loud_at_it():
     log = _log()
-    assert log.proxy_share(FULL) == (pytest.approx(1.0), 1)
-    assert log.proxy_share(TENTH) == (pytest.approx(0.1), 1)  # the phone it hears every cycle does not count
-    assert log.proxy_share(FAR) == (None, 0)  # only hears the tag faintly: a low share would mean nothing
-    assert log.proxy_share("elsewhere") == (None, 0)
+    assert log.against_best(FULL) == (pytest.approx(1.0), 1)
+    assert log.against_best(TENTH) == (pytest.approx(0.1), 1)  # the phone only it hears shows nothing
+    assert log.against_best(FAR) == (None, 0)  # only hears the tag faintly: hearing it less would mean nothing
+    assert log.against_best("elsewhere") == (None, 0)
     report = log.report(600.0)
-    assert report["proxies"][FULL] == {"share": 1.0, "devices": 1, "part_time": False}
-    assert report["proxies"][TENTH] == {"share": 0.1, "devices": 1, "part_time": True}
-    assert report["proxies"][FAR] == {"share": None, "devices": 0, "part_time": False}
-    assert report["devices"][TAG]["every"] == 2.0
-    assert report["devices"][TAG]["proxies"][TENTH] == {
-        "heard": 31,
-        "gap": 20.0,
-        "share": 0.1,
-        "level": -60,
-        "quiet": 0.0,
+    assert report["proxies"] == {
+        FULL: {"against_best": 1.0, "devices": 1},
+        TENTH: {"against_best": 0.1, "devices": 1},
+        FAR: {"against_best": None, "devices": 0},
     }
+    assert report["devices"][TAG][TENTH] == {"heard": 31, "gap": 20.0, "level": -60, "quiet": 0.0}
+    # How often the device itself advertises is not guessed at: nothing but what was measured.
+    assert set(report["devices"][PHONE][TENTH]) == {"heard", "gap", "level", "quiet"}
     # A device heard once: listed, with nothing worked out.
     log.note("new", FULL, 600.0, None)
-    assert log.report(601.0)["devices"]["new"] == {
-        "every": None,
-        "proxies": {FULL: {"heard": 1, "gap": None, "share": None, "level": None, "quiet": 1.0}},
-    }
+    assert log.report(601.0)["devices"]["new"] == {FULL: {"heard": 1, "gap": None, "level": None, "quiet": 1.0}}
+    # The middle one of several devices: a second tag this proxy hears as often as anyone does.
+    _heard(log, "other", TENTH, 4.0, 600.0)
+    _heard(log, "other", FULL, 4.0, 600.0)
+    _heard(log, "third", TENTH, 4.0, 600.0)
+    _heard(log, "third", FULL, 4.0, 600.0)
+    assert log.against_best(TENTH) == (pytest.approx(1.0), 3)
+
+
+def test_two_adverts_close_together_do_not_change_anything_much():
+    # What undid 0.6.8: a device that now and then sends two adverts a second apart was taken to
+    # advertise every second, and every proxy to be missing most of them.
+    log = ReceptionLog()
+    for proxy in (FULL, FAR):
+        _heard(log, TAG, proxy, 8.0, 600.0)
+        log.note(TAG, proxy, 601.0, -60.0)
+    assert log.gap(TAG, FULL) == pytest.approx(601.0 / 76)
+    assert log.against_best(FULL) == (pytest.approx(1.0), 1)
+    assert log.chance_heard(TAG, "elsewhere", 8.0) == pytest.approx(1 - math.exp(-8.0 / (601.0 / 76)))
 
 
 def test_what_a_proxys_silence_is_worth():
     log = _log()
-    # The proxy that hears a tenth of the tag's adverts may well have missed them all for 15 s...
+    # The proxy that hears the tag a tenth as often as the best may well have missed it for 15 s...
     assert log.chance_heard(TAG, TENTH, 615.0) == pytest.approx(1 - math.exp(-15 * 0.1 / 2.0))
-    # ...the one that hears them all would not have.
+    # ...the one that hears it every 2 s would not have.
     assert log.chance_heard(TAG, FULL, 615.0) > 0.99
     assert log.chance_heard(TAG, FULL, 600.0) == 0.0  # heard this moment
-    # A proxy that never heard the tag, and shows nothing about itself: taken to listen as well as
+    # A proxy that never heard the tag, and shows nothing about itself: taken to hear as well as
     # the best proxy does for this tag, silent since the tag's present stay began.
     assert log.chance_heard(TAG, "elsewhere", 630.0) == pytest.approx(1 - math.exp(-630 / 2.0))
     _heard(log, TAG, FULL, 2.0, 720.0, start=600.0 + LONG_GAP + 30.0)  # away, then back at 690
@@ -115,16 +112,23 @@ def test_what_a_proxys_silence_is_worth():
     assert log.chance_heard("nobody", FULL, 600.0) == 0.0
     few = ReceptionLog()
     _heard(few, TAG, FAR, 2.0, 4.0, level=-92.0)
-    assert few.chance_heard(TAG, "elsewhere", 600.0) == 0.0  # no proxy has a share of it yet
+    assert few.chance_heard(TAG, "elsewhere", 600.0) == 0.0  # no proxy has heard enough of it yet
 
 
-def test_the_shares_behind_a_silence_are_not_worked_out_every_time():
+def test_the_gaps_behind_a_silence_are_not_worked_out_every_time():
     log = _log()
-    assert log.chance_heard(TAG, TENTH, 615.0) == pytest.approx(1 - math.exp(-15 * 0.1 / 2.0))
-    log.at_most[TAG] = 1.6  # the tag turns out to advertise more often: every share of it is smaller
-    assert log.chance_heard(TAG, TENTH, 620.0) == pytest.approx(1 - math.exp(-20 * 0.1 / 2.0))
-    later = 615.0 + SUMMARY_EVERY
-    assert log.chance_heard(TAG, TENTH, later) == pytest.approx(1 - math.exp(-(later - 600.0) * 0.08 / 1.6))
+    worked_out = []
+    summary = log.summary
+    log.summary = lambda: worked_out.append(1) or summary()
+    first = log.chance_heard(TAG, "elsewhere", 4.0)
+    _heard(log, TAG, "quick", 1.0, 600.0)  # another proxy turns out to hear the tag twice as often
+    assert log.chance_heard(TAG, "elsewhere", 4.0) == first
+    assert log.chance_heard(TAG, "elsewhere", 4.0 + SUMMARY_EVERY - 1.0) > first
+    assert len(worked_out) == 1
+    assert log.chance_heard(TAG, "elsewhere", 4.0 + SUMMARY_EVERY) == pytest.approx(
+        1 - math.exp(-(4.0 + SUMMARY_EVERY) / 1.0)
+    )
+    assert len(worked_out) == 2
 
 
 def test_old_hearings_and_dropped_devices_are_forgotten():
@@ -137,8 +141,7 @@ def test_old_hearings_and_dropped_devices_are_forgotten():
     log.trim(2000.0)
     assert log.links[(TAG, FULL)].stamps[0] >= 2000.0 - WINDOW
     assert (TAG, TENTH) not in log.links  # last heard longer ago than the log keeps
-    log.note(TAG, FULL, 2001.0, -60.0, at_most=2.0)
+    log.note(TAG, FULL, 2001.0, -60.0)
     log.trim(2001.0, devices={PHONE})
     assert log.links == {}
     assert log.around == {}
-    assert log.at_most == {}

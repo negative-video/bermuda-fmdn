@@ -24,7 +24,6 @@ from custom_components.bermuda.const import (
     CONF_MAP_PINS,
     CONF_MAP_WALLS,
     DOMAIN,
-    METADEVICE_FMDN_DEVICE,
 )
 from custom_components.bermuda import coordinator_map
 from custom_components.bermuda.coordinator_map import (
@@ -209,7 +208,6 @@ async def test_plan_positions_and_snapshot(hass, coordinator):
         "proxies_pinned": 0,
         "pairs_measured": 3,
         "devices_located": 1,
-        "proxies_listening_part_time": 0,
         "background": False,
         "background_problem": None,
         "floors": 0,
@@ -332,9 +330,8 @@ async def test_a_listening_proxy_that_hears_nothing_says_where_the_device_is_not
 
 async def test_reception_is_logged_and_reported(hass, coordinator):
     (a, b, c), tag, now = _row_with_one_aside(coordinator)
-    # A Find Hub tag the Lounge hears only every 20 s (the Kitchen every 4 s): known to advertise every 2 s.
+    # A collar the Lounge hears only every 20 s, the Kitchen every 4 s.
     hub = _device(coordinator, "ec:00:00:00:00:03", "Collar")
-    hub.metadevice_type.add(METADEVICE_FMDN_DEVICE)
     start = now
     for step in range(1, 61):
         now = start + 4.0 * step
@@ -342,29 +339,26 @@ async def test_reception_is_logged_and_reported(hass, coordinator):
         if step % 5 == 0:
             _hear(hub, b, 2.0, now)
         coordinator._reception_note(now)
-    assert coordinator.reception.every(hub.address) == 2.0
-    assert coordinator.reception.share(hub.address, A) == pytest.approx(0.5)
-    assert coordinator.reception.share(hub.address, B) == pytest.approx(0.1)
+    assert coordinator.reception.gap(hub.address, A) == pytest.approx(4.0)
+    assert coordinator.reception.gap(hub.address, B) == pytest.approx(20.0)
 
     response = await hass.services.async_call(DOMAIN, "reception", {}, blocking=True, return_response=True)
     assert response == coordinator.reception_snapshot()
     kitchen, lounge, study = response["proxies"]
-    assert (kitchen["name"], kitchen["listening"], kitchen["devices"]) == ("Kitchen", "all the time", 2)
-    assert (lounge["name"], lounge["share"], lounge["listening"]) == ("Lounge", 0.55, "all the time")
-    assert (study["name"], study["share"], study["devices"], study["listening"]) == ("Study", None, 0, None)
+    assert (kitchen["name"], kitchen["against_best"], kitchen["devices"]) == ("Kitchen", 1.0, 2)
+    assert (lounge["name"], lounge["against_best"], lounge["devices"]) == ("Lounge", 0.6, 2)
+    assert (study["name"], study["against_best"], study["devices"]) == ("Study", None, 0)
     collar, _tag = response["devices"]
-    assert (collar["name"], collar["every"]) == ("Collar", 2.0)
-    assert [(one["name"], one["share"]) for one in collar["proxies"]] == [("Kitchen", 0.5), ("Lounge", 0.1)]
-    assert coordinator.map_diagnostics()["proxies_listening_part_time"] == 0
+    assert set(collar) == {"address", "name", "proxies"}
+    assert [(one["name"], one["gap"]) for one in collar["proxies"]] == [("Kitchen", 4.0), ("Lounge", 20.0)]
 
-    # With only the collar to go by, the Lounge is listening part of the time.
+    # With only the collar to go by, the Lounge hears a fifth as often as the Kitchen.
     tag.create_sensor = False
     coordinator._reception_trim_next = 0.0
     coordinator._reception_note(now)
     response = coordinator.reception_snapshot()
     assert [one["name"] for one in response["devices"]] == ["Collar"]
-    assert response["proxies"][1]["listening"] == "part of the time"
-    assert coordinator.map_diagnostics()["proxies_listening_part_time"] == 1
+    assert (response["proxies"][1]["against_best"], response["proxies"][1]["devices"]) == (0.2, 1)
 
     # A device pruned since it was last heard is still listed, by its address.
     del coordinator.devices[hub.address]
