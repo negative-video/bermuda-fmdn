@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import pytest
 
@@ -357,6 +358,22 @@ def test_a_tracker_follows_a_device_on_a_grid():
     stranger = [*_heard(grid, (6.5, 1.5)), Reading(4.0, 3.0, 2.9, proxy="new")]
     fallback = PositionTracker()
     assert fallback.update(stranger, 100.0, grid=grid) == solve_position(stranger)
+
+
+def test_the_circle_on_a_grid_is_never_smaller_than_the_readings_alone_justify():
+    # A device lying still in the lounge, proxy "b" reading it 6 dB low every time.
+    grid = Grid(_shape(wall=False), rate=3.0)
+    truth = (5.2, 3.9)
+    heard = _heard(grid, truth)
+    heard[1] = replace(heard[1], distance=heard[1].distance * 10 ** (6.0 / 30.0))
+    single = grid.look(heard).fix(rough=True)
+    assert grid.fix(heard).error == single.error  # one patch of likely squares: looked at closely or not
+    tracker = PositionTracker()
+    for step in range(120):
+        fix = tracker.update(heard, 2.0 * step, grid=grid)
+        assert fix.error >= single.error
+    assert tracker.sure < 0.8 * single.error  # what the next fix leans on has narrowed, the circle has not
+    assert tracker.least == single.error == fix.error
 
 
 def test_what_is_left_over_at_known_places_is_filled_in_around_them():

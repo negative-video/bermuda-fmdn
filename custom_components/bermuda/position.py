@@ -24,7 +24,10 @@ a fix from one or two proxies, which cannot, still has it taken out.
 **How sure it is.** The answer comes with an error radius worked out from the geometry: three
 proxies around the device give a small radius; two proxies, or proxies all in a line, cannot
 tell one side of the line from the other, and the radius says so. A reading that fits badly (the
-circles do not meet) widens it further.
+circles do not meet) widens it further. Leaning on the fix before narrows where the device is put,
+but a ``PositionTracker`` never reports a radius smaller than one set of readings on its own has
+given: what is wrong with the readings the same way every time (a proxy behind a wall reading
+6 dB low) does not average out, however many fixes are folded together.
 
 **Two places that fit equally well.** Proxies in a row (or only two of them) cannot tell a point
 from its mirror image on the other side of the row. Rather than pick a side at random, the fit
@@ -573,6 +576,11 @@ class PositionTracker:
     # one did not), and what was known of its loudness when that began.
     away_since: float | None = None
     left_with: tuple[float, float] = (0.0, SCALE_SIGMA)
+    # How sure the fix is taking the fixes before it at their word, in meters: what the next one
+    # leans on. The fix's own ``error`` is never smaller than ``least``: the smallest radius one
+    # set of readings alone has given, as far as the device can have got since.
+    sure: float = 0.0
+    least: float = 0.0
 
     def stayed(self, now: float) -> float:
         """
@@ -622,13 +630,14 @@ class PositionTracker:
             fix: Fix | None = look.fix(rough=self.fix is not None)
         else:
             fix = solve_position(readings, silent=() if self.fix is not None else silent, loudness=loudness)
+        alone, drift = fix, 0.0
         if fix is not None and self.fix is not None:
             # Most of the time a device is lying still or in a pocket on a chair, and then the
             # earlier position should count for a lot. Only when the new readings put it clearly
             # somewhere else is it taken to be on the move, and allowed a walking pace.
             jump = math.hypot(fix.x - self.fix.x, fix.y - self.fix.y)
-            speed = WALK_SPEED if jump > self.fix.error + fix.error else STILL_SPEED
-            last, sure, other = (self.fix.x, self.fix.y), self.fix.error, None
+            speed = WALK_SPEED if jump > self.sure + fix.error else STILL_SPEED
+            last, sure, other = (self.fix.x, self.fix.y), self.sure, None
             if self.fix.side is not None:
                 # The last fix was between two places: follow both up, each with the error it had
                 # on its own.
@@ -636,12 +645,23 @@ class PositionTracker:
                 other = (2 * self.fix.x - last[0], 2 * self.fix.y - last[1])
                 apart = math.hypot(last[0] - self.fix.x, last[1] - self.fix.y)
                 sure = math.sqrt(max(sure**2 - apart**2, CORE_METERS**2))
-            reach = math.hypot(sure, speed * max(elapsed, 0.0))
+            drift = speed * max(elapsed, 0.0)
+            reach = math.hypot(sure, drift)
             if look is not None:
                 fix = look.fix((*last, reach), other)
             else:
                 fix = solve_position(readings, (*last, reach), other=other, silent=silent, loudness=loudness)
         if fix is not None:
+            # Fix after fix of a device lying still narrows the answer as if each were new evidence.
+            # What is wrong with the readings the same way every time is not: the circle drawn is
+            # never smaller than one set of readings alone has had it. These, or better ones a
+            # moment ago: when two of three proxies miss the device for a few seconds it is still
+            # known as well as the three knew it, give or take how far it can have got. The next
+            # fix leans on the narrow answer all the same, so the position is as steady as before.
+            self.sure = fix.error
+            if alone is not None:
+                self.least = min(alone.error, math.hypot(self.least, drift)) if self.fix is not None else alone.error
+                fix = replace(fix, error=max(fix.error, self.least))
             self.fix, self.stamp = fix, now
             if self.place is None:
                 self.place, self.place_since = (fix.x, fix.y), now
@@ -671,3 +691,4 @@ class PositionTracker:
         self.loudness, self.loudness_sigma, self.loudness_stamp = 0.0, SCALE_SIGMA, -math.inf
         self.elsewhere, self.place, self.place_since = (0.0, SCALE_SIGMA), None, -math.inf
         self.away_since, self.left_with = None, (0.0, SCALE_SIGMA)
+        self.sure, self.least = 0.0, 0.0

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 import random
 
 import pytest
@@ -334,6 +335,41 @@ def test_a_fix_that_jumps_once_is_not_the_device_having_moved():
     tracker.update(_readings(across), 302.0)
     tracker.reset()
     assert (tracker.away_since, tracker.left_with) == (None, (0.0, SCALE_SIGMA))
+
+
+def test_the_circle_is_never_smaller_than_the_readings_alone_justify():
+    # A device lying still, one proxy reading it 6 dB low every time (a wall, say): at the usual
+    # indoor fade rate that is 1.6 times too far, and every fix is off the same way.
+    truth = (5.0, 2.0)
+    heard = _readings(truth)
+    heard[0] = replace(heard[0], distance=heard[0].distance * 10 ** (6.0 / 30.0))
+    single = solve_position(heard)
+    off = math.hypot(single.x - truth[0], single.y - truth[1])
+    assert 0.7 < off < single.error
+    tracker = PositionTracker()
+    for step in range(120):
+        fix = tracker.update(heard, 2.0 * step)
+        assert fix.error >= single.error
+    # Fix after fix has narrowed what the next one leans on, and the answer is no nearer the truth for it.
+    assert tracker.sure < 0.8 * single.error
+    assert tracker.least == single.error == fix.error
+    assert math.hypot(fix.x - truth[0], fix.y - truth[1]) == pytest.approx(off, abs=0.1)
+
+    # Better readings a moment ago still count: two of the three proxies miss it for a few seconds,
+    # and the circle is not at once all that the one proxy left could say on its own.
+    row = [(0.0, 0.0), (5.0, 0.0), (10.0, 0.0)]
+    tracker = PositionTracker()
+    for second in range(20):
+        three = tracker.update(_readings((4.0, 2.0), anchors=row), float(second))
+    one = solve_position(_readings((4.0, 2.0), anchors=row[2:]))
+    fix = tracker.update(_readings((4.0, 2.0), anchors=row[2:]), 20.0)
+    assert three.error <= fix.error < 0.5 * one.error
+    assert three.error < tracker.least < three.error + 0.1  # as the three had it, and a second's drift
+    # Not heard for long enough to be anywhere: only what the readings say now.
+    fix = tracker.update(_readings((4.0, 2.0), anchors=row[2:]), 20.0 + FORGET_SECONDS + 1.0)
+    assert fix.error == tracker.least == one.error
+    tracker.reset()
+    assert (tracker.sure, tracker.least) == (0.0, 0.0)
 
 
 def test_tracker_keeps_then_forgets_an_unheard_device():
