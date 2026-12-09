@@ -146,6 +146,30 @@ def test_update_area_and_floor_invalid_floor_id_resets_floor(mock_coordinator):
     assert dev.floor_level is None
 
 
+def test_an_area_on_no_floor_leaves_no_level_from_the_floor_before(mock_coordinator):
+    """Carried from upstairs out to a workshop that is on no floor, a device is on no level either."""
+    dev = BermudaDevice(address="aa:bb:cc:dd:ee:ff", coordinator=mock_coordinator)
+    dev.ar = MagicMock()
+    dev.fr = MagicMock()
+    dev.ar.async_get_area.return_value = SimpleNamespace(name="Bedroom", icon=None, floor_id="up")
+    dev.fr.async_get_floor.return_value = SimpleNamespace(name="Upstairs", icon=None, level=1)
+    dev._update_area_and_floor("bedroom")
+    assert dev.floor_level == 1
+
+    dev.ar.async_get_area.return_value = SimpleNamespace(name="Workshop", icon=None, floor_id=None)
+    dev._update_area_and_floor("workshop")
+
+    assert dev.floor_id is None
+    assert dev.floor_level is None
+
+    # ...and an area that is no longer there leaves none either.
+    dev.ar.async_get_area.return_value = SimpleNamespace(name="Bedroom", icon=None, floor_id="up")
+    dev._update_area_and_floor("bedroom")
+    dev.ar.async_get_area.return_value = None
+    dev._update_area_and_floor("gone")
+    assert dev.floor_level is None
+
+
 def test_update_area_and_floor_invalid_area_id_clears_area_and_floor(mock_coordinator):
     """An area_id that doesn't resolve logs a warning and clears area + floor fields."""
     dev = BermudaDevice(address="aa:bb:cc:dd:ee:ff", coordinator=mock_coordinator)

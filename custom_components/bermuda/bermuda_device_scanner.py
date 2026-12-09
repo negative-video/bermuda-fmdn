@@ -322,10 +322,12 @@ class BermudaScannerDeviceMixin:
                     self.floor_icon = ICON_DEFAULT_FLOOR
                     self.floor_level = None
             else:
-                # Floor_id is none
+                # Floor_id is none: an area on no floor (a patio, a workshop) has no level either.
+                # Keeping the last floor's level made the map weigh the device by where it had been.
                 self.floor = None
                 self.floor_name = None
                 self.floor_icon = ICON_DEFAULT_FLOOR
+                self.floor_level = None
         else:
             _LOGGER_SPAM_LESS.warning(
                 f"no_area_on_update{self.name}",
@@ -340,6 +342,7 @@ class BermudaScannerDeviceMixin:
             self.floor_id = None
             self.floor_name = None
             self.floor_icon = ICON_DEFAULT_FLOOR
+            self.floor_level = None
 
     def async_as_scanner_update(self, ha_scanner: BaseHaScanner) -> None:
         """
