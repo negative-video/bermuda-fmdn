@@ -479,6 +479,8 @@ class BermudaMapKnownMixin:
             offsets=dict(self.options.get(CONF_RSSI_OFFSETS) or {}),
             ref_powers={seen.device: self._known_ref_power(seen.device) for seen in observations},
             typical=float(self.options.get(CONF_REF_POWER, DEFAULT_REF_POWER)),
+            # Proxies corrected from known places before: a new proxy is fitted around them, not they around it.
+            settled=tuple(self.options.get(CONF_MAP_HEARING) or ()),
         )
 
     def _known_name(self, address: str) -> str:

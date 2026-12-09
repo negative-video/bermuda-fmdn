@@ -297,6 +297,24 @@ def test_a_proxy_heard_at_fewer_than_three_known_places_keeps_the_correction_it_
     assert found.offsets["closet"] - found.offsets["media"] == pytest.approx(20.0, abs=1.5)
 
 
+def test_a_new_proxy_does_not_drag_the_corrections_of_those_already_calibrated():
+    # Six proxies calibrated earlier, and a new one in a closet that is 20 dB hard of hearing.
+    hears = {"hall": -3.0, "kitchen": -1.0, "media": 0.0, "bath": 0.0, "bedroom": 2.0, "office": 4.0}
+    seen = _home({**hears, "closet": 20.0})
+    found = propose(seen, attenuation=3.0, offsets=hears, ref_powers=POWERS, typical=-55.0, settled=tuple(hears))
+    assert found.thin == ()
+    assert {proxy: found.offsets[proxy] for proxy in hears} == pytest.approx(hears, abs=0.5)
+    assert found.offsets["closet"] == pytest.approx(20.0, abs=0.5)
+    assert found.ref_powers == pytest.approx(POWERS, abs=0.5)
+    # Not told which were calibrated, all are held alike: the closet's 20 dB comes partly out of the others.
+    alike = propose(seen, attenuation=3.0, offsets=hears, ref_powers=POWERS, typical=-55.0)
+    assert alike.offsets["closet"] - alike.offsets["media"] == pytest.approx(20.0, abs=0.5)
+    assert alike.offsets["media"] < -0.5
+    # Settled proxies that are not in the fit, or heard at too few places to be, decide nothing.
+    gone = propose(seen, attenuation=3.0, offsets=hears, ref_powers=POWERS, typical=-55.0, settled=("attic",))
+    assert gone.offsets == alike.offsets
+
+
 def test_proxies_all_heard_at_too_few_known_places_only_settle_the_devices():
     seen = [
         Observation(device, proxy, 3.0, rssi, 20)

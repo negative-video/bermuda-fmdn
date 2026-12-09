@@ -47,7 +47,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Collection, Mapping, Sequence
 
 MIN_READINGS: Final = 5  # readings of a device by a proxy before their middle value counts
 NEAREST_METERS: Final = 0.3  # closer than this the formula no longer holds: treated as this far
@@ -59,6 +59,7 @@ MAX_OFFSET: Final = 30.0
 MIN_REF_POWER: Final = -110.0  # what a device's strength at 1 m may be
 MAX_REF_POWER: Final = -20.0
 HOLD_OFFSET: Final = 0.05  # how firmly a proxy's correction is held to what it is now (a reading weighs 1)
+HOLD_UNSETTLED: Final = HOLD_OFFSET / 100  # ...and a proxy never calibrated, beside ones that were (``propose``)
 HOLD_ATTENUATION: Final = 1.0  # the same for the fade rate
 MIN_PLACES: Final = 3  # known places a proxy must be heard at before the readings may move its correction
 HOLD_THIN: Final = 1e4  # how firmly a proxy heard at fewer is held to the correction it has: it does not move
@@ -374,6 +375,7 @@ def propose(
     offsets: Mapping[str, float],
     ref_powers: Mapping[str, float],
     typical: float,
+    settled: Collection[str] = (),
 ) -> Proposal | None:
     """
     The settings that best explain what the proxies hear of devices at known places.
@@ -385,6 +387,13 @@ def propose(
 
     A proxy heard at fewer than ``MIN_PLACES`` known places keeps its correction (but for the level
     every correction shares, see ``_level``) and is named in ``Proposal.thin``.
+
+    ``settled`` are the proxies whose present correction came from an earlier calibration. What no
+    reading can settle (the same added to every correction and strength) is fixed by holding each
+    correction weakly to what it is now: on average, they do not change. A new proxy that needs
+    20 dB would so take a few dB off each of the others. With settled proxies in the fit, the ones
+    that are not are held a hundred times more weakly, so the settled ones decide that level and a
+    new proxy takes its whole correction itself. None given (a first calibration): all are held alike.
     """
     seen = [o for o in observations if o.count >= MIN_READINGS and o.meters > 0]
     if not seen:
@@ -398,7 +407,11 @@ def propose(
     places = Counter(o.proxy for o in seen)
     thin = tuple(proxy for proxy in proxies if places[proxy] < MIN_PLACES)
     base = [THIN_WEIGHT if o.proxy in thin else 1.0 for o in seen]
-    holds = [HOLD_THIN if proxy in thin else HOLD_OFFSET for proxy in proxies]
+    anchors = {proxy for proxy in settled if proxy in proxies and proxy not in thin}
+    holds = [
+        HOLD_THIN if proxy in thin else HOLD_OFFSET if proxy in anchors or not anchors else HOLD_UNSETTLED
+        for proxy in proxies
+    ]
     telling = [o for o in seen if o.proxy not in thin]
     told_devices = sorted({o.device for o in telling})
     told_proxies = sorted({o.proxy for o in telling})

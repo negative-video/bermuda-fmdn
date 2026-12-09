@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
+from unittest.mock import patch
 
 from unittest.mock import patch
 
@@ -14,6 +15,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import floor_registry as fr
 from pytest_homeassistant_custom_component.common import async_mock_service
 
+from custom_components.bermuda import coordinator_map_known as known
 from custom_components.bermuda.const import (
     CONF_ATTENUATION,
     CONF_MAP_HEARING,
@@ -915,7 +917,12 @@ async def test_a_proxy_heard_at_too_few_known_places_is_named_and_not_corrected(
         for proxy, rssi in ((A, -70.0), (B, -84.0)):
             live._known_heard[(address, proxy)] = deque([rssi] * 8)
     # Two known places: each device's strength can be worked out, a proxy's correction cannot.
-    said = live.map_calibration()
+    # (The fit is told which proxies were corrected from known places before: a new one is fitted around them.)
+    live.options[CONF_MAP_HEARING] = [C]
+    with patch.object(known, "propose", wraps=known.propose) as proposed:
+        said = live.map_calibration()
+    assert proposed.call_args.kwargs["settled"] == (C,)
+    del live.options[CONF_MAP_HEARING]
     assert said["thin"] == ["Kitchen", "Bedroom"]
     assert all(proxy["then"] == proxy["now"] == 0.0 for proxy in said["proxies"])
     strengths = {device["name"]: device["then"] for device in said["devices"]}

@@ -338,7 +338,8 @@ home, a correction for each proxy that hears louder or quieter than the others, 
 strength at 1 m, beside what they are now, with how far off Bermuda's distances to those places are before and
 after. Only the difference between proxies can be measured, so the proxy in the middle is taken as hearing
 normally (between two, the one that leaves your devices at an ordinary strength): a proxy shut in a closet gets
-the whole correction, not half of it. As soon as those settings would make the distances clearly better, the top of
+the whole correction, not half of it. A proxy added after the others were calibrated this way is fitted around
+them: they keep their corrections and the new one takes all of its own. As soon as those settings would make the distances clearly better, the top of
 the list says so. A proxy whose
 correction changes by 10 dB or more is pointed out: it hears much better or worse than the others, or something is
 not where the map has it. **Use these settings** saves them, exactly as [the guided calibration](#calibrating-distances) would;
