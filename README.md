@@ -232,7 +232,10 @@ another floor, the floor between counts too. Two spots that fit equally well are
 one wall and one storey cost in your home is worked out from the devices you put at [known places](#known-places),
 and what the proxies hear at those places also corrects the map around them: a few spots spread through the
 rooms, some of them behind a wall from the nearest proxy, are what it learns from. Until there are enough of
-them, the walls are left out and only the shape of the home counts. All of this
+them, the walls are left out and only the shape of the home counts. Known places also tell the map how far
+to trust a proxy's level in your home: without them it allows a cautious 8 dB, which on a scanned floor draws
+devices near an outside wall towards the middle of the home, so a handful of known places spread through the
+rooms is worth doing for the map alone. All of this
 is for the map alone. Distances, the distance sensors and the rooms are worked out as they always were, and a
 floor without a scan is placed as before. Bermuda takes a device on a scanned floor to be within 2 m of the scan:
 one that is really down the garden is drawn at the edge.

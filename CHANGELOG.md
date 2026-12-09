@@ -9,6 +9,34 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.7.1] (2026-12-08)
+
+0.7.0 was tried on a real house the day it came out: two storeys, five pinned proxies, and eleven known places
+(four fixed devices and a phone put down at seven spots). Each place was left out in turn, the map was taught
+from the other ten, and the device was then placed from what the proxies had heard of it there.
+
+### Fixed
+
+- **On a scanned floor, a device near the edge of the home was drawn metres towards the middle.** 0.7.0 took a
+  proxy's level to be off by about 8 dB however long it listened, a cautious guess for any home. With so loose a
+  figure no place on the floor is ruled out firmly, and the middle of everything left over is the middle of the
+  home: a speaker in a corner of the kitchen was drawn 4 m inwards, and the typical miss over the eleven places
+  was 2.1 m, where 0.6.10 had 1.4 m. A home with known places has that figure measured: how far the map's wall
+  model is off at a place it was not taught from (5.4 dB in this house). The map now uses it wherever it has a
+  wall model, never less than 3 dB and never more than the guess. Over the same eleven places: typical miss
+  1.7 m, worst 3.1 m (0.6.10: 4.0 m), right room 8 of 11 (0.6.10: 7), device inside its circle 10 of 11
+  (0.6.10: 7). The diagnostics download shows the figure in use (`scatter_db`, under the map's wall model).
+
+### What the real house says about 0.7.0's figures
+
+- The gains listed under 0.7.0 are from a simulated house and did not show up at that size. On the real one,
+  with this fix, the new map is about as accurate as 0.6.10 in the typical case, better in the worst cases and
+  at saying which room, and its circles are honest far more often. Before the fix it was worse.
+- Walls cost much less there than the usual figure: 0.8 dB a wall and about 4.5 dB a storey, against the 4 dB
+  and 8 dB Bermuda starts from. Eleven places are few, and other homes will differ.
+- In the simulated house the measured figure does slightly worse than the guess (typical miss 2.5 m against
+  2.4 m with three proxies, 1.7 m against 1.6 m with six). The real house was taken over the made-up one.
+
 ## [0.7.0] (2026-12-08)
 
 All of this is about where the map puts a device. Rooms, the distance sensors and the settings you have are

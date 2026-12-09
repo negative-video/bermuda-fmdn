@@ -58,6 +58,7 @@ from custom_components.bermuda.position import (
 )
 from custom_components.bermuda.position_grid import Grid, Known, Placed, floor_grids
 from custom_components.bermuda.reception import ReceptionLog
+from custom_components.bermuda.rssi_window import steady_db
 from custom_components.bermuda.util import rssi_to_metres
 
 from .world import FLOOR_HEIGHT, TYPICAL_POWER, House, Proxy
@@ -85,6 +86,8 @@ class Arm:
     # could give at best, to tell a poor model from a poor use of it.
     oracle: bool = False
     left_over: bool = False  # what the wall model leaves over at the known places is mapped and used too
+    # How far off a level stays is what the known places measured, not the guess for any home.
+    measured: bool = False
 
 
 BASELINE = Arm("baseline")
@@ -94,7 +97,10 @@ LOUDNESS = Arm("3 loudness", level=True, sigma=True, loudness=True)
 GRID = Arm("4a grid", level=True, sigma=True, loudness=True, grid=True)
 WALLS = Arm("4 walls", level=True, sigma=True, loudness=True, grid=True, walls=True)
 LEFT_OVER = Arm("5 left over", level=True, sigma=True, loudness=True, grid=True, walls=True, left_over=True)
-ARMS = [BASELINE, LEVEL, SIGMA, LOUDNESS, GRID, WALLS, LEFT_OVER]  # each adds one change to the one before
+MEASURED = Arm(
+    "6 measured", level=True, sigma=True, loudness=True, grid=True, walls=True, left_over=True, measured=True
+)
+ARMS = [BASELINE, LEVEL, SIGMA, LOUDNESS, GRID, WALLS, LEFT_OVER, MEASURED]  # each adds one change to the one before
 ORACLE = Arm("oracle walls", level=True, sigma=True, loudness=True, grid=True, walls=True, oracle=True)
 
 
@@ -243,6 +249,11 @@ class Bermuda:
             return 0.0
         return model.ref_powers[address] - (self.devices[address].ref_power or self.settings.ref_power)
 
+    def steady(self) -> float:
+        """What a place does to a level in this home, as ``coordinator_map._map_steady`` has it."""
+        model = self.settings.walls
+        return steady_db(model.unseen_rms if self.arm.measured and model is not None else None)
+
     def readings(self, address: str, level: int) -> list[Reading]:
         """What the proxies measure to a device, as ``coordinator_map._map_readings`` puts it together."""
         now = self.clock.now
@@ -261,6 +272,7 @@ class Bermuda:
                     now,
                     other_floor=other_floor,
                     louder_db=self.louder_db(address),
+                    steady=self.steady(),
                 )
                 readings.append(reading if self.arm.sigma else replace(reading, sigma=RATIO_SIGMA))
             else:

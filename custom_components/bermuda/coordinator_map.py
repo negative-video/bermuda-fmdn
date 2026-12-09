@@ -74,7 +74,7 @@ from .map_walls import ScannedFloor, WallsError, check_size, load_walls, match_f
 from .position import SILENT_SURE, Fix, PositionTracker, Reading, Silent, reading_sigma
 from .position_grid import FloorGrids, Placed, floor_grids
 from .reception import ReceptionLog
-from .rssi_window import scatter_db
+from .rssi_window import STEADY_DB, scatter_db, steady_db
 from .util import rssi_to_metres
 
 if TYPE_CHECKING:
@@ -124,6 +124,7 @@ def proxy_reading(
     *,
     other_floor: bool,
     louder_db: float = 0.0,
+    steady: float = STEADY_DB,
 ) -> Reading:
     """
     One proxy's reading of a device, as the position solver wants it.
@@ -138,6 +139,8 @@ def proxy_reading(
 
     ``louder_db``: how much louder the device is at 1 m than the setting in use says, where the
     map knows better (its wall model has its own figure for a device at a known place).
+    ``steady``: how far off a level stays in this home however long a proxy listens, where the
+    wall model has measured that (``rssi_window.steady_db``).
     """
     proxy = advert.scanner_address
     louder = 10 ** (louder_db / (10 * cast("float", advert.conf_attenuation))) if louder_db else 1.0
@@ -146,7 +149,7 @@ def proxy_reading(
         metres = cast("float", advert.rssi_distance) * louder
         return Reading(place[0], place[1], metres, rise, other_floor, proxy=proxy)
     metres, level = measured
-    sigma = reading_sigma(scatter_db(level), cast("float", advert.conf_attenuation), level.age, metres)
+    sigma = reading_sigma(scatter_db(level, steady), cast("float", advert.conf_attenuation), level.age, metres)
     return Reading(place[0], place[1], metres * louder, rise, other_floor, sigma, proxy)
 
 
@@ -688,6 +691,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         readings = []
         floor_height = self.map_floor_height()
         louder = self._map_louder(device)
+        steady = self._map_steady(device)
         for advert in self._map_heard(device, now):
             place = self.map_plan.get(advert.scanner_address)
             if place is None:
@@ -697,7 +701,9 @@ class BermudaMapMixin(BermudaMapKnownMixin):
                 proxy_level is not None and device.floor_level is not None and proxy_level != device.floor_level
             )
             rise = floor_height * abs(proxy_level - device.floor_level) if other_floor else 0.0  # type: ignore[operator]
-            readings.append(proxy_reading(advert, place, rise, now, other_floor=other_floor, louder_db=louder))
+            readings.append(
+                proxy_reading(advert, place, rise, now, other_floor=other_floor, louder_db=louder, steady=steady)
+            )
         return readings
 
     def _map_louder(self, device: BermudaDevice) -> float:
@@ -711,6 +717,17 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         if model is None or device.floor_id not in self._map_grids.grids or device.address not in model.ref_powers:
             return 0.0
         return model.ref_powers[device.address] - self._known_ref_power(device.address)
+
+    def _map_steady(self, device: BermudaDevice) -> float:
+        """
+        How far off a proxy's level of this device stays however long it listens, in dB.
+
+        On a floor with a grid and a wall model: what the known places measured (how far the model
+        is off at a place it was not fitted to). Anywhere else the cautious guess for a home nothing
+        is known of.
+        """
+        model = self._map_grids.model
+        return steady_db(model.unseen_rms if model is not None and device.floor_id in self._map_grids.grids else None)
 
     def _map_grids_refresh(self, now: float) -> None:
         """
@@ -1116,6 +1133,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
                 "wall_db": model.wall_db,
                 "floor_db": model.floor_db,
                 "rms": model.rms,
+                "scatter_db": round(steady_db(model.unseen_rms), 1),
                 "proxies": len(model.offsets),
                 "devices": len(model.ref_powers),
             },

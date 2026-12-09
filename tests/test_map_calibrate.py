@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -296,6 +297,12 @@ def test_walls_and_storeys_get_their_own_loss():
     noisy = wall_model(_walled(noise=3.0), offsets={}, typical=-57.0)
     assert noisy.wall_db == pytest.approx(6.0, abs=1.5)
     assert 1.5 < noisy.rms < 4.5
+    # At a place it was not fitted to the model is further off than at its own: of 36 readings, a level for
+    # each device and proxy (one of them spoken for) and the two losses are used up, and the rest is to spare.
+    spare = 36 - (3 + len(HEARS) - 1 + 2)
+    assert noisy.unseen_rms == pytest.approx(noisy.rms * math.sqrt(36 / spare))
+    assert noisy.unseen_rms > noisy.rms
+    assert replace(noisy, left_over=noisy.left_over[:7]).unseen_rms == math.inf  # nothing to spare: no saying
 
 
 def test_a_wall_model_stays_within_what_walls_can_be():

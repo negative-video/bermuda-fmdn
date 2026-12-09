@@ -13,8 +13,10 @@ from custom_components.bermuda.rssi_window import (
     RECENT_SECONDS,
     WINDOW_SECONDS,
     STEADY_DB,
+    STEADY_LEAST_DB,
     Level,
     scatter_db,
+    steady_db,
     window_level,
 )
 
@@ -100,3 +102,18 @@ def test_a_level_from_many_agreeing_readings_is_surer_than_one_from_few():
     assert once == pytest.approx(math.hypot(STEADY_DB, 5.0))  # one reading: the usual spread stands in for its own
     # Readings that are all over the place make for a less sure level than ones that agree.
     assert scatter_db(Level(-70.0, 6.0, 9.0, 0.0)) > scatter_db(Level(-70.0, 6.0, 1.0, 0.0))
+
+
+def test_a_home_that_was_measured_is_taken_at_its_own_figure():
+    often = Level(-70.0, samples=18.0, spread=3.0, age=0.0)
+    # Nothing known of the home: the cautious guess.
+    assert steady_db(None) == STEADY_DB
+    assert scatter_db(often, steady_db(None)) == scatter_db(often)
+    # Its known places put the model 5.4 dB off at a place it has not seen: that is the figure, and levels are surer.
+    assert steady_db(5.4) == 5.4
+    assert scatter_db(often, steady_db(5.4)) == pytest.approx(5.4, abs=0.3)
+    assert scatter_db(often, 5.4) < scatter_db(often)
+    # A fit that flatters itself is not believed all the way, and a poor one is no worse than knowing nothing.
+    assert steady_db(0.4) == STEADY_LEAST_DB
+    assert steady_db(11.0) == STEADY_DB
+    assert steady_db(math.inf) == STEADY_DB

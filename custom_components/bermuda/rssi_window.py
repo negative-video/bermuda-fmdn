@@ -43,6 +43,7 @@ RECENT_SECONDS: Final = 8.0  # a reading this old counts about a third of a new 
 LEVEL_QUANTILE: Final = 0.9  # the level is this far up the readings, weakest to strongest
 KEEP_READINGS: Final = 24  # readings an advert keeps for this (one a second fills the window)
 STEADY_DB: Final = 8.0  # how far off a level stays however long a proxy listens: what the place itself does to it
+STEADY_LEAST_DB: Final = 3.0  # ...and the least a home's own figure for that is taken to be (see ``steady_db``)
 FADING_DB: Final = 5.0  # how far single readings are from each other, typically (reflections)
 FADING_READINGS: Final = 2.0  # the readings' own spread is believed over that figure as they pass this many
 
@@ -57,7 +58,24 @@ class Level:
     age: float  # seconds since the newest reading
 
 
-def scatter_db(level: Level) -> float:
+def steady_db(unseen_rms: float | None) -> float:
+    """
+    What a place does to a level in this home, in dB, from how well the map's wall model fits its known places.
+
+    ``STEADY_DB`` is a guess for a home nothing is known of, and a cautious one. Where devices have
+    been put down at known places, how far the fitted model is off at a place it has not seen
+    (``unseen_rms``, see ``map_calibrate.WallModel``) is that same figure measured, and it is
+    usually smaller. It matters where every place on a floor is weighed (``position_grid``): with
+    too large a figure no place is ruled out firmly, and the middle of all that is left is the
+    middle of the home. On a real two-storey house (2026-12-08, eleven known places, each left out
+    in turn) 8 dB put a speaker in a corner 4 m towards the middle; the house's own 5.4 dB put it
+    within 3 m, and the typical miss went from 2.1 m to 1.7 m. Never below ``STEADY_LEAST_DB`` and
+    never above the guess. None: no model, so the guess.
+    """
+    return STEADY_DB if unseen_rms is None else min(max(unseen_rms, STEADY_LEAST_DB), STEADY_DB)
+
+
+def scatter_db(level: Level, steady: float = STEADY_DB) -> float:
     """
     How far off a level may be, in dB (one standard deviation).
 
@@ -67,10 +85,12 @@ def scatter_db(level: Level) -> float:
     from, the less so the more of them there are and the closer they agree. A tag heard once is
     therefore trusted less than a phone heard twenty times, and that single reading's spread is
     taken to be the usual one, as one reading says nothing about it.
+
+    ``steady``: what the place does, where the home has its own figure for it (``steady_db``).
     """
     told = max(level.samples - 1.0, 0.0)  # one reading has no spread: only the ones after it tell
     spread_squared = (FADING_READINGS * FADING_DB**2 + told * level.spread**2) / (FADING_READINGS + told)
-    return math.sqrt(STEADY_DB**2 + spread_squared / level.samples)
+    return math.sqrt(steady**2 + spread_squared / level.samples)
 
 
 def window_level(

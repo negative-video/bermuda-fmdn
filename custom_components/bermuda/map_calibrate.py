@@ -215,6 +215,21 @@ class WallModel:
     rms: float  # dB: how far the readings are from the fit, typically
     left_over: list[float] = field(default_factory=list)  # dB each observation is louder than the fit, in their order
 
+    @property
+    def unseen_rms(self) -> float:
+        """
+        How far off the model is, typically, at a place it was not fitted to (dB).
+
+        More than ``rms``: the fit had a level of its own to spend on every device and proxy, and
+        the wall and storey losses, so it sits closer to its own readings than to new ones. The
+        usual allowance for that is made here (the readings there are over the readings to spare).
+        On a real house with 47 readings from eleven places, each place left out in turn, the
+        fit's 4.7 dB stood against 5.7 dB at the place left out; this gives 5.4.
+        """
+        readings = len(self.left_over)
+        spare = readings - (len(self.offsets) + len(self.ref_powers) - 1 + 2)
+        return self.rms * math.sqrt(readings / spare) if spare > 0 else math.inf
+
 
 def wall_model(
     observations: Sequence[Observation], *, offsets: Mapping[str, float], typical: float

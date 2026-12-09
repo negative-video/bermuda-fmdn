@@ -27,6 +27,7 @@ from custom_components.bermuda.const import (
     DOMAIN,
 )
 from custom_components.bermuda import coordinator_map
+from custom_components.bermuda.rssi_window import STEADY_DB, steady_db
 from custom_components.bermuda.coordinator_map import (
     ALIVE_SECONDS,
     GRID_EVERY,
@@ -930,6 +931,7 @@ async def test_devices_on_a_scanned_floor_are_placed_on_its_grid(
         "wall_db": model.wall_db,
         "floor_db": model.floor_db,
         "rms": model.rms,
+        "scatter_db": round(steady_db(model.unseen_rms), 1),
         "proxies": 3,
         "devices": 1,
     }
@@ -937,6 +939,11 @@ async def test_devices_on_a_scanned_floor_are_placed_on_its_grid(
     assert louder == pytest.approx(model.ref_powers[phone.address] - live._known_ref_power(phone.address))
     assert louder > 2.0  # it was heard at -50 dBm from a metre, louder than devices are taken to be
     assert live._map_louder(keys) == 0.0  # never put down anywhere: as loud as the settings say
+    # How far off a level stays is what this home's known places measured, on a floor that has a grid.
+    assert live._map_steady(phone) == steady_db(model.unseen_rms) < STEADY_DB
+    phone.floor_id = None
+    assert live._map_steady(phone) == STEADY_DB
+    phone.floor_id = "main_floor"
     _hear(phone, proxies[0], 3.0, now)
     (reading,) = live._map_readings(phone, now)
     assert reading.distance == pytest.approx(3.0 * 10 ** (louder / (10 * phone.get_scanner(A).conf_attenuation)))
@@ -957,6 +964,7 @@ async def test_devices_on_a_scanned_floor_are_placed_on_its_grid(
     await refresh(at + 2 * GRID_EVERY + 2)
     assert live._map_grids.grids == {}
     assert live._map_louder(phone) == 0.0
+    assert live._map_steady(phone) == STEADY_DB
 
 
 async def test_scanned_floors_can_be_paired_and_moved_by_hand(hass, setup_bermuda_entry, coordinator, plans, home):
