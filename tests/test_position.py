@@ -18,6 +18,8 @@ from custom_components.bermuda.position import (
     SILENT_SURE,
     RATIO_SIGMA,
     SCALE_SIGMA,
+    STILL_SPEED,
+    WALK_SPEED,
     Fix,
     PositionTracker,
     Reading,
@@ -269,6 +271,21 @@ def test_readings_overrule_a_guessed_side():
     fix = solve_position(_readings((4.0, 3.0), anchors=anchors), prior=(4.0, -3.0, 1.5), other=(4.0, 3.0))
     assert not fix.ambiguous
     assert (fix.x, fix.y) == pytest.approx((4.0, 3.0), abs=0.4)
+
+
+def test_a_fix_from_readings_taken_a_while_ago_is_less_sure_of_where_the_device_is_now():
+    point = (5.0, 2.0)
+    new = PositionTracker().update(_readings(point), 10.0)
+    old = PositionTracker().update(_readings(point), 10.0, quiet=8.0)
+    # The same place: that is where the readings put it. It may have drifted since.
+    assert (old.x, old.y) == (new.x, new.y)
+    assert old.error == pytest.approx(math.hypot(new.error, STILL_SPEED * 8.0))
+    # One that is clearly on the move may have gone further.
+    tracker = PositionTracker()
+    tracker.update(_readings((1.0, 1.0)), 0.0)
+    walked = tracker.update(_readings((7.0, 5.0)), 2.0, quiet=2.0)
+    assert walked.error > WALK_SPEED * 2.0
+    assert PositionTracker().update(_readings(point), 10.0, quiet=1e6).error == MAX_ERROR
 
 
 def test_tracker_keeps_then_forgets_an_unheard_device():

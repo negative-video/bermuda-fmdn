@@ -538,12 +538,26 @@ async def test_a_position_goes_by_each_proxys_level_of_the_device(coordinator):
     (reading,) = coordinator._map_readings(keys, now)
     assert reading.distance == pytest.approx(advert.level_distance(now)[0])
     assert reading.distance == pytest.approx(10 ** ((-55.0 + 64.0) / 30), rel=0.05)  # the strong reading, not 9 m
-    # ...and it says how sure it is: heard three times just now beats heard once a while ago.
+    # ...and it says how sure it is: heard three times just now beats heard once a while before
+    # another proxy heard the device.
     assert reading.sigma != RATIO_SIGMA
-    advert.window_stamp, advert.window_rssi = [now - 9], [-64]
-    (stale,) = coordinator._map_readings(keys, now)
+    hall = _proxy(coordinator, B, "Hall")
+    coordinator.map_plan[B] = (6.0, 3.0)
+    _hear(keys, hall, 4.0, now)
+    keys.get_scanner(B).window_stamp, keys.get_scanner(B).window_rssi = [now - 1], [-70]
+    advert.stamp, advert.window_stamp, advert.window_rssi = now - 9, [now - 9], [-64]
+    stale = next(r for r in coordinator._map_readings(keys, now) if r.proxy == A)
     assert stale.distance == pytest.approx(reading.distance)
     assert stale.sigma > 1.5 * reading.sigma
+    # A device every proxy hears only now and then is not stale all the time: readings taken at the
+    # same moment count as new ones do, however long ago that moment was.
+    keys.get_scanner(B).stamp, keys.get_scanner(B).window_stamp = now - 9, [now - 9]
+    together = next(r for r in coordinator._map_readings(keys, now) if r.proxy == A)
+    advert.stamp, advert.window_stamp = now, [now]
+    keys.get_scanner(B).stamp, keys.get_scanner(B).window_stamp = now, [now]
+    new = next(r for r in coordinator._map_readings(keys, now) if r.proxy == A)
+    assert together.sigma == pytest.approx(new.sigma, rel=0.05)
+    assert together.sigma < stale.sigma / 1.5
 
 
 async def test_refresh_runs_the_whole_cycle_and_saves(hass, coordinator):

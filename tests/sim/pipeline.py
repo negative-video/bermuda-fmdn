@@ -88,6 +88,8 @@ class Arm:
     left_over: bool = False  # what the wall model leaves over at the known places is mapped and used too
     # How far off a level stays is what the known places measured, not the guess for any home.
     measured: bool = False
+    # A reading's age is counted from when the device was last heard at all, not from now.
+    together: bool = False
 
 
 BASELINE = Arm("baseline")
@@ -100,7 +102,19 @@ LEFT_OVER = Arm("5 left over", level=True, sigma=True, loudness=True, grid=True,
 MEASURED = Arm(
     "6 measured", level=True, sigma=True, loudness=True, grid=True, walls=True, left_over=True, measured=True
 )
-ARMS = [BASELINE, LEVEL, SIGMA, LOUDNESS, GRID, WALLS, LEFT_OVER, MEASURED]  # each adds one change to the one before
+TOGETHER = Arm(
+    "7 together",
+    level=True,
+    sigma=True,
+    loudness=True,
+    grid=True,
+    walls=True,
+    left_over=True,
+    measured=True,
+    together=True,
+)
+# Each adds one change to the one before.
+ARMS = [BASELINE, LEVEL, SIGMA, LOUDNESS, GRID, WALLS, LEFT_OVER, MEASURED, TOGETHER]
 ORACLE = Arm("oracle walls", level=True, sigma=True, loudness=True, grid=True, walls=True, oracle=True)
 
 
@@ -254,10 +268,23 @@ class Bermuda:
         model = self.settings.walls
         return steady_db(model.unseen_rms if self.arm.measured and model is not None else None)
 
+    def quiet(self, address: str) -> float:
+        """How long ago any proxy last heard a device, as ``coordinator_map._map_quiet`` has it, when this arm uses it."""
+        now = self.clock.now
+        if not self.arm.together:
+            return 0.0
+        fresh = [
+            now - (advert.stamp or 0.0)
+            for advert in self.devices[address].adverts.values()
+            if advert.rssi_distance and now - (advert.stamp or 0.0) <= FRESH_SECONDS
+        ]
+        return min(fresh, default=0.0)
+
     def readings(self, address: str, level: int) -> list[Reading]:
         """What the proxies measure to a device, as ``coordinator_map._map_readings`` puts it together."""
         now = self.clock.now
         readings = []
+        quiet = self.quiet(address)
         for proxy in self.house.proxies:
             advert = self.devices[address].adverts.get(proxy.address)
             if advert is None or not advert.rssi_distance or now - (advert.stamp or 0.0) > FRESH_SECONDS:
@@ -273,6 +300,7 @@ class Bermuda:
                     other_floor=other_floor,
                     louder_db=self.louder_db(address),
                     steady=self.steady(),
+                    quiet=quiet,
                 )
                 readings.append(reading if self.arm.sigma else replace(reading, sigma=RATIO_SIGMA))
             else:
@@ -302,12 +330,12 @@ class Bermuda:
         if now - self.located.get(address, -math.inf) >= LOCATE_EVERY:
             self.located[address] = now
             if not self.arm.loudness:  # as it was: each fix works the loudness out afresh
-                tracker.loudness, tracker.loudness_sigma = 0.0, SCALE_SIGMA
+                tracker.loudness, tracker.loudness_sigma, tracker.elsewhere = 0.0, SCALE_SIGMA, (0.0, SCALE_SIGMA)
             # Built when the first position is asked for: while calibrating there are no settings to build from yet.
             grid = _grids(self.house, self.settings, self.arm).get(level) if self.arm.grid else None
             readings = self.readings(address, level)
             silent = self.silent(address, level, {reading.proxy for reading in readings})
-            tracker.update(readings, now, silent, grid)
+            tracker.update(readings, now, silent, grid, self.quiet(address))
         return tracker.fix
 
 

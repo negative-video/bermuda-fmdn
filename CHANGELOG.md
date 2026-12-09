@@ -9,6 +9,23 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.7.4] (2026-12-08)
+
+### Fixed
+
+- **A device its proxies hear only now and then is placed by all of them again.** A reading counted for less
+  the longer ago it was taken, as if the device had been walking away ever since, and most of all at the proxy
+  nearest to it. A thermometer that every proxy hears about every ten seconds had all its readings taken for
+  stale nearly all the time; the proxy half a metre from it counted for next to nothing, and the far ones drew
+  it 3 m off. A reading's age is now counted from the moment the device was last heard by any proxy: readings
+  taken together agree with each other however long ago that was. A proxy that missed the last advert the
+  others heard still counts for less, as before. The position's error grows a little with the time since the
+  device was last heard, since it may have moved.
+
+  The same thermometer's readings, placed again offline: 1.3 m off (was 2.9 to 3.1 m with readings 2 to 10
+  seconds old). The simulator's devices are heard every second or two and gain nothing from this; it has them
+  slightly worse (typically up to 0.2 m, and the device is inside the error circle 2 to 6 points less often).
+
 ## [0.7.3] (2026-12-08)
 
 ### Fixed

@@ -125,14 +125,15 @@ def proxy_reading(
     other_floor: bool,
     louder_db: float = 0.0,
     steady: float = STEADY_DB,
+    quiet: float = 0.0,
 ) -> Reading:
     """
     One proxy's reading of a device, as the position solver wants it.
 
     The distance is the one its level over the last seconds stands for (``BermudaAdvert.level_distance``).
     How far off that distance may be goes with it: a proxy that heard the device once, or last
-    heard it a while ago, counts for less than one that has just heard it many times
-    (``rssi_window.scatter_db``, ``position.reading_sigma``).
+    heard it a while before the others did, counts for less than one that has just heard it many
+    times (``rssi_window.scatter_db``, ``position.reading_sigma``).
 
     An advert with a distance and no readings to take a level from (one that was given its distance
     some other way) goes by that distance, with the scatter a reading has when nothing is known of it.
@@ -141,6 +142,11 @@ def proxy_reading(
     map knows better (its wall model has its own figure for a device at a known place).
     ``steady``: how far off a level stays in this home however long a proxy listens, where the
     wall model has measured that (``rssi_window.steady_db``).
+    ``quiet``: how long ago any proxy last heard the device. A reading's age is counted from
+    then, not from now: readings taken at the same moment agree with each other however long ago
+    that was, and say where the device was then. Counted from now, a thermometer its proxies hear
+    every ten seconds had every reading taken for stale, the one from the proxy half a metre away
+    most of all, and was drawn 3 m off (a real house, 2026-12-08).
     """
     proxy = advert.scanner_address
     louder = 10 ** (louder_db / (10 * cast("float", advert.conf_attenuation))) if louder_db else 1.0
@@ -149,7 +155,8 @@ def proxy_reading(
         metres = cast("float", advert.rssi_distance) * louder
         return Reading(place[0], place[1], metres, rise, other_floor, proxy=proxy)
     metres, level = measured
-    sigma = reading_sigma(scatter_db(level, steady), cast("float", advert.conf_attenuation), level.age, metres)
+    age = max(level.age - quiet, 0.0)
+    sigma = reading_sigma(scatter_db(level, steady), cast("float", advert.conf_attenuation), age, metres)
     return Reading(place[0], place[1], metres * louder, rise, other_floor, sigma, proxy)
 
 
@@ -686,12 +693,17 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         pins = {address: place for address, place in self.map_pins().items() if address in by_address}
         self.map_plan = apply_pins(plan, pins, mirror=bool(self.options.get(CONF_MAP_MIRROR, False)))
 
+    def _map_quiet(self, device: BermudaDevice, now: float) -> float:
+        """How long ago any proxy last heard a device (0 when none hears it now)."""
+        return min((now - (advert.stamp or 0.0) for advert in self._map_heard(device, now)), default=0.0)
+
     def _map_readings(self, device: BermudaDevice, now: float) -> list[Reading]:
         """What the placed proxies currently measure to a device, as the solver wants it."""
         readings = []
         floor_height = self.map_floor_height()
         louder = self._map_louder(device)
         steady = self._map_steady(device)
+        quiet = self._map_quiet(device, now)
         for advert in self._map_heard(device, now):
             place = self.map_plan.get(advert.scanner_address)
             if place is None:
@@ -702,7 +714,9 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             )
             rise = floor_height * abs(proxy_level - device.floor_level) if other_floor else 0.0  # type: ignore[operator]
             readings.append(
-                proxy_reading(advert, place, rise, now, other_floor=other_floor, louder_db=louder, steady=steady)
+                proxy_reading(
+                    advert, place, rise, now, other_floor=other_floor, louder_db=louder, steady=steady, quiet=quiet
+                )
             )
         return readings
 
@@ -887,6 +901,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
                 self._map_silent(device, now),
                 # On a scanned floor every place is weighed, with the walls counted.
                 self._map_grids.grids.get(device.floor_id) if device.floor_id else None,
+                self._map_quiet(device, now),
             )
             if perf_counter() - started > LOCATE_BUDGET:
                 break  # at least one each cycle, however slow the machine
