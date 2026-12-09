@@ -897,6 +897,8 @@ async def test_known_places_calibrate_the_distances(hass, setup_bermuda_entry, c
     assert call.data == {"entity_id": number.entity_id, "value": strengths["Relay"][1]}
     again = entry.runtime_data.coordinator  # Bermuda started again with them
     assert again is not live
+    # The distances between the proxies were worked out with the old corrections: they are measured again.
+    assert again.map_pairs.samples == {}
     assert again.options[CONF_ATTENUATION] == said["attenuation"]["then"]
     assert [spot["id"] for spot in again.map_spots] == ["spot0", "spot1", "spot2", "spot3", "gone"]
     # The proxies corrected from known places are remembered: the room estimate relies on those corrections.

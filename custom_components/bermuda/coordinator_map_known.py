@@ -66,6 +66,7 @@ if TYPE_CHECKING:
 
     from . import BermudaConfigEntry
     from .bermuda_device import BermudaDevice
+    from .map_layout import PairDistances
     from .map_walls import ScannedFloor
 
 KNOWN_STORAGE_KEY = "bermuda_map_spots"
@@ -98,6 +99,7 @@ class BermudaMapKnownMixin:
         last_training: dict[str, dict[str, Any]]
         _map_grids_next: float
         _map_model_next: float
+        map_pairs: PairDistances
 
         def map_pins(self) -> dict[str, tuple[float, float]]: ...  # noqa: D102
         def map_listening(self, now: float) -> set[str]: ...  # noqa: D102
@@ -545,6 +547,12 @@ class BermudaMapKnownMixin:
                 device.set_ref_power(power)
         now = self.options.get(CONF_RSSI_OFFSETS) or {}
         changed = {proxy: offset for proxy, offset in proposal.offsets.items() if offset != now.get(proxy, 0.0)}
+        # The distances between proxies were worked out with the settings as they were: those of a proxy
+        # whose correction changes (all of them, with another fade rate) are measured again.
+        if proposal.attenuation != float(self.options.get(CONF_ATTENUATION, DEFAULT_ATTENUATION)):
+            self.map_pairs.forget()
+        for proxy in changed:
+            self.map_pairs.forget(proxy)
         if changed:
             apply_scanner_offsets(self.hass, self.config_entry, changed)
         changes: dict[str, Any] = {}
