@@ -608,7 +608,15 @@ class BermudaMapPanel extends HTMLElement {
   /** The pinned proxies that were not listening when a spot was made, as a sentence ("": there are none). */
   _lacks(spot) {
     const missing = spot.missing || [];
-    return missing.length ? `${missing.join(", ")} ${missing.length === 1 ? "was" : "were"} not listening when this spot was made.` : "";
+    if (!missing.length) return "";
+    const one = missing.length === 1;
+    return `${missing.join(", ")} ${one ? "was" : "were"} not listening when this spot was made. Set ${spot.name} down here again to add ${one ? "it" : "them"}.`;
+  }
+
+  /** Would a device put down here refresh a spot of its own: is one of them on this floor close enough? */
+  _refreshes(address, x, y) {
+    const within = this._data.here_refresh_meters || 1;
+    return (this._data.spots || []).some((spot) => spot.device === address && spot.floor_id === this._floor && Math.hypot(spot.x - x, spot.y - y) <= within);
   }
 
   _tracked(address) {
@@ -1131,10 +1139,14 @@ class BermudaMapPanel extends HTMLElement {
       ? `<label class="check"><input type="checkbox" data-teach ${this._teach ? "checked" : ""}> <span>With <i>It is here now</i>, also teach Bermuda ${esc(area)} from this spot. It then has to stay there for up to ${long}, not ${short}.</span></label>`
       : `<p>With <i>It is here now</i>, no room is taught from this spot: ${room ? `${esc(room)} is not one of your areas` : "it is not in a scanned room"}.</p>`;
     const lasts = area ? `${short}, or up to ${long} when it also teaches the room (the box below)` : short;
+    const again = this._refreshes(ask.address, ask.x, ask.y)
+      ? `<p>${esc(tracked.name)} has a spot here already. <i>It is here now</i> refreshes that spot: the proxies that hear it now replace what they heard then${area ? ", and the room is taught again from it" : ""}.</p>`
+      : "";
     return (
       `<div class="card ask"><b>${esc(tracked.name)}</b> at x ${this._n(ask.x)}, y ${this._n(ask.y)} ${this._units.name}${room ? `, in ${esc(room)}` : ""}.` +
       `<p><b>It stays here</b>: it never moves (a TV, a relay, a base station). The map shows it there, and every reading of it helps to calibrate the distances.</p>` +
       `<p><b>It is here now</b>: you have just set it down on that spot (a phone). Bermuda listens to it there until a countdown ends: ${lasts}. Leave it still until then.</p>` +
+      again +
       teach +
       `<div class="buttons"><button class="main" data-stay>It stays here</button><button class="main" data-here>It is here now</button><button class="small" data-cancel>Cancel</button></div></div>`
     );
@@ -1160,7 +1172,7 @@ class BermudaMapPanel extends HTMLElement {
       const spotHeard = run.seconds - run.seconds_left >= (this._data.here_seconds || 40);
       const stop = taught && spotHeard ? `Stop (keeps the spot, not ${esc(run.room)})` : "Stop";
       return (
-        `<div class="card ask"><b>Listening to ${esc(run.name)}</b> where you put it: ${left}. Leave it still.` +
+        `<div class="card ask"><b>Listening to ${esc(run.name)}</b> where you put it: ${left}. Leave it still.${run.refresh ? " This refreshes the spot it has there." : ""}` +
         `<progress max="${run.seconds}" value="${run.seconds - run.seconds_left}"></progress>` +
         `<p>${run.proxies} ${run.proxies === 1 ? "proxy hears" : "proxies hear"} it so far.</p>${teaching(run)}` +
         (this._admin ? `<div class="buttons"><button class="small" data-stop>${stop}</button></div>` : "") +
@@ -1169,7 +1181,7 @@ class BermudaMapPanel extends HTMLElement {
     }
     if (done) {
       const kept = done.kept
-        ? `<b>${esc(done.name)}</b>: spot kept, heard by ${done.proxies} ${done.proxies === 1 ? "proxy" : "proxies"}.`
+        ? `<b>${esc(done.name)}</b>: spot ${done.refresh ? "refreshed" : "kept"}, heard by ${done.proxies} ${done.proxies === 1 ? "proxy" : "proxies"}.`
         : `<b>${esc(done.name)}</b>: no proxy heard it often enough, so nothing was kept. Is it awake and sending?`;
       return `<div class="card">${kept}${teaching(done)}</div>`;
     }

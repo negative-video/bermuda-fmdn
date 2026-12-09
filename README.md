@@ -322,6 +322,12 @@ that day, has said nothing about the spot, which is not the same as having liste
 list then reads *heard by 4 of 7* for that spot, with the missing proxies named when you point at it, and the
 spot's ring on the plan is dashed.
 
+Set the device down on one of its own spots again (within a meter of it, on the same floor) and **It is here now**
+refreshes that spot, where it would otherwise add one. The proxies that hear the device now replace what they
+heard then, a proxy that is new adds its figure, and a proxy that does not hear it this time keeps its old one.
+If the visit teaches the room, it teaches the same room spot again, so the room does not end up with two. The
+page says beforehand that the spot will be refreshed, and *spot refreshed* when it is done.
+
 **Distances from known places** at the bottom of the list then shows what all of that says: the fade rate of your
 home, a correction for each proxy that hears louder or quieter than the others, and each placed device's own
 strength at 1 m, beside what they are now, with how far off Bermuda's distances to those places are before and

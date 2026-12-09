@@ -21,6 +21,7 @@ from custom_components.bermuda.const import (
     CONF_SCANNER,
     DOMAIN,
     LEARN_MAX_SECONDS,
+    LEARN_MIN_SAMPLES,
     SUBENTRY_TYPE_CALIBRATION,
 )
 from custom_components.bermuda.coordinator_map import ALIVE_SECONDS
@@ -31,6 +32,7 @@ from custom_components.bermuda.coordinator_map_known import (
     MAX_SPOTS,
     OLD_SPOT_DB,
     PIN_MOVED_METERS,
+    REFRESH_METERS,
 )
 from custom_components.bermuda.map_calibrate import MIN_READINGS
 from custom_components.bermuda.position import Fix
@@ -324,8 +326,8 @@ async def test_a_device_that_is_here_now_leaves_a_spot_and_teaches_its_room(
     live.map_forget_spots([spot["id"]])
     assert live.map_spots == []
     live.map_place(devices={PHONE: None})
-    for _ in range(MAX_SPOTS + 2):
-        live.map_here_start(PHONE, 2.0, 1.5, "main_floor", teach=False)
+    for number in range(MAX_SPOTS + 2):
+        live.map_here_start(PHONE, 2.0 * number, 1.5, "main_floor", teach=False)
         live.map_here["heard"] = {A: [-60.0] * MIN_READINGS}
         live._known_sample(live.map_here["until"])
     assert len(live.map_spots) == MAX_SPOTS
@@ -388,8 +390,9 @@ async def test_listening_lasts_as_long_as_the_room_is_being_taught(hass, setup_b
     live.map_here_stop()
     assert live.map_here is None
     assert not live.training_status(PHONE)["training"]
-    assert live.map_here_done["kept"] is True
-    assert len(live.map_spots) == 2
+    assert (live.map_here_done["kept"], live.map_here_done["refresh"]) == (True, True)
+    assert len(live.map_spots) == 1  # put down where it was before: the same spot
+    assert live.map_spots[0]["label"] == "Map 2.0, 1.5"  # what it taught the first time stands
 
     # Without a room to teach it is the 40 seconds, as the page says.
     live.map_here_start(PHONE, 2.0, 1.5, "main_floor", teach=False)
@@ -557,9 +560,9 @@ async def test_a_spot_knows_which_proxies_were_listening_when_it_was_made(
     live, kitchen, bedroom, lounge = await _house(hass, entry, home)  # A and B are pinned, C is not
     _device(live, PHONE, "Phone")
 
-    def put_down(heard, reporting=()) -> dict:
-        """The phone set down in the kitchen and heard by these proxies, while those were reporting."""
-        live.map_here_start(PHONE, 2.0, 1.5, "main_floor", teach=False)
+    def put_down(heard, reporting=(), x=2.0) -> dict:
+        """The phone set down somewhere new and heard by these proxies, while those were reporting."""
+        live.map_here_start(PHONE, x, 1.5, "main_floor", teach=False)
         over = live.map_here["until"]
         for proxy in (kitchen, bedroom, lounge):
             proxy.last_seen = over if proxy in reporting else over - ALIVE_SECONDS - 1
@@ -573,9 +576,9 @@ async def test_a_spot_knows_which_proxies_were_listening_when_it_was_made(
     # No proxy is known to be reporting (Bermuda has only just started): every one of them counts.
     assert put_down([A])["listening"] == [A, B, C]
     # The bedroom proxy was offline: it has said nothing about this spot, and the page says so.
-    assert put_down([A], reporting=[kitchen, lounge])["listening"] == [A, C]
+    assert put_down([A], reporting=[kitchen, lounge], x=4.0)["listening"] == [A, C]
     # A proxy that heard the device was listening, whatever else is known of it.
-    assert put_down([B, C], reporting=[kitchen])["listening"] == [A, B, C]
+    assert put_down([B, C], reporting=[kitchen], x=6.0)["listening"] == [A, B, C]
     assert shown() == [(1, 1, 2, []), (1, 1, 2, ["Bedroom"]), (2, 1, 2, [])]
     assert live.map_listening(0.0) == {A, B, C}
 
@@ -596,6 +599,139 @@ async def test_a_spot_knows_which_proxies_were_listening_when_it_was_made(
         (1, 1, 3, ["Lounge"]),
         (1, 1, 3, ["Kitchen", "Lounge"]),
     ]
+    await hass.async_block_till_done()
+
+
+async def test_putting_the_phone_down_again_near_a_spot_refreshes_that_spot(
+    hass, setup_bermuda_entry, coordinator, plans, home
+):  # noqa: F811
+    entry = setup_bermuda_entry
+    live, kitchen, bedroom, lounge = await _house(hass, entry, home)
+    phone = _device(live, PHONE, "Phone")
+    _device(live, TV, "TV")
+
+    def listen(heard: dict, *, taught: bool | None = None) -> dict:
+        """What the proxies make of the device where it was put down, and how the teaching of its room ends."""
+        over = live.map_here["until"]
+        for proxy in (kitchen, bedroom, lounge):
+            proxy.last_seen = over if proxy.address in heard else 0.0
+        live.map_here["heard"] = {proxy: [level] * MIN_READINGS for proxy, level in heard.items()}
+        if taught is not None:
+            run = live._training[PHONE]
+            for _ in range(LEARN_MIN_SAMPLES if taught else 1):
+                run.profile.add_sample(heard)
+            live._finish_training(phone, run)
+        live._known_sample(over)
+        return live.map_page(plan=False)["here_done"]
+
+    def rooms() -> dict:
+        return {
+            f"{area}: {spot.label}": {proxy: stat.mean for proxy, stat in spot.stats.items()}
+            for area, spots in live.room_profiles.rooms().items()
+            for spot in spots
+        }
+
+    # Put down in the kitchen for the first time: a spot, and a room spot taught from it.
+    live._map_grids_next = live._map_model_next = 999.0
+    live.map_here_start(PHONE, 2.0, 1.5, "main_floor")
+    assert live.map_page(plan=False)["here"]["refresh"] is False
+    done = listen({A: -60.0, B: -75.0}, taught=True)
+    assert (done["kept"], done["refresh"]) == (True, False)
+    (first,) = live.map_spots
+    assert (first["area_id"], first["label"], first["listening"]) == ("kitchen", "Map 2.0, 1.5", [A, B])
+    assert rooms() == {"kitchen: Map 2.0, 1.5": {A: -60.0, B: -75.0}}
+    assert (live._map_grids_next, live._map_model_next) == (0.0, 0.0)  # the wall model is fitted again at once
+    assert live.map_page(plan=False)["here_refresh_meters"] == REFRESH_METERS
+
+    # Put down again half a meter on: that spot is refreshed. It keeps its id and takes the new place; the
+    # proxies that hear it now replace their figures, the bedroom proxy keeps its own, and those that were
+    # listening either time were listening. The room is taught again under the spot's name, not a second time.
+    live.map_here_start(PHONE, 2.4, 1.9, "main_floor")
+    here = live.map_page(plan=False)["here"]
+    assert here["refresh"] is True
+    assert "spot" not in here
+    assert "taught" not in here
+    assert live._training[PHONE].label == "Map 2.0, 1.5"
+    done = listen({A: -58.0, C: -70.0}, taught=True)
+    assert (done["kept"], done["refresh"], done["proxies"]) == (True, True, 2)
+    (again,) = live.map_spots
+    assert (again["id"], again["x"], again["y"]) == (first["id"], 2.4, 1.9)
+    assert again["heard"] == {A: [-58.0, MIN_READINGS], B: [-75.0, MIN_READINGS], C: [-70.0, MIN_READINGS]}
+    assert (again["listening"], again["label"]) == ([A, B, C], "Map 2.0, 1.5")
+    assert rooms() == {"kitchen: Map 2.0, 1.5": {A: -58.0, C: -70.0}}
+
+    # Without teaching, with a teaching that heard too little, and with one that was given up, the spot is
+    # refreshed all the same, and what it taught before stands.
+    live.map_here_start(PHONE, 2.4, 1.9, "main_floor", teach=False)
+    assert listen({A: -57.0})["refresh"] is True
+    live.map_here_start(PHONE, 2.4, 1.9, "main_floor")
+    assert listen({A: -56.0}, taught=False)["refresh"] is True
+    live.map_here_start(PHONE, 2.4, 1.9, "main_floor")
+    live.map_here["heard"] = {A: [-55.0] * MIN_READINGS}
+    live.map_here["started"] -= HERE_SECONDS
+    live.map_here_stop()
+    assert live.map_here_done["refresh"] is True
+    (again,) = live.map_spots
+    assert (again["id"], again["heard"][A], again["label"]) == (first["id"], [-55.0, MIN_READINGS], "Map 2.0, 1.5")
+    assert rooms() == {"kitchen: Map 2.0, 1.5": {A: -58.0, C: -70.0}}
+    # Not heard this time: the spot stays as it was.
+    live.map_here_start(PHONE, 2.4, 1.9, "main_floor", teach=False)
+    done = listen({})
+    assert (done["kept"], done["refresh"]) == (False, False)
+    assert live.map_spots == [again]
+
+    # Further off than that, on another floor, or another device: a spot of its own.
+    for device, place in (
+        (PHONE, (2.4 + REFRESH_METERS + 0.1, 1.9, "main_floor")),
+        (PHONE, (2.4, 1.9, "upstairs")),
+        (TV, (2.4, 1.9, "main_floor")),
+    ):
+        live.map_here_start(device, *place, teach=False)
+        assert live.map_here["refresh"] is False
+        assert listen({A: -60.0})["refresh"] is False
+    assert [spot["id"] == first["id"] for spot in live.map_spots] == [True, False, False, False]
+    # Between two of its spots, the nearer one is refreshed. The newest spot is the last.
+    live.map_here_start(PHONE, 2.9, 1.9, "main_floor", teach=False)
+    assert listen({A: -50.0})["refresh"] is True
+    assert [spot["heard"][A][0] for spot in live.map_spots] == [-60.0, -60.0, -60.0, -50.0]
+    assert live.map_spots[-1]["id"] == first["id"]
+
+    # A spot kept before levels were holds middle readings: what it keeps of them is raised to levels.
+    live.map_spots = [
+        {"id": "old", "device": TV, "name": "TV", "x": 6.0, "y": 1.5, "floor_id": "main_floor", "at": "2026-01-01"}
+        | {"heard": {A: [-66.0, 9], B: [-80.0, 7]}}
+    ]
+    live.map_here_start(TV, 6.2, 1.5, "main_floor", teach=False)
+    assert listen({A: -63.0})["refresh"] is True
+    (raised,) = live.map_spots
+    assert raised["heard"] == {A: [-63.0, MIN_READINGS], B: [-80.0 + OLD_SPOT_DB, 7]}
+    assert (raised["levels"], raised["listening"], raised["at"] > "2026-01-01") == (True, [A, B], True)
+    assert "label" not in raised
+
+    # Put down again on the other side of a wall, the spot teaches the room it is in now and no longer the
+    # one it was in. Another spot that taught the same room spot keeps it.
+    live.room_profiles.forget()
+    live.map_spots = []
+    live.map_here_start(PHONE, 3.6, 1.5, "main_floor")
+    listen({A: -60.0, C: -62.0}, taught=True)
+    assert rooms() == {"kitchen: Map 3.6, 1.5": {A: -60.0, C: -62.0}}
+    live.map_here_start(PHONE, 4.4, 1.5, "main_floor")
+    assert (live.map_here["room"], live._training[PHONE].label) == ("Lounge", "Map 4.4, 1.5")
+    assert listen({A: -66.0, C: -55.0}, taught=True)["refresh"] is True
+    (moved,) = live.map_spots
+    assert (moved["area_id"], moved["label"]) == ("lounge", "Map 4.4, 1.5")
+    assert rooms() == {"lounge: Map 4.4, 1.5": {A: -66.0, C: -55.0}}
+    live.map_spots = [moved, {**moved, "id": "twin", "device": TV}]
+    live.map_here_start(PHONE, 3.6, 1.5, "main_floor")
+    listen({A: -60.0, C: -62.0}, taught=True)
+    assert sorted(rooms()) == ["kitchen: Map 3.6, 1.5", "lounge: Map 4.4, 1.5"]
+
+    # A spot that is forgotten while the device is listened to on it: a new one.
+    live.map_here_start(PHONE, 3.6, 1.5, "main_floor", teach=False)
+    assert live.map_here["refresh"] is True
+    live.map_spots = []
+    assert listen({A: -60.0})["refresh"] is False
+    assert [spot["id"] == moved["id"] for spot in live.map_spots] == [False]
     await hass.async_block_till_done()
 
 

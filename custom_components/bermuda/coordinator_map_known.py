@@ -13,6 +13,9 @@ On the map page a tracked device can be dragged onto the plan in two ways:
   countdown, and the phone can be picked up when it ends. A spot also keeps which proxies were
   listening when it was made (``listening``): a proxy added since has said nothing about that
   spot, which is not the same as having listened there and heard nothing, and the page says so.
+  Put down again within ``REFRESH_METERS`` of a spot of its own, a device *refreshes* that spot:
+  the proxies that hear it now replace their old figures (and a new proxy adds its own), the
+  others keep theirs, and the room is taught again under the spot's name, not a second time.
 
 Both feed ``map_calibrate.propose``, which works out the fade rate, each proxy's correction and
 each device's own strength from those known distances; ``map_calibrate`` (here) saves them with
@@ -74,6 +77,7 @@ KEEP_READINGS = 90  # readings kept of a fixed device by one proxy: the newest, 
 MAX_SPOTS = 80  # spots kept; the oldest go first
 OLD_SPOT_DB = 3.0  # a level is about this far above the middle reading a spot kept before levels were
 PIN_MOVED_METERS = 1.0  # a pin dragged further than this is a proxy that was moved: what it heard before is forgotten
+REFRESH_METERS = 1.0  # a device put down again this close to a spot of its own refreshes that spot
 
 
 class BermudaMapKnownMixin:
@@ -90,6 +94,7 @@ class BermudaMapKnownMixin:
         map_walls: dict[str, ScannedFloor]
         _scanners: set[BermudaDevice]
         _training: dict[str, Any]
+        last_training: dict[str, dict[str, Any]]
         _map_grids_next: float
         _map_model_next: float
 
@@ -101,6 +106,7 @@ class BermudaMapKnownMixin:
             self, device: BermudaDevice, area_id: str, *, replace: bool = False, label: str = ""
         ) -> dict[str, Any]: ...
         def training_status(self, address: str) -> dict[str, Any]: ...  # noqa: D102
+        def reset_learning(self, area_id: str | None = None, label: str | None = None) -> bool: ...  # noqa: D102
         def _update_options(self, **changes: Any) -> None: ...
 
     def _known_init(self, hass: HomeAssistant) -> None:
@@ -203,8 +209,24 @@ class BermudaMapKnownMixin:
 
     # --- it is here now ---------------------------------------------------------
 
+    def _known_spot_near(self, address: str, x: float, y: float, floor_id: str | None) -> dict[str, Any] | None:
+        """The spot of its own a device is put down on again: its nearest on that floor within ``REFRESH_METERS``."""
+        near = [
+            (math.hypot(spot["x"] - x, spot["y"] - y), number)
+            for number, spot in enumerate(self.map_spots)
+            if spot["device"] == address and spot.get("floor_id") == floor_id
+        ]
+        apart, number = min(near, default=(math.inf, 0))
+        return self.map_spots[number] if apart <= REFRESH_METERS else None
+
     def map_here_start(self, address: str, x: float, y: float, floor_id: str | None, *, teach: bool = True) -> None:
-        """Start listening to a device that was just put down at a spot; with ``teach``, teach its room too."""
+        """
+        Start listening to a device that was just put down at a spot; with ``teach``, teach its room too.
+
+        On a spot of its own (``_known_spot_near``) the listening refreshes that spot, and the room
+        is taught under the name the spot taught it by before: ``start_training`` then teaches that
+        room spot again, where a new name would add a second one beside it.
+        """
         device = self._known_device(address)
         if address in self.map_placed():
             msg = f"{device.name} has a fixed place on the map. Take it off that place first."
@@ -214,10 +236,14 @@ class BermudaMapKnownMixin:
         room = drawn.room_at(x, y) if drawn is not None else None
         area = self.map_room_area(floor_id, room.name) if floor_id and room else None
         self.map_here_stop()
+        again = self._known_spot_near(address, x, y, floor_id)
+        taught = None  # the room spot this visit teaches: its area and its name
         if teach and area is not None:
-            self.start_training(device, area.id, label=f"Map {x:.1f}, {y:.1f}")
+            same_room = again is not None and again.get("area_id") == area.id
+            taught = [area.id, (again.get("label") if again and same_room else None) or f"Map {x:.1f}, {y:.1f}"]
+            self.start_training(device, taught[0], label=taught[1])
         now = monotonic_time_coarse()
-        teaching = bool(teach and area is not None)
+        teaching = taught is not None
         self.map_here = {
             "device": address,
             "name": device.name,
@@ -229,6 +255,9 @@ class BermudaMapKnownMixin:
             "heard": {},
             "room": area.name if area is not None else None,
             "teaching": teaching,
+            "refresh": again is not None,
+            "spot": again["id"] if again is not None else None,  # the spot it refreshes
+            "taught": taught,
         }
         self.map_here_done = None
         # Only what the proxies hear from now on was heard at this spot.
@@ -245,8 +274,8 @@ class BermudaMapKnownMixin:
         run = self.map_here
         if run is None:
             return
-        if run["teaching"]:
-            self._training.pop(run["device"], None)
+        if run["teaching"] and self._training.pop(run["device"], None) is not None:
+            run["taught"] = None
         now = monotonic_time_coarse()
         if now - run["started"] >= HERE_SECONDS:
             self._known_finish_here(now)
@@ -266,7 +295,15 @@ class BermudaMapKnownMixin:
         return set(spot["listening"] if "listening" in spot else spot["heard"])
 
     def _known_finish_here(self, now: float) -> None:
-        """The listening is over: keep the spot if a proxy heard enough of the device."""
+        """
+        The listening is over: keep the spot if a proxy heard enough of the device.
+
+        A spot that taught its room keeps which room spot that was (``area_id`` and ``label``), so
+        that it can teach that one again. A listening that refreshes a spot (``map_here_start``)
+        leaves that spot with its id, at the new place and time: each proxy that heard the device
+        now replaces its old figure, the others keep theirs, and the proxies that were listening
+        either time were listening.
+        """
         run, self.map_here = self.map_here, None
         assert run is not None  # noqa: S101
         heard = {
@@ -274,8 +311,9 @@ class BermudaMapKnownMixin:
             for proxy, readings in run["heard"].items()
             if len(readings) >= MIN_READINGS
         }
+        old = next((spot for spot in self.map_spots if heard and spot["id"] == run["spot"]), None)
         done = {key: run[key] for key in ("device", "name", "x", "y", "floor_id", "room", "teaching")}
-        done.update(kept=bool(heard), proxies=len(heard))
+        done.update(kept=bool(heard), proxies=len(heard), refresh=old is not None)
         if heard:
             spot = {key: run[key] for key in ("device", "name", "x", "y", "floor_id")}
             spot.update(
@@ -285,9 +323,36 @@ class BermudaMapKnownMixin:
                 levels=True,
                 listening=sorted({*self.map_listening(now), *heard}),
             )
-            self.map_spots = [*self.map_spots, spot][-MAX_SPOTS:]
+            # The room spot it taught, unless that teaching was given up or heard too little to be kept.
+            if run["taught"] and self.last_training.get(run["device"], {}).get("kept", True):
+                spot.update(area_id=run["taught"][0], label=run["taught"][1])
+            if old is not None:
+                spot = self._known_refreshed(old, spot)
+            self.map_spots = [*(kept for kept in self.map_spots if kept is not old), spot][-MAX_SPOTS:]
+            if old is not None and old.get("area_id") != spot.get("area_id"):
+                self._known_forget_taught(old)  # it teaches another room now, and no longer the one it was in
             self._known_store.async_delay_save(self._known_data, 1.0)
+            self._map_grids_next = self._map_model_next = 0.0  # the wall model goes by the known places as they are
         self.map_here_done = done
+
+    def _known_refreshed(self, old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, Any]:
+        """A spot the device was put down on again: the new one, with what only the old one has."""
+        # What the old spot holds is put as levels, as the new figures are.
+        raise_by = 0.0 if old.get("levels") else OLD_SPOT_DB
+        before = {proxy: [round(float(rssi) + raise_by, 1), count] for proxy, (rssi, count) in old["heard"].items()}
+        return {
+            **old,  # the room spot it taught stays the one it teaches, if this visit taught none
+            **new,
+            "id": old["id"],
+            "heard": {**before, **new["heard"]},
+            "listening": sorted(self._known_listened(old) | set(new["listening"])),
+        }
+
+    def _known_forget_taught(self, spot: Mapping[str, Any]) -> None:
+        """Forget the room spot a spot taught and no longer does, unless another spot teaches that same one."""
+        taught = (spot.get("area_id"), spot.get("label"))
+        if all(taught) and not any((other.get("area_id"), other.get("label")) == taught for other in self.map_spots):
+            self.reset_learning(*taught)
 
     def map_forget_spots(self, ids: list[str]) -> None:
         """Forget spots (by their id)."""
@@ -512,7 +577,8 @@ class BermudaMapKnownMixin:
         def run(state: dict[str, Any] | None, **more: Any) -> dict[str, Any] | None:
             if state is None:
                 return None
-            shown = {key: value for key, value in state.items() if key not in ("heard", "started", "until")}
+            hidden = ("heard", "started", "until", "spot", "taught")
+            shown = {key: value for key, value in state.items() if key not in hidden}
             status = self.training_status(state["device"]) if state["teaching"] else None
             if status is not None:
                 keys = ("training", "samples", "samples_wanted", "last_result")
@@ -557,5 +623,6 @@ class BermudaMapKnownMixin:
             "here_done": run(self.map_here_done),
             "here_seconds": round(HERE_SECONDS),
             "here_teach_seconds": round(LEARN_MAX_SECONDS),
+            "here_refresh_meters": REFRESH_METERS,
             "readings": len(self.map_observations()),
         }
