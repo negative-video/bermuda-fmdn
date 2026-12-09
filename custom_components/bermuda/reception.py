@@ -27,7 +27,11 @@ of a device and miss the same ones (2026-12-08, four proxies), which a share can
 proxy that listens too little. Comparing proxies with each other needs neither.
 
 The gaps also say what a proxy's silence is worth (:meth:`ReceptionLog.chance_heard`): a proxy
-that would hear a tag every ten seconds may well have missed it for a quarter of a minute.
+that would hear a tag every ten seconds may well have missed it for a quarter of a minute. Only
+a proxy that is listening can be silent, so the log also keeps when each proxy last reported
+anything at all, of any device (:meth:`ReceptionLog.reported`): one that was away (restarting,
+off the network) says nothing of the time it was away, and one that shows nothing yet of how
+well it hears says nothing at all.
 
 Pure math: nothing here touches Home Assistant.
 """
@@ -48,6 +52,7 @@ MIN_GAPS = 5  # gaps needed before an average gap is trusted
 STRONG_DBM = -80.0  # a device at least this loud at a proxy should be heard about as often as anywhere
 BETWEEN_GAPS = 3.0  # a proxy that heard a device within this many of its usual gaps is between two hearings, not silent
 SUMMARY_EVERY = 30.0  # seconds a worked-out summary is reused for: the gaps change slowly, the fixes ask often
+OUTAGE = 30.0  # a proxy that reported nothing at all for longer than this was away, not hearing nothing
 
 
 @dataclass
@@ -83,6 +88,8 @@ class ReceptionLog:
     links: dict[tuple[str, str], Link] = field(default_factory=dict)  # (device, proxy) -> hearings
     # device -> [when its present stay began, when any proxy last heard it]: a stay ends with LONG_GAP unheard
     around: dict[str, list[float]] = field(default_factory=dict)
+    # proxy -> [when it came back from being away, when it last reported anything at all]
+    listening: dict[str, list[float]] = field(default_factory=dict)
     _kept: tuple[float, Summary] | None = None  # the summary last worked out for chance_heard, and when
 
     def note(self, device: str, proxy: str, stamp: float, level: float | None) -> None:
@@ -100,6 +107,24 @@ class ReceptionLog:
         if stamp - stay[1] >= LONG_GAP:
             stay[0] = stamp  # back after being away: what a proxy did not hear before then says nothing now
         stay[1] = max(stay[1], stamp)
+        self.reported(proxy, stamp)
+
+    def reported(self, proxy: str, stamp: float) -> None:
+        """
+        Take in that a proxy reported something at ``stamp`` (monotonic seconds): any device at all, tracked or not.
+
+        Call it with the proxy's newest report every cycle. After more than OUTAGE with nothing
+        from it the proxy was away, and what it did not hear until now says nothing.
+        """
+        seen = self.listening.setdefault(proxy, [stamp, stamp])
+        if stamp - seen[1] > OUTAGE:
+            seen[0] = stamp
+        seen[1] = max(seen[1], stamp)
+
+    def last_report(self, proxy: str) -> float:
+        """When the proxy last reported anything at all (never: minus infinity)."""
+        seen = self.listening.get(proxy)
+        return seen[1] if seen is not None else -math.inf
 
     def trim(self, now: float, devices: set[str] | None = None) -> None:
         """Drop hearings older than WINDOW, and everything about devices not in ``devices`` (if given)."""
@@ -114,6 +139,8 @@ class ReceptionLog:
         for device in list(self.around):
             if device not in heard:
                 del self.around[device]
+        for proxy in [proxy for proxy, seen in self.listening.items() if now - seen[1] > WINDOW]:
+            del self.listening[proxy]
         self._kept = None
 
     def summary(self) -> Summary:
@@ -162,9 +189,14 @@ class ReceptionLog:
 
         It rests on how long the proxy has heard nothing of the device during the device's present
         stay, how often the proxy that hears the device most often hears it, and how this proxy does
-        against the best in general (as well, if nothing shows otherwise). No proxy with enough
-        hearings of the device yet means no opinion: 0. The gaps are worked out again every
-        SUMMARY_EVERY seconds, not every time.
+        against the best in general. No proxy with enough hearings of the device yet means no
+        opinion: 0. So does a proxy that shows nothing yet of how it does against the best (new, or
+        one that hears nothing loud that another proxy hears too): taking it to hear as well as the
+        best made the silence of a proxy that hears next to nothing count in full. The gaps are
+        worked out again every SUMMARY_EVERY seconds, not every time.
+
+        A proxy that was away (see :meth:`reported`) has been silent only since it came back, and
+        one that never reported anything has no opinion.
 
         A proxy that heard the device not long ago by its own measure (within BETWEEN_GAPS of its
         usual gaps) has no opinion either. It is between two hearings: a thermometer every proxy
@@ -172,13 +204,13 @@ class ReceptionLog:
         its last reading, loud and from half a meter away, says more than the pause after it.
         """
         known = self._summary_kept(now)
-        best, stay = known.best.get(device), self.around.get(device)
-        if best is None or stay is None:
+        best, stay, back = known.best.get(device), self.around.get(device), self.listening.get(proxy)
+        if best is None or stay is None or back is None or proxy not in known.proxy:
             return 0.0
-        against = known.proxy[proxy][0] if proxy in known.proxy else 1.0
+        against = known.proxy[proxy][0]
         link = self.links.get((device, proxy))
         last = link.stamps[-1] if link is not None and link.stamps else -math.inf
-        quiet = now - max(stay[0], last)
+        quiet = now - max(stay[0], last, back[0])
         own = known.gap.get((device, proxy))
         if quiet <= 0 or (own is not None and now - last <= BETWEEN_GAPS * own):
             return 0.0

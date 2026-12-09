@@ -104,7 +104,10 @@ UPLOAD_FILE = "bermuda.scanned_floor_plan.fml"  # that copy, in Home Assistant's
 LOCATE_EVERY = 2.0  # seconds between two fixes of the same device
 STAY_SECONDS = 60.0  # a device that has kept to one place this long is lying there, not passing through
 LOCATE_BUDGET = 0.03  # seconds a cycle may spend on fixes; devices left over go first next cycle
-ALIVE_SECONDS = 30.0  # a proxy that has reported nothing at all for this long may be offline: its silence says nothing
+# A proxy that has reported nothing at all, of any device, for this long may be offline or not
+# scanning: its silence says nothing. Shorter than a reading lasts (FRESH_SECONDS): a proxy must be
+# seen to listen now for what it does not hear to count.
+LISTENING_SECONDS = 10.0
 SILENT_LEAST = 0.2  # a proxy this unsure it would have heard the device is left out of the fix
 FLOOR_EVERY = 60.0  # seconds between working out the weakest signal each proxy still reports
 FLOOR_DBM = -95.0  # that weakest signal, until a proxy has reported enough to show its own
@@ -846,16 +849,27 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         self.config_entry.async_create_background_task(self.hass, build(), "Bermuda map grids")
 
     def _reception_note(self, now: float) -> None:
-        """Log which proxies heard which tracked devices this cycle, and now and then each proxy's weakest signal."""
+        """
+        Log which proxies heard which tracked devices this cycle, and now and then each proxy's weakest signal.
+
+        Also when each proxy last reported anything at all, of any device: that, and not when the
+        proxy was last heard advertising by the others (which ``last_seen`` also has), is what
+        shows it is listening.
+        """
         proxies = {scanner.address for scanner in self._scanners}
         tracked = set()
+        newest: dict[str, float] = {}
         for device in self.devices.values():
-            if not device.create_sensor or device.is_scanner:
-                continue
-            tracked.add(device.address)
+            follow = device.create_sensor and not device.is_scanner
+            if follow:
+                tracked.add(device.address)
             for advert in device.adverts.values():
                 if advert.scanner_address in proxies and advert.stamp:
-                    self.reception.note(device.address, advert.scanner_address, advert.stamp, advert.rssi)
+                    newest[advert.scanner_address] = max(newest.get(advert.scanner_address, 0.0), advert.stamp)
+                    if follow:
+                        self.reception.note(device.address, advert.scanner_address, advert.stamp, advert.rssi)
+        for proxy, stamp in newest.items():
+            self.reception.reported(proxy, stamp)
         if now >= self._reception_trim_next:
             self._reception_trim_next = now + RECEPTION_TRIM_EVERY
             self.reception.trim(now, tracked)
@@ -877,7 +891,8 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         """
         The placed proxies that are listening and do not hear a device, as the solver wants them.
 
-        Left out: a proxy that has reported nothing at all lately (it may be offline), one on
+        Left out: a proxy that has reported nothing at all, of any device, in the last
+        LISTENING_SECONDS (it may be offline, or advertising without scanning), one on
         another floor (how far it hears through a ceiling is anyone's guess), one whose floor is
         not known when the device's is (it may be upstairs, or in an outbuilding: a puck in a
         workshop pushed a relay in the kitchen 2 m aside), and one that may simply have missed
@@ -896,7 +911,9 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         silent = []
         for scanner in self._scanners:
             place = self.map_plan.get(scanner.address)
-            if place is None or scanner.address in heard or now - scanner.last_seen > ALIVE_SECONDS:
+            if place is None or scanner.address in heard:
+                continue
+            if now - self.reception.last_report(scanner.address) > LISTENING_SECONDS:
                 continue
             if scanner.floor_level != device.floor_level:
                 continue

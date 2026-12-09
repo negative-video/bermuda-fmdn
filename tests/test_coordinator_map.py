@@ -29,13 +29,13 @@ from custom_components.bermuda.const import (
 from custom_components.bermuda import coordinator_map
 from custom_components.bermuda.rssi_window import STEADY_DB, steady_db
 from custom_components.bermuda.coordinator_map import (
-    ALIVE_SECONDS,
     GRID_EVERY,
     MODEL_EVERY,
     BESIDE_METERS,
     FLOOR_DBM,
     FLOOR_HIGHEST,
     FRESH_SECONDS,
+    LISTENING_SECONDS,
     LOCATE_EVERY,
     REACH_MAX,
     STAY_SECONDS,
@@ -293,6 +293,17 @@ def _row_with_one_aside(coordinator):
 async def test_a_listening_proxy_that_hears_nothing_says_where_the_device_is_not(coordinator):
     (_a, _b, c), tag, now = _row_with_one_aside(coordinator)
 
+    # The Study has reported nothing at all yet, and shows nothing of how well it hears: no opinion.
+    assert coordinator.reception.last_report(C) == -math.inf
+    assert coordinator._map_silent(tag, now) == []
+    # It hears a beacon as often as the Kitchen does: it is listening, and as well as any.
+    beacon = _device(coordinator, "ec:00:00:00:00:09", "Beacon")
+    for step in range(40):
+        _hear(beacon, _a, 3.0, now - 78.0 + 2.0 * step)
+        _hear(beacon, c, 3.0, now - 78.0 + 2.0 * step)
+        coordinator._reception_note(now - 78.0 + 2.0 * step)
+    assert coordinator.reception.last_report(C) == now
+
     # The Study hears nothing of a tag the others hear every 2 s: it is as sure as it gets, and
     # its reach is where the tag fades to the weakest signal a proxy reports.
     (silent,) = coordinator._map_silent(tag, now)
@@ -321,11 +332,12 @@ async def test_a_listening_proxy_that_hears_nothing_says_where_the_device_is_not
     assert coordinator._map_silent(tag, now) == []
     coordinator.options[coordinator_map.CONF_REF_POWER] = -55.0
 
-    # Silence that says nothing: a proxy that may be offline, one on another floor, one that is not on
-    # the plan, and any proxy at all when the device is not heard anywhere.
-    c.last_seen = now - ALIVE_SECONDS - 1
-    assert coordinator._map_silent(tag, now) == []
-    c.last_seen = now
+    # Silence that says nothing: a proxy that has reported nothing for a while (it may be offline, or
+    # not scanning, however lately the others heard it advertise), one on another floor, one that is
+    # not on the plan, and any proxy at all when the device is not heard anywhere.
+    assert len(coordinator._map_silent(tag, now + LISTENING_SECONDS)) == 1
+    c.last_seen = now + LISTENING_SECONDS + 1
+    assert coordinator._map_silent(tag, now + LISTENING_SECONDS + 1) == []
     c.floor_level, tag.floor_level = 1, 0
     assert coordinator._map_silent(tag, now) == []
     c.floor_level = None  # a proxy whose floor is not known, for a device whose floor is: it may be anywhere
@@ -342,6 +354,22 @@ async def test_a_listening_proxy_that_hears_nothing_says_where_the_device_is_not
     _hear(new, _a, 2.0, now)
     coordinator._reception_note(now)
     assert coordinator._map_silent(new, now) == []
+
+    # The Study drops off the network for 40 s while the tag stays where it is. Back (it reports
+    # something again, here a device nobody tracks), it has been silent only since its return.
+    stray = _device(coordinator, "aa:00:00:00:00:05", "Stray", tracked=False)
+    for step in range(1, 21):
+        _hear(tag, _a, math.hypot(2.0, 2.0), now + 2.0 * step)
+        _hear(tag, _b, math.hypot(2.0, 2.0), now + 2.0 * step)
+        coordinator._reception_note(now + 2.0 * step)
+    back = now + 40.0
+    assert coordinator._map_silent(tag, back) == []
+    _hear(stray, c, 4.0, back)
+    coordinator._reception_note(back)
+    assert coordinator.reception.last_report(C) == back
+    assert coordinator._map_silent(tag, back) == []  # it has only just started listening again
+    (silent,) = coordinator._map_silent(tag, back + 1.0)
+    assert silent.sure == pytest.approx(1 - math.exp(-1.0 / 2.0))  # a second of silence from a tag heard every 2 s
 
 
 async def test_reception_is_logged_and_reported(hass, coordinator):
