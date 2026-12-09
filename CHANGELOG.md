@@ -9,6 +9,25 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.7.3] (2026-12-08)
+
+### Fixed
+
+- **A device lying still no longer drifts away from where it is.** Since 0.7.0 the map keeps what a fix says of
+  a device's own loudness for the next fix. A device that lies still gives the same readings every two
+  seconds, and each fix took its own last answer as something already known, so the device came out a little
+  quieter, and so a little further away, every time. On the same real house a relay 1 m from a proxy was drawn
+  3 m from it within a minute. Readings now count as new evidence of a device's loudness only once it has
+  moved (2 m or more); at one place they count once, however often they come round. What was learnt, there
+  too, is still what is used when fewer than three proxies hear the device.
+
+  Replayed on the house's 11 known places, each fixed again and again for five minutes from the readings taken
+  there, with that place left out of the wall model: typically 1.4 m off (was 1.9 m), 3.2 m at worst (was
+  3.1 m), right room for 7 of 11 as before. With every place in the model, as the running map has them: 1.0 m
+  typically either way, 1.9 m at worst (was 3.3 m). The simulator again likes this a little less than the
+  real house does: its last arm is typically 2.6 m / 2.9 m off with three proxies (was 2.5 m / 2.8 m) and
+  1.9 m / 2.7 m with six (was 1.7 m / 2.6 m).
+
 ## [0.7.2] (2026-12-08)
 
 Two more things the same house showed once 0.7.1 was running on it, both about

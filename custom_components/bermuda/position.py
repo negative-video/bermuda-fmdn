@@ -84,6 +84,7 @@ SCALE_MIN_PROXIES = 3  # with fewer, "everything reads far" cannot be told from 
 SCALE_SIGMA = 0.35  # how much a device's own loudness typically shifts every distance (ratio, log units)
 SCALE_LIMIT = math.log(2.0)  # never correct by more than a factor of two either way
 LOUDNESS_SECONDS = 300.0  # what was learnt of a device's loudness fades over about this long
+NEW_PLACE_METRES = 2.0  # further than this from where it was, a device's readings are new evidence of its loudness
 RING_STARTS = 4  # the fit is also started from this many points on the nearest proxy's ring
 NEAR_STARTS = 3  # ...and from this many of the nearest proxies themselves
 SAME_PLACE = 0.25  # m: two answers closer than this are the same answer
@@ -476,6 +477,11 @@ def _solve(
     return Fix(x, y, min(error, MAX_ERROR), len(readings), round(misfit, 2), side, len(silent), round(factor, 3))
 
 
+def _faded(loudness: float, sigma: float, keep: float) -> tuple[float, float]:
+    """What was learnt of a device's loudness, ``keep`` of it left: the rest is back to what is usual of a device."""
+    return loudness * keep, math.sqrt(sigma**2 * keep**2 + SCALE_SIGMA**2 * (1.0 - keep**2))
+
+
 @dataclass
 class PositionTracker:
     """One device's position over time: each fix leans on the one before."""
@@ -486,6 +492,10 @@ class PositionTracker:
     loudness: float = 0.0
     loudness_sigma: float = SCALE_SIGMA
     loudness_stamp: float = field(default=-math.inf)
+    # The same, as it stood before the device came to where it is now, and where that is. Readings
+    # at one place are one piece of evidence however often they come round.
+    elsewhere: tuple[float, float] = (0.0, SCALE_SIGMA)
+    place: tuple[float, float] | None = None
 
     def update(
         self, readings: Sequence[Reading], now: float, silent: Sequence[Silent] = (), grid: Grid | None = None
@@ -509,10 +519,17 @@ class PositionTracker:
             grid = None
         # What was learnt of the device's loudness fades slowly: back towards "as loud as its settings say".
         keep = math.exp(-max(now - self.loudness_stamp, 0.0) / LOUDNESS_SECONDS)
-        self.loudness *= keep
-        self.loudness_sigma = math.sqrt(self.loudness_sigma**2 * keep**2 + SCALE_SIGMA**2 * (1.0 - keep**2))
+        self.loudness, self.loudness_sigma = _faded(self.loudness, self.loudness_sigma, keep)
+        self.elsewhere = _faded(*self.elsewhere, keep)
         self.loudness_stamp = now
-        loudness = (self.loudness, self.loudness_sigma)
+        # With enough proxies to tell "it is quiet" from "it is far", that is worked out from these
+        # readings and what was learnt at other places, not from the last fix's answer. A device lying
+        # still gives the same readings every two seconds: fed its own answer back as something known,
+        # each fix found it a little quieter again than the last, until a relay 1 m from a proxy was
+        # drawn 3 m away (a real house, 2026-12-08). All that was learnt, here too, is for when too
+        # few proxies hear it.
+        enough = sum(1 for r in _usable(readings) if grid is None or r.proxy in grid.expected) >= SCALE_MIN_PROXIES
+        loudness = self.elsewhere if enough else (self.loudness, self.loudness_sigma)
         # Where these readings alone put it. With an earlier fix this only shows whether the device
         # has moved, which the silent proxies add nothing to; the fix proper, below, has them.
         look = grid.look(readings, silent=silent, loudness=loudness) if grid is not None else None
@@ -541,12 +558,17 @@ class PositionTracker:
                 fix = solve_position(readings, (*last, reach), other=other, silent=silent, loudness=loudness)
         if fix is not None:
             self.fix, self.stamp = fix, now
+            if self.place is None:
+                self.place = (fix.x, fix.y)
+            elif math.hypot(fix.x - self.place[0], fix.y - self.place[1]) > NEW_PLACE_METRES:
+                # Somewhere else now: what the last place said of its loudness is learnt.
+                self.elsewhere, self.place = (self.loudness, self.loudness_sigma), (fix.x, fix.y)
             if fix.proxies >= SCALE_MIN_PROXIES:
-                # Enough proxies to tell "it is quiet" from "it is far": keep what they said, and
-                # be that much surer of it next time.
+                # Enough proxies to tell "it is quiet" from "it is far": keep what they said, as sure
+                # as one set of readings on top of the other places makes it.
                 told = sum(1.0 / _sigma(r) ** 2 for r in _usable(readings))
                 self.loudness = fix.loudness
-                self.loudness_sigma = 1.0 / math.sqrt(told + 1.0 / self.loudness_sigma**2)
+                self.loudness_sigma = 1.0 / math.sqrt(told + 1.0 / loudness[1] ** 2)
         return self.fix
 
     def reset(self) -> None:
@@ -554,3 +576,4 @@ class PositionTracker:
         self.fix = None
         self.stamp = -math.inf
         self.loudness, self.loudness_sigma, self.loudness_stamp = 0.0, SCALE_SIGMA, -math.inf
+        self.elsewhere, self.place = (0.0, SCALE_SIGMA), None

@@ -12,6 +12,7 @@ from custom_components.bermuda.position import (
     FORGET_SECONDS,
     LOUDNESS_SECONDS,
     MAX_ERROR,
+    NEW_PLACE_METRES,
     SILENT_MISFIT_FINE,
     SILENT_MISFIT_MOST,
     SILENT_SURE,
@@ -441,24 +442,42 @@ def test_a_fix_says_how_loud_the_device_seems():
 def test_tracker_learns_a_devices_loudness_and_keeps_it_when_few_proxies_hear():
     truth = (5.0, 2.0)
     tracker = PositionTracker()
-    for second in range(0, 60, 2):
+    first = tracker.update(_quiet(truth), 0.0).loudness
+    for second in range(2, 60, 2):
         fix = tracker.update(_quiet(truth), float(second))
-    assert tracker.loudness == pytest.approx(math.log(1.3), abs=0.03)  # one fix gets part of the way; many get there
-    assert tracker.loudness > 1.3 * solve_position(_quiet(truth)).loudness
-    assert tracker.loudness_sigma < SCALE_SIGMA / 3
+    # Part of the way, as one fix gets, and no further however often the same readings come round:
+    # they are not new evidence, and taking them for it made a still device quieter with every fix.
+    assert 0.5 * math.log(1.3) < first < math.log(1.3)
+    assert first == pytest.approx(solve_position(_quiet(truth)).loudness, abs=1e-3)
+    assert tracker.loudness == pytest.approx(first, abs=0.02)
+    assert SCALE_SIGMA / 3 < tracker.loudness_sigma < SCALE_SIGMA
+    assert math.hypot(fix.x - truth[0], fix.y - truth[1]) < 0.2
+    assert tracker.elsewhere == (0.0, SCALE_SIGMA)  # nothing learnt anywhere else yet
+    # It is carried across the room. The readings there are new evidence, on top of what the first
+    # place said: nearer the truth, and surer.
+    truth = (2.0, 4.5)
+    for second in range(60, 90, 2):
+        fix = tracker.update(_quiet(truth), float(second))
+    assert tracker.place is not None
+    assert math.hypot(tracker.place[0] - 5.0, tracker.place[1] - 2.0) > NEW_PLACE_METRES
+    assert tracker.elsewhere[0] == pytest.approx(first, abs=0.03)
+    assert tracker.elsewhere[1] < SCALE_SIGMA
+    assert first < tracker.loudness < math.log(1.3) + 0.02
+    assert tracker.loudness_sigma < tracker.elsewhere[1]
     assert math.hypot(fix.x - truth[0], fix.y - truth[1]) < 0.2
     # Now only two proxies hear it. What was learnt of its loudness is still taken out, and two
     # proxies cannot say more about it.
     learnt = tracker.loudness * math.exp(-4.0 / LOUDNESS_SECONDS)  # four seconds on, it has faded a touch
-    fix = tracker.update(_quiet(truth, anchors=CORNERS[:2]), 62.0)
+    fix = tracker.update(_quiet(truth, anchors=CORNERS[:2]), 92.0)
     assert fix.loudness == pytest.approx(learnt, abs=1e-3)
     assert tracker.loudness == pytest.approx(learnt, abs=1e-3)
     assert math.hypot(fix.x - truth[0], fix.y - truth[1]) < 0.3
 
     # Unheard for a long while, what was learnt fades: the phone may be out of the pocket by now.
-    tracker.update(_readings(truth, anchors=CORNERS[:2]), 62.0 + 4 * LOUDNESS_SECONDS)
+    tracker.update(_readings(truth, anchors=CORNERS[:2]), 92.0 + 4 * LOUDNESS_SECONDS)
     assert abs(tracker.loudness) < 0.05
     assert tracker.loudness_sigma == pytest.approx(SCALE_SIGMA, rel=0.01)
     tracker.loudness = 0.3
     tracker.reset()
     assert (tracker.loudness, tracker.loudness_sigma) == (0.0, SCALE_SIGMA)
+    assert (tracker.elsewhere, tracker.place) == ((0.0, SCALE_SIGMA), None)
