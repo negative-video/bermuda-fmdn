@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 from collections import deque
 
+from unittest.mock import patch
+
 import pytest
 from bluetooth_data_tools import monotonic_time_coarse
 from homeassistant.helpers import area_registry as ar
@@ -27,9 +29,11 @@ from custom_components.bermuda.const import (
 )
 from custom_components.bermuda.coordinator_map import ALIVE_SECONDS
 from custom_components.bermuda.coordinator_map_known import (
+    FIXED_SAVE_EVERY,
     HEARD_WITHIN,
     HERE_SECONDS,
     HERE_TEACH_GRACE,
+    KEEP_READINGS,
     MAX_SPOTS,
     OLD_SPOT_DB,
     PIN_MOVED_METERS,
@@ -137,6 +141,32 @@ async def test_a_fixed_device_is_where_it_was_put_and_heard_from_there(
     (seen_again,) = live.map_observations()
     assert seen_again.rssi == pytest.approx(-70.0, abs=0.5)  # the middle reading is -73.5
     assert live.map_placed() == {TV: (2.0, 2.0, None)}
+
+    # A fixed device was heard from that same place before Bermuda was started again: its readings are
+    # kept over a restart, so the map does not start with nothing known of it. Written down now and then only.
+    with patch.object(live._known_store, "async_delay_save") as save:
+        _reads(tv, kitchen, -71, moved + 20)
+        advert.window_stamp, advert.window_rssi = [moved + 20, *stamps], [-71, *readings]
+        live._known_sample(moved + 20)
+        save.assert_not_called()  # it was written down a moment ago
+        _reads(tv, kitchen, -71, moved + 20 + FIXED_SAVE_EVERY)
+        advert.window_stamp, advert.window_rssi = [moved + 20 + FIXED_SAVE_EVERY], [-71]
+        live._known_sample(moved + 20 + FIXED_SAVE_EVERY)
+        save.assert_called_once()
+    kept = list(live._known_heard[(TV, A)])
+    await live._known_save()
+    live._known_heard.clear()
+    await live._known_load()
+    assert list(live._known_heard[(TV, A)]) == [round(level, 1) for level in kept]
+    assert live._known_heard[(TV, A)].maxlen == KEEP_READINGS
+    # ...but not those of a device that has no fixed place any more, nor anything that makes no sense.
+    await live._known_store.async_save(
+        {"spots": [], "fixed": [["ec:00:00:00:00:77", A, [-60.0]], [TV, A, "loud"], [TV], [TV, B, []], [TV, A, [-66]]]}
+    )
+    live._known_heard.clear()
+    await live._known_load()
+    assert {key: list(levels) for key, levels in live._known_heard.items()} == {(TV, A): [-66.0]}
+    live._known_heard[(TV, A)] = deque(kept, maxlen=KEEP_READINGS)
     (drawn,) = live.map_snapshot()["devices"]
     assert drawn["floor_id"] == "upstairs"  # put on no floor: the floor its room is on
     live.map_place(devices={TV: None})

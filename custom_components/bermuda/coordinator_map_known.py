@@ -76,6 +76,7 @@ HEARD_WITHIN = 15.0  # a reading older than this was taken before the device was
 KEEP_READINGS = 90  # readings kept of a fixed device by one proxy: the newest, so a moved proxy is forgotten
 MAX_SPOTS = 80  # spots kept; the oldest go first
 OLD_SPOT_DB = 3.0  # a level is about this far above the middle reading a spot kept before levels were
+FIXED_SAVE_EVERY = 300.0  # seconds: what the fixed devices are heard at is written down this often at most
 PIN_MOVED_METERS = 1.0  # a pin dragged further than this is a proxy that was moved: what it heard before is forgotten
 REFRESH_METERS = 1.0  # a device put down again this close to a spot of its own refreshes that spot
 
@@ -118,15 +119,31 @@ class BermudaMapKnownMixin:
         self._known_heard: dict[tuple[str, str], deque[float]] = {}  # (fixed device, proxy) -> raw readings
         self._known_stamp: dict[tuple[str, str], float] = {}  # (device, proxy) -> the newest advert taken
         self._known_since: dict[str, float] = {}  # fixed device -> when it was put where it is (this run)
+        self._known_fixed_saved = 0.0  # when the fixed devices' readings were last written down
         self._known_store: Store[dict[str, Any]] = Store(hass, KNOWN_STORAGE_VERSION, KNOWN_STORAGE_KEY)
 
     async def _known_load(self) -> None:
         saved = await self._known_store.async_load()
         spots = saved.get("spots") if isinstance(saved, dict) else None
         self.map_spots = [spot for spot in spots or [] if isinstance(spot, dict) and "heard" in spot]
+        # What the proxies heard of the fixed devices before Bermuda was started again: a device that
+        # stays where it is was heard from that same place then. Without it every restart (and every
+        # setting saved) left the map with the spots alone until the readings had been collected again.
+        placed = self.map_placed()
+        for entry in (saved.get("fixed") if isinstance(saved, dict) else None) or []:
+            try:
+                device, proxy, levels = str(entry[0]), str(entry[1]), [float(level) for level in entry[2]]
+            except IndexError, TypeError, ValueError:
+                continue
+            if device in placed and levels and (device, proxy) not in self._known_heard:
+                self._known_heard[(device, proxy)] = deque(levels, maxlen=KEEP_READINGS)
 
     def _known_data(self) -> dict[str, Any]:
-        return {"spots": self.map_spots}
+        fixed = [
+            [device, proxy, [round(level, 1) for level in levels]]
+            for (device, proxy), levels in self._known_heard.items()
+        ]
+        return {"spots": self.map_spots, "fixed": fixed}
 
     async def _known_save(self) -> None:
         await self._known_store.async_save(self._known_data())
@@ -401,6 +418,10 @@ class BermudaMapKnownMixin:
                 heard = level.rssi if level is not None else float(advert.rssi)
                 if address in placed:
                     self._known_heard.setdefault(key, deque(maxlen=KEEP_READINGS)).append(heard)
+                    if now - self._known_fixed_saved >= FIXED_SAVE_EVERY:
+                        # (A delayed save put off again at every reading would never be written.)
+                        self._known_fixed_saved = now
+                        self._known_store.async_delay_save(self._known_data, 1.0)
                 else:
                     here["heard"].setdefault(advert.scanner_address, []).append(heard)  # type: ignore[index]
         if here is not None and self._known_here_over(here, now):
