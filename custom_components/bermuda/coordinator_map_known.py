@@ -172,13 +172,20 @@ class BermudaMapKnownMixin:
             self._known_since[address] = monotonic_time_coarse()
         return placed
 
-    def _known_floor_moved(self, floor_id: str, dx: float, dy: float, placed: dict[str, list[Any]]) -> None:
-        """A scanned floor was moved on the page: what was put down on its drawing goes with it."""
+    def _known_floor_moved(
+        self, floor_id: str, dx: float, dy: float, placed: dict[str, list[Any]], *, no_floor_too: bool = False
+    ) -> None:
+        """
+        A scanned floor was moved: what was put down on its drawing goes with it.
+
+        ``no_floor_too``: and what was put down on no floor at all (it goes with the lowest floor).
+        """
+        with_it = (floor_id, None) if no_floor_too else (floor_id,)
         for place in placed.values():
-            if place[2] == floor_id:
+            if (place[2] if len(place) > 2 else None) in with_it:
                 place[0], place[1] = round(place[0] + dx, 3), round(place[1] + dy, 3)
         for spot in self.map_spots:
-            if spot.get("floor_id") == floor_id:
+            if spot.get("floor_id") in with_it:
                 spot["x"], spot["y"] = round(spot["x"] + dx, 3), round(spot["y"] + dy, 3)
         self._known_store.async_delay_save(self._known_data, 1.0)
 

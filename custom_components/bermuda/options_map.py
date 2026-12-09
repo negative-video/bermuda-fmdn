@@ -204,6 +204,7 @@ class MapFlowMixin(OptionsFlow):
                     break
                 new[proxy.address] = list(place)
             if not errors:
+                coordinator.map_pins_given(new)
                 self.options[CONF_MAP_PINS] = new
                 self.options[CONF_MAP_MIRROR] = bool(user_input.get("mirror", False))
                 return await self._update_options()
@@ -423,6 +424,11 @@ class MapFlowMixin(OptionsFlow):
                         self._map_walls_upload,
                     )
                 corner = coordinator.map_walls_kept_corner(path, scan)
+                saved = coordinator.map_walls_setting()
+                if saved is not None and saved[0] == path:
+                    # The same scan with a floor moved: its pins, fixed devices and spots go with it.
+                    given = {name: (floor["floor"], floor["x"], floor["y"]) for name, floor in new.items()}
+                    self.options.update(coordinator.map_floors_given(given))
                 self.options[CONF_MAP_WALLS] = {"path": path, "floors": new, "corner": corner} | (
                     {"rooms": rooms} if rooms else {}
                 )

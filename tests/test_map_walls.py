@@ -104,7 +104,7 @@ def fml_text() -> str:
     return json.dumps(fml_house())
 
 
-def test_a_scan_is_read_in_meters_with_its_corner_at_nought():
+def test_a_scan_is_read_in_meters_with_its_corner_at_zero():
     ground, first = parse_fml(fml_text())  # the attic and the cellar have nothing on them and are left out
     assert (ground.name, first.name) == ("Ground", "First")
     assert ground.bounds() == (0.0, 0.0, 10.0, 6.0)

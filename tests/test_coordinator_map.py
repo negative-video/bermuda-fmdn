@@ -620,6 +620,8 @@ async def test_pin_unpin_flip_and_reset_actions(hass, setup_bermuda_entry, coord
     assert entry.options[CONF_MAP_PINS] == {A: [1.23, 2.0], B: [5.0, 2.0]}
 
     assert await call("unpin_proxy", {"proxy": "Lounge"}) == {"removed": 1, "pins": 1}
+    # A pin taken off is a proxy that may be anywhere now: what it measured from there went with it.
+    assert entry.runtime_data.coordinator.map_pairs.samples == {}
     assert await call("unpin_proxy", {"proxy": "Lounge"}) == {"removed": 0, "pins": 1}
     assert await call("unpin_proxy", {}) == {"removed": 1, "pins": 0}
     assert entry.options[CONF_MAP_PINS] == {}
@@ -628,8 +630,7 @@ async def test_pin_unpin_flip_and_reset_actions(hass, setup_bermuda_entry, coord
     assert entry.options[CONF_MAP_MIRROR] is True
     assert await call("flip_map", {"mirror": False}) == {"mirror": False}
 
-    assert await call("reset_map", {"proxy": "Kitchen"}) == {"forgotten": 1}
-    assert entry.runtime_data.coordinator.map_pairs.samples == {}
+    assert await call("reset_map", {"proxy": "Kitchen"}) == {"forgotten": 0}
     assert await call("reset_map", {}) == {"forgotten": 0}
 
 
@@ -1025,6 +1026,79 @@ async def test_scanned_floors_can_be_paired_and_moved_by_hand(hass, setup_bermud
         ("Ground", "Main Floor", 0.0, 0.0),
         ("First", "Upstairs", 0.0, 0.0),
     ]
+
+
+async def test_a_floor_moved_from_an_action_takes_along_what_was_put_down_on_it(
+    hass, setup_bermuda_entry, coordinator, plans, home
+):
+    """Moving a scanned floor by an action or the settings screen is a drag on the page by another road."""
+    entry = setup_bermuda_entry
+    await _set_walls(hass, {"path": home})
+
+    def proxies(live):
+        down, up, patio = _proxy(live, A, "Kitchen", 0), _proxy(live, B, "Bedroom", 1), _proxy(live, C, "Patio")
+        down.floor_id, up.floor_id = "main_floor", "upstairs"
+        return live
+
+    live = proxies(entry.runtime_data.coordinator)
+    live.map_place(pins={A: [1.0, 1.0], B: [2.0, 2.0], C: [-3.0, 1.0]})
+    live.map_spots = [
+        {
+            "id": "s1",
+            "device": "x",
+            "name": "Phone",
+            "x": 3.0,
+            "y": 1.0,
+            "floor_id": "main_floor",
+            "heard": {A: [-60, 9]},
+        },
+        {
+            "id": "s2",
+            "device": "x",
+            "name": "Phone",
+            "x": 3.0,
+            "y": 1.0,
+            "floor_id": "upstairs",
+            "heard": {B: [-60, 9]},
+        },
+        {"id": "s3", "device": "x", "name": "Phone", "x": -3.0, "y": 2.0, "floor_id": None, "heard": {C: [-60, 9]}},
+    ]
+
+    # The lowest floor moves: its proxy, its spot, and what is on no floor (the patio was pinned against it).
+    assert live.map_floors_given({"Ground": ("main_floor", 1.0, -0.5), "First": ("upstairs", 0.0, 0.0)}) == {
+        CONF_MAP_PINS: {A: [2.0, 0.5], B: [2.0, 2.0], C: [-2.0, 0.5]}
+    }
+    assert [(spot["x"], spot["y"]) for spot in live.map_spots] == [(4.0, 0.5), (3.0, 1.0), (-2.0, 1.5)]
+    # Upstairs moves: only what is upstairs. A floor that is where it was moves nothing.
+    assert live.map_floors_given({"Ground": ("main_floor", 0.0, 0.0), "First": ("upstairs", 4.0, 4.0)}) == {
+        CONF_MAP_PINS: {A: [1.0, 1.0], B: [6.0, 6.0], C: [-3.0, 1.0]}
+    }
+    assert live.map_floors_given({"Ground": ("main_floor", 0.0, 0.0), "First": (None, 9.0, 9.0)}) == {}
+
+    # The action itself saves the pins with the floor, and a proxy that is unplugged just now is not left behind.
+    live.map_spots = []
+    live._scanners.clear()  # nothing reports: the proxies are known all the same
+    await _set_walls(hass, {"path": home, "offsets": {"Ground": [1, 0]}})
+    assert entry.options[CONF_MAP_PINS] == {A: [2.0, 1.0], B: [2.0, 2.0], C: [-2.0, 1.0]}
+
+
+async def test_a_pin_moved_by_an_action_forgets_what_the_proxy_heard_from_there(hass, setup_bermuda_entry, coordinator):
+    entry = setup_bermuda_entry
+    a, b = _proxy(coordinator, A, "Kitchen"), _proxy(coordinator, B, "Lounge")
+    _walk_between(coordinator, [a, b], {frozenset((A, B)): 4.0})
+    coordinator.map_place(pins={A: [1.0, 1.0], B: [5.0, 1.0]})
+    spot = {"id": "s1", "device": "x", "name": "Phone", "x": 3.0, "y": 1.0, "floor_id": None}
+    coordinator.map_spots = [{**spot, "heard": {A: [-60, 9], B: [-62, 9]}}]
+
+    coordinator.map_pins_given({A: [1.3, 1.0], B: [5.0, 1.0]})  # put right by a hand's width: nothing is forgotten
+    assert coordinator.map_spots[0]["heard"] == {A: [-60, 9], B: [-62, 9]}
+    assert coordinator.map_pairs.count(A, B)
+
+    await hass.services.async_call(DOMAIN, "pin_proxy", {"proxy": "Kitchen", "x": 4, "y": 6}, blocking=True)
+    assert coordinator.map_spots[0]["heard"] == {B: [-62, 9]}
+    assert not coordinator.map_pairs.count(A, B)
+    await hass.async_block_till_done()
+    assert entry.options[CONF_MAP_PINS][A] == [4.0, 6.0]
 
 
 async def test_a_scan_that_grew_is_still_drawn_where_it_was(hass, setup_bermuda_entry, coordinator, plans, home):

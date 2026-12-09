@@ -78,7 +78,7 @@ from .rssi_window import STEADY_DB, scatter_db, steady_db
 from .util import rssi_to_meters
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping, Sequence
 
     from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse
     from homeassistant.helpers.area_registry import AreaEntry, AreaRegistry
@@ -1124,10 +1124,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
                 raise ValueError(msg)
             x, y = round(moved[0], 3), round(moved[1], 3)
             was = self.map_walls_offsets.get(floor_id, (0.0, 0.0))
-            for address, place in placed.items():
-                if address in proxies and proxies[address].floor_id == floor_id:
-                    placed[address] = [round(place[0] + x - was[0], 3), round(place[1] + y - was[1], 3)]
-            self._known_floor_moved(floor_id, x - was[0], y - was[1], fixed)
+            self._map_floor_takes_along(floor_id, x - was[0], y - was[1], placed, fixed)
             self.map_walls[floor_id] = scanned.moved(x, y)
             self.map_walls_offsets[floor_id] = (x, y)
             floors = {**(setting.get("floors") or {}), scanned.name: {"floor": floor_id, "x": x, "y": y}}
@@ -1171,6 +1168,70 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         # And the grids and the wall model are worked out from the pins and the known places as they are now.
         self._map_grids_next = self._map_model_next = 0.0
         self.async_update_listeners()
+
+    def _map_ground_floor(self) -> str | None:
+        """The scanned floor that what is on no floor goes with: the lowest one (a patio, a workshop, the yard)."""
+        levels = {}
+        for floor_id in self.map_walls:
+            floor = self.fr.async_get_floor(floor_id)
+            levels[floor_id] = (floor.level if floor is not None else None) or 0
+        return min(levels, key=lambda floor_id: (levels[floor_id], floor_id), default=None)
+
+    def _map_floor_takes_along(
+        self, floor_id: str, dx: float, dy: float, pins: dict[str, list[float]], fixed: dict[str, list[Any]]
+    ) -> None:
+        """
+        A scanned floor is moved by ``dx``, ``dy``: what was put down on its drawing goes with it.
+
+        That is the pins of its proxies (in ``pins``, changed in place), its fixed devices (in
+        ``fixed``) and its spots. A proxy that is not reporting just now (unplugged, being flashed)
+        is still on the floor it was last known on. What is on no floor at all (a proxy on the
+        patio) was put down against the lowest floor's drawing, and goes with that one.
+        """
+        if not dx and not dy:
+            return
+        no_floor_too = floor_id == self._map_ground_floor()
+        for address, place in pins.items():
+            proxy = self.devices.get(address)
+            on = proxy.floor_id if proxy is not None else None
+            if on == floor_id or (on is None and no_floor_too):
+                pins[address] = [round(place[0] + dx, 3), round(place[1] + dy, 3)]
+        self._known_floor_moved(floor_id, dx, dy, fixed, no_floor_too=no_floor_too)
+
+    def map_floors_given(self, floors: Mapping[str, tuple[str | None, float, float]]) -> dict[str, Any]:
+        """
+        Scanned floors are about to be saved with these offsets from outside the map page.
+
+        ``floors`` is what is being saved: per scanned floor (by its name in the file) the Home
+        Assistant floor and how far it is moved. A floor that stays the same Home Assistant floor
+        and is moved further takes its pins, fixed devices and spots along, as a drag on the page
+        does. Returns the settings to save with it (the pins and the fixed devices, if they changed).
+        """
+        pins = {address: list(place) for address, place in self.map_pins().items()}
+        fixed = {address: list(place) for address, place in self.map_placed().items()}
+        before = ({a: list(p) for a, p in pins.items()}, {a: list(p) for a, p in fixed.items()})
+        for floor_id, x, y in floors.values():
+            was = self.map_walls_offsets.get(floor_id) if floor_id else None
+            if was is not None:
+                self._map_floor_takes_along(floor_id, round(x - was[0], 3), round(y - was[1], 3), pins, fixed)
+        changes: dict[str, Any] = {}
+        if pins != before[0]:
+            changes[CONF_MAP_PINS] = pins
+        if fixed != before[1]:
+            changes[CONF_MAP_PLACED] = fixed
+        return changes
+
+    def map_pins_given(self, pins: Mapping[str, Sequence[float]]) -> None:
+        """
+        Pins are about to be saved from outside the map page (an action, the settings screen).
+
+        A proxy whose pin goes further than ``PIN_MOVED_METERS``, or is taken off, is no longer
+        where it was, and forgets what it measured from there, as when its pin is dragged on the page.
+        """
+        for address, old in self.map_pins().items():
+            new = pins.get(address)
+            if new is None or math.hypot(new[0] - old[0], new[1] - old[1]) > PIN_MOVED_METERS:
+                self._map_forget_proxy(address)
 
     def _map_forget_proxy(self, address: str) -> None:
         """
@@ -1273,6 +1334,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         proxy = self._map_proxy(call.data["proxy"])
         pins = {address: list(place) for address, place in self.map_pins().items()}
         pins[proxy.address] = [round(call.data["x"], 2), round(call.data["y"], 2)]
+        self.map_pins_given(pins)
         self._update_options(**{CONF_MAP_PINS: pins})
         return {"pinned": proxy.name, "x": pins[proxy.address][0], "y": pins[proxy.address][1], "pins": len(pins)}
 
@@ -1285,6 +1347,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             removed = len(pins)
             pins = {}
         if removed:
+            self.map_pins_given(pins)
             self._update_options(**{CONF_MAP_PINS: pins})
         return {"removed": removed, "pins": len(pins)}
 
@@ -1476,7 +1539,8 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             setting["rooms"] = rooms
         if content is not None:
             await self.hass.async_add_executor_job(self._map_keep_upload, content)
-        self._update_options(**{CONF_MAP_WALLS: setting})
+        took_along = self.map_floors_given(assigned) if same else {}
+        self._update_options(**{CONF_MAP_WALLS: setting, **took_along})
         report = self.map_walls_report(scan, assigned, rooms)
         return cast("ServiceResponse", {"walls": {"path": path, "floors": report}})
 

@@ -89,7 +89,7 @@ def test_proxies_in_a_line_get_a_hint_until_three_are_pinned():
     assert any("one straight line" in text for text in _texts(render_svg(snapshot)))
 
 
-def test_devices_past_the_last_color_are_grey_and_the_far_right_label_flips():
+def test_devices_past_the_last_color_are_gray_and_the_far_right_label_flips():
     root = ET.fromstring(render_svg(_snapshot()))  # noqa: S314
     classes = [node.get("class", "") for node in root.iter(f"{SVG}circle")]
     assert "s0" in classes
