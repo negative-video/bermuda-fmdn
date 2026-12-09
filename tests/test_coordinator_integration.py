@@ -364,14 +364,20 @@ async def test_a_floor_given_a_level_reaches_the_proxies_and_devices_at_once(
     """Changing an area's floor, or a floor's level, changes no device: Bermuda looks again all the same."""
     coordinator = setup_bermuda_entry.runtime_data.coordinator
     tag = coordinator._get_or_create_device("aa:bb:cc:dd:ee:01")
-    tag.area_id = "kitchen"
+    proxy = coordinator._get_or_create_device("aa:bb:cc:dd:ee:f0")
+    proxy._is_scanner = True  # is_scanner is a read-only property
+    tag.area_id, proxy.area_id = "kitchen", "hall"
+    nowhere = coordinator._get_or_create_device("aa:bb:cc:dd:ee:02")
     with (
-        patch.object(coordinator, "_refresh_scanners") as refresh,
-        patch.object(tag, "_update_area_and_floor") as looked,
+        patch.object(tag, "_update_area_and_floor") as tag_looked,
+        patch.object(proxy, "_update_area_and_floor") as proxy_looked,
+        patch.object(nowhere, "_update_area_and_floor") as nowhere_looked,
     ):
         hass.bus.async_fire("floor_registry_updated", {"action": "update", "floor_id": "main"})
+        await hass.async_block_till_done()
+        tag_looked.assert_called_once_with("kitchen")
+        proxy_looked.assert_called_once_with("hall")
         hass.bus.async_fire("area_registry_updated", {"action": "update", "area_id": "kitchen"})
         await hass.async_block_till_done()
-    assert refresh.call_count == 2
-    refresh.assert_called_with(force=True)
-    looked.assert_called_with("kitchen")
+    assert tag_looked.call_count == proxy_looked.call_count == 2
+    nowhere_looked.assert_not_called()  # in no area: nothing to look up

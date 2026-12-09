@@ -379,9 +379,8 @@ class BermudaDataUpdateCoordinator(
     @callback
     def handle_floors_changed(self, _ev: Event[Any]) -> None:
         """An area or a floor was changed: every proxy and device looks up its floor and level again."""
-        self._refresh_scanners(force=True)
         for device in self.devices.values():
-            if not device.is_scanner and device.area_id is not None:
+            if device.area_id is not None:
                 device._update_area_and_floor(device.area_id)  # noqa: SLF001
 
     @callback
