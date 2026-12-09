@@ -675,6 +675,14 @@ class BermudaMapPanel extends HTMLElement {
       const theirs = other.walls.bounds;
       bounds = [Math.min(bounds[0], theirs[0]), Math.min(bounds[1], theirs[1]), Math.max(bounds[2], theirs[2]), Math.max(bounds[3], theirs[3])];
     }
+    if (bounds && this._data) {
+      // What is pinned or put down outside the scan (a workshop that was never scanned) is in view too.
+      const here = (one) => one.x !== null && one.x !== undefined && (one.floor_id === this._floor || !one.floor_id);
+      const out = [...this._data.proxies.filter((p) => p.pinned && here(p)), ...this._data.devices.filter((d) => d.placed && here(d))];
+      for (const one of out) {
+        bounds = [Math.min(bounds[0], one.x - 1), Math.min(bounds[1], one.y - 1), Math.max(bounds[2], one.x + 1), Math.max(bounds[3], one.y + 1)];
+      }
+    }
     if (!bounds && this._data) {
       const spots = this._data.proxies.filter((p) => p.x !== null && p.x !== undefined);
       if (spots.length) {
@@ -956,7 +964,8 @@ class BermudaMapPanel extends HTMLElement {
     const group = (device, at, body) =>
       `<g class="device${can ? " can" : ""}${this._selected === device.address ? " sel" : ""}" data-device="${esc(device.address)}" data-x="${at[0]}" data-y="${at[1]}">${body}</g>`;
     for (const device of this._data.devices) {
-      if (device.floor_id !== this._floor) continue;
+      // A device in a room on no floor (a workshop, the patio) is drawn on every floor, as such a proxy is.
+      if (device.floor_id && device.floor_id !== this._floor) continue;
       const color = COLORS[device.slot % COLORS.length];
       const moving = drag && drag.kind === "device" && drag.address === device.address && drag.moved && drag.x !== null;
       const dot = (x, y, error) =>
@@ -1219,7 +1228,7 @@ class BermudaMapPanel extends HTMLElement {
     const located = new Map(this._data.devices.map((device) => [device.address, device]));
     const out = [];
 
-    const fixed = this._data.devices.filter((device) => device.placed && device.floor_id === this._floor);
+    const fixed = this._data.devices.filter((device) => device.placed && (device.floor_id === this._floor || !device.floor_id));
     if (fixed.length) {
       out.push("<h3>Fixed in place on this floor</h3><ul>");
       for (const device of fixed) {
