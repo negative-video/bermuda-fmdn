@@ -18,8 +18,6 @@ from custom_components.bermuda.position import (
     SILENT_SURE,
     RATIO_SIGMA,
     SCALE_SIGMA,
-    STILL_SPEED,
-    WALK_SPEED,
     Fix,
     PositionTracker,
     Reading,
@@ -273,19 +271,22 @@ def test_readings_overrule_a_guessed_side():
     assert (fix.x, fix.y) == pytest.approx((4.0, 3.0), abs=0.4)
 
 
-def test_a_fix_from_readings_taken_a_while_ago_is_less_sure_of_where_the_device_is_now():
-    point = (5.0, 2.0)
-    new = PositionTracker().update(_readings(point), 10.0)
-    old = PositionTracker().update(_readings(point), 10.0, quiet=8.0)
-    # The same place: that is where the readings put it. It may have drifted since.
-    assert (old.x, old.y) == (new.x, new.y)
-    assert old.error == pytest.approx(math.hypot(new.error, STILL_SPEED * 8.0))
-    # One that is clearly on the move may have gone further.
+def test_tracker_knows_how_long_a_device_has_stayed_where_it_is():
     tracker = PositionTracker()
-    tracker.update(_readings((1.0, 1.0)), 0.0)
-    walked = tracker.update(_readings((7.0, 5.0)), 2.0, quiet=2.0)
-    assert walked.error > WALK_SPEED * 2.0
-    assert PositionTracker().update(_readings(point), 10.0, quiet=1e6).error == MAX_ERROR
+    assert tracker.stayed(5.0) == 0.0  # no place yet
+    for second in range(0, 62, 2):
+        tracker.update(_readings((5.0, 2.0)), float(second))
+    assert tracker.stayed(60.0) == 60.0
+    # Carried across the room: the count starts again there.
+    for second in range(62, 80, 2):
+        tracker.update(_readings((1.0, 5.0)), float(second))
+    assert 0.0 < tracker.stayed(80.0) <= 18.0
+    # Gone long enough to be forgotten: so is where it was.
+    tracker.update([], 80.0 + FORGET_SECONDS + 1)
+    assert tracker.stayed(80.0 + FORGET_SECONDS + 1) == 0.0
+    tracker.update(_readings((1.0, 5.0)), 200.0 + FORGET_SECONDS)
+    tracker.reset()
+    assert tracker.stayed(300.0 + FORGET_SECONDS) == 0.0
 
 
 def test_tracker_keeps_then_forgets_an_unheard_device():

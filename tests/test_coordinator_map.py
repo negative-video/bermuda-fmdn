@@ -38,6 +38,8 @@ from custom_components.bermuda.coordinator_map import (
     FRESH_SECONDS,
     LOCATE_EVERY,
     REACH_MAX,
+    STAY_SECONDS,
+    between_hearings,
     SAMPLE_EVERY,
     SAMPLE_SLOWEST,
     UPLOAD_FILE,
@@ -45,7 +47,8 @@ from custom_components.bermuda.coordinator_map import (
 from custom_components.bermuda.image import REDRAW_EVERY, _moved
 from custom_components.bermuda.map_background import BackgroundError
 from custom_components.bermuda.map_layout import MIN_SAMPLES
-from custom_components.bermuda.position import RATIO_SIGMA
+from custom_components.bermuda.position import RATIO_SIGMA, PositionTracker
+from custom_components.bermuda.reception import BETWEEN_GAPS
 from custom_components.bermuda.map_walls import MAX_BYTES
 from custom_components.bermuda.position import SILENT_SURE
 from tests.test_map_background import png
@@ -538,26 +541,29 @@ async def test_a_position_goes_by_each_proxys_level_of_the_device(coordinator):
     (reading,) = coordinator._map_readings(keys, now)
     assert reading.distance == pytest.approx(advert.level_distance(now)[0])
     assert reading.distance == pytest.approx(10 ** ((-55.0 + 64.0) / 30), rel=0.05)  # the strong reading, not 9 m
-    # ...and it says how sure it is: heard three times just now beats heard once a while before
-    # another proxy heard the device.
+    # ...and it says how sure it is: heard three times just now beats heard once a while ago.
     assert reading.sigma != RATIO_SIGMA
-    hall = _proxy(coordinator, B, "Hall")
-    coordinator.map_plan[B] = (6.0, 3.0)
-    _hear(keys, hall, 4.0, now)
-    keys.get_scanner(B).window_stamp, keys.get_scanner(B).window_rssi = [now - 1], [-70]
-    advert.stamp, advert.window_stamp, advert.window_rssi = now - 9, [now - 9], [-64]
-    stale = next(r for r in coordinator._map_readings(keys, now) if r.proxy == A)
+    advert.window_stamp, advert.window_rssi = [now - 9], [-64]
+    (stale,) = coordinator._map_readings(keys, now)
     assert stale.distance == pytest.approx(reading.distance)
     assert stale.sigma > 1.5 * reading.sigma
-    # A device every proxy hears only now and then is not stale all the time: readings taken at the
-    # same moment count as new ones do, however long ago that moment was.
-    keys.get_scanner(B).stamp, keys.get_scanner(B).window_stamp = now - 9, [now - 9]
-    together = next(r for r in coordinator._map_readings(keys, now) if r.proxy == A)
-    advert.stamp, advert.window_stamp = now, [now]
-    keys.get_scanner(B).stamp, keys.get_scanner(B).window_stamp = now, [now]
-    new = next(r for r in coordinator._map_readings(keys, now) if r.proxy == A)
-    assert together.sigma == pytest.approx(new.sigma, rel=0.05)
-    assert together.sigma < stale.sigma / 1.5
+    # A device this proxy only hears every ten seconds has no newer reading to give...
+    for ago in range(99, 0, -10):
+        coordinator.reception.note(keys.address, A, now - ago, -64.0)
+    coordinator.reception._kept = None  # the gaps are worked out only every half minute: have them now
+    assert coordinator.reception.usual_gap(keys.address, A, now) == pytest.approx(10.0)
+    assert coordinator.reception.usual_gap(keys.address, "nobody", now) == 0.0
+    (passing,) = coordinator._map_readings(keys, now)
+    assert passing.sigma == stale.sigma  # ...which counts once it is known to be lying where it is.
+    coordinator._map_trackers[keys.address] = tracker = PositionTracker()
+    tracker.place, tracker.place_since = (2.0, 3.0), now - STAY_SECONDS
+    (lying,) = coordinator._map_readings(keys, now)
+    assert lying.sigma < stale.sigma / 1.5
+    # How long a proxy may go: nothing for a device heard as often as it is placed, or one passing through.
+    assert between_hearings(10.0, STAY_SECONDS) == BETWEEN_GAPS * (10.0 - LOCATE_EVERY)
+    assert between_hearings(LOCATE_EVERY, STAY_SECONDS) == 0.0
+    assert between_hearings(1.0, 3600.0) == 0.0
+    assert between_hearings(10.0, STAY_SECONDS - 1) == 0.0
 
 
 async def test_refresh_runs_the_whole_cycle_and_saves(hass, coordinator):

@@ -496,14 +496,14 @@ class PositionTracker:
     # at one place are one piece of evidence however often they come round.
     elsewhere: tuple[float, float] = (0.0, SCALE_SIGMA)
     place: tuple[float, float] | None = None
+    place_since: float = field(default=-math.inf)
+
+    def stayed(self, now: float) -> float:
+        """How many seconds the device has kept within NEW_PLACE_METRES of where it is (0: no place yet)."""
+        return max(now - self.place_since, 0.0) if self.place is not None else 0.0
 
     def update(
-        self,
-        readings: Sequence[Reading],
-        now: float,
-        silent: Sequence[Silent] = (),
-        grid: Grid | None = None,
-        quiet: float = 0.0,
+        self, readings: Sequence[Reading], now: float, silent: Sequence[Silent] = (), grid: Grid | None = None
     ) -> Fix | None:
         """
         Fold in this moment's readings (``now`` in monotonic seconds) and return the position.
@@ -514,14 +514,10 @@ class PositionTracker:
         ``grid``: the device's floor cut into squares (``position_grid``). With one, every place
         on the floor is weighed instead of a best point being searched for. A grid that does not
         know one of the proxies is not used.
-
-        ``quiet``: how long ago the newest of the readings was taken. They say where the device was
-        then; it may have gone on since, as far as it does at the pace it seems to be keeping, and
-        the error says so.
         """
         elapsed = now - self.stamp
         if self.fix is not None and elapsed > FORGET_SECONDS:
-            self.fix = None
+            self.fix, self.place = None, None
         if not readings:
             return self.fix
         if grid is not None and not grid.covers(readings):
@@ -546,7 +542,6 @@ class PositionTracker:
             fix: Fix | None = look.fix(rough=self.fix is not None)
         else:
             fix = solve_position(readings, silent=() if self.fix is not None else silent, loudness=loudness)
-        speed = STILL_SPEED
         if fix is not None and self.fix is not None:
             # Most of the time a device is lying still or in a pocket on a chair, and then the
             # earlier position should count for a lot. Only when the new readings put it clearly
@@ -567,14 +562,12 @@ class PositionTracker:
             else:
                 fix = solve_position(readings, (*last, reach), other=other, silent=silent, loudness=loudness)
         if fix is not None:
-            if quiet > 0:
-                fix = replace(fix, error=min(math.hypot(fix.error, speed * quiet), MAX_ERROR))
             self.fix, self.stamp = fix, now
             if self.place is None:
-                self.place = (fix.x, fix.y)
+                self.place, self.place_since = (fix.x, fix.y), now
             elif math.hypot(fix.x - self.place[0], fix.y - self.place[1]) > NEW_PLACE_METRES:
                 # Somewhere else now: what the last place said of its loudness is learnt.
-                self.elsewhere, self.place = (self.loudness, self.loudness_sigma), (fix.x, fix.y)
+                self.elsewhere, self.place, self.place_since = (self.loudness, self.loudness_sigma), (fix.x, fix.y), now
             if fix.proxies >= SCALE_MIN_PROXIES:
                 # Enough proxies to tell "it is quiet" from "it is far": keep what they said, as sure
                 # as one set of readings on top of the other places makes it.
@@ -588,4 +581,4 @@ class PositionTracker:
         self.fix = None
         self.stamp = -math.inf
         self.loudness, self.loudness_sigma, self.loudness_stamp = 0.0, SCALE_SIGMA, -math.inf
-        self.elsewhere, self.place = (0.0, SCALE_SIGMA), None
+        self.elsewhere, self.place, self.place_since = (0.0, SCALE_SIGMA), None, -math.inf

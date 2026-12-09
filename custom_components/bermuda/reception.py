@@ -146,6 +146,16 @@ class ReceptionLog:
         """
         return self.summary().proxy.get(proxy, (None, 0))
 
+    def _summary_kept(self, now: float) -> Summary:
+        """The summary, worked out afresh every SUMMARY_EVERY seconds and not every time."""
+        if self._kept is None or not 0.0 <= now - self._kept[0] < SUMMARY_EVERY:
+            self._kept = (now, self.summary())
+        return self._kept[1]
+
+    def usual_gap(self, device: str, proxy: str, now: float) -> float:
+        """The usual seconds between this proxy's hearings of the device, as last worked out (0: too few to say)."""
+        return self._summary_kept(now).gap.get((device, proxy), 0.0)
+
     def chance_heard(self, device: str, proxy: str, now: float) -> float:
         """
         How likely the proxy would have heard the device by now if the device were well within its reach.
@@ -161,9 +171,7 @@ class ReceptionLog:
         hears about every ten seconds goes unheard for a quarter of a minute all the time, and
         its last reading, loud and from half a metre away, says more than the pause after it.
         """
-        if self._kept is None or not 0.0 <= now - self._kept[0] < SUMMARY_EVERY:
-            self._kept = (now, self.summary())
-        known = self._kept[1]
+        known = self._summary_kept(now)
         best, stay = known.best.get(device), self.around.get(device)
         if best is None or stay is None:
             return 0.0

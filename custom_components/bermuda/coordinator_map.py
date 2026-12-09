@@ -73,7 +73,7 @@ from .map_layout import MIN_SEPARATION, PairDistances, apply_pins, lay_out
 from .map_walls import ScannedFloor, WallsError, check_size, load_walls, match_floor, matched_rooms, parse_fml, plain
 from .position import SILENT_SURE, Fix, PositionTracker, Reading, Silent, reading_sigma
 from .position_grid import FloorGrids, Placed, floor_grids
-from .reception import ReceptionLog
+from .reception import BETWEEN_GAPS, ReceptionLog
 from .rssi_window import STEADY_DB, scatter_db, steady_db
 from .util import rssi_to_metres
 
@@ -102,6 +102,7 @@ MIN_FLOOR_HEIGHT, MAX_FLOOR_HEIGHT = 2.0, 6.0  # metres from one floor to the ne
 UPLOADED = "uploaded:"  # how a scan's saved path starts when the file was uploaded (Bermuda keeps its own copy)
 UPLOAD_FILE = "bermuda.scanned_floor_plan.fml"  # that copy, in Home Assistant's .storage folder
 LOCATE_EVERY = 2.0  # seconds between two fixes of the same device
+STAY_SECONDS = 60.0  # a device that has kept to one place this long is lying there, not passing through
 LOCATE_BUDGET = 0.03  # seconds a cycle may spend on fixes; devices left over go first next cycle
 ALIVE_SECONDS = 30.0  # a proxy that has reported nothing at all for this long may be offline: its silence says nothing
 SILENT_LEAST = 0.2  # a proxy this unsure it would have heard the device is left out of the fix
@@ -125,15 +126,15 @@ def proxy_reading(
     other_floor: bool,
     louder_db: float = 0.0,
     steady: float = STEADY_DB,
-    quiet: float = 0.0,
+    between: float = 0.0,
 ) -> Reading:
     """
     One proxy's reading of a device, as the position solver wants it.
 
     The distance is the one its level over the last seconds stands for (``BermudaAdvert.level_distance``).
     How far off that distance may be goes with it: a proxy that heard the device once, or last
-    heard it a while before the others did, counts for less than one that has just heard it many
-    times (``rssi_window.scatter_db``, ``position.reading_sigma``).
+    heard it longer ago than it usually goes between two hearings of it, counts for less than one
+    that has just heard it many times (``rssi_window.scatter_db``, ``position.reading_sigma``).
 
     An advert with a distance and no readings to take a level from (one that was given its distance
     some other way) goes by that distance, with the scatter a reading has when nothing is known of it.
@@ -142,11 +143,9 @@ def proxy_reading(
     map knows better (its wall model has its own figure for a device at a known place).
     ``steady``: how far off a level stays in this home however long a proxy listens, where the
     wall model has measured that (``rssi_window.steady_db``).
-    ``quiet``: how long ago any proxy last heard the device. A reading's age is counted from
-    then, not from now: readings taken at the same moment agree with each other however long ago
-    that was, and say where the device was then. Counted from now, a thermometer its proxies hear
-    every ten seconds had every reading taken for stale, the one from the proxy half a metre away
-    most of all, and was drawn 3 m off (a real house, 2026-12-08).
+    ``between``: how long this proxy may go without hearing the device and still be between two
+    hearings of it (``between_hearings``). A reading is as new as that proxy's readings of the
+    device get until then, and its age is counted from there.
     """
     proxy = advert.scanner_address
     louder = 10 ** (louder_db / (10 * cast("float", advert.conf_attenuation))) if louder_db else 1.0
@@ -155,9 +154,27 @@ def proxy_reading(
         metres = cast("float", advert.rssi_distance) * louder
         return Reading(place[0], place[1], metres, rise, other_floor, proxy=proxy)
     metres, level = measured
-    age = max(level.age - quiet, 0.0)
+    age = max(level.age - between, 0.0)
     sigma = reading_sigma(scatter_db(level, steady), cast("float", advert.conf_attenuation), age, metres)
     return Reading(place[0], place[1], metres * louder, rise, other_floor, sigma, proxy)
+
+
+def between_hearings(usual_gap: float, stayed: float) -> float:
+    """
+    How long a proxy may go without hearing a device and still be between two hearings of it.
+
+    ``usual_gap``: the seconds it usually goes (``ReceptionLog.usual_gap``). ``stayed``: how long
+    the device has kept to where it is (``PositionTracker.stayed``).
+
+    An old reading counts for less because the device may have moved on since. One that has
+    lain where it is for STAY_SECONDS is not on its way anywhere, and if each proxy hears it less
+    often than the map places it (every LOCATE_EVERY seconds) there is no newer reading to be
+    had: a proxy's reading is then as new as they get for BETWEEN_GAPS of the gaps it has to
+    spare. A thermometer that each proxy hears every ten seconds or so had every reading taken
+    for stale, the one from the proxy half a metre away most of all, and was drawn 3 m off (a
+    real house, 2026-12-08).
+    """
+    return BETWEEN_GAPS * max(usual_gap - LOCATE_EVERY, 0.0) if stayed >= STAY_SECONDS else 0.0
 
 
 class BermudaMapMixin(BermudaMapKnownMixin):
@@ -693,17 +710,14 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         pins = {address: place for address, place in self.map_pins().items() if address in by_address}
         self.map_plan = apply_pins(plan, pins, mirror=bool(self.options.get(CONF_MAP_MIRROR, False)))
 
-    def _map_quiet(self, device: BermudaDevice, now: float) -> float:
-        """How long ago any proxy last heard a device (0 when none hears it now)."""
-        return min((now - (advert.stamp or 0.0) for advert in self._map_heard(device, now)), default=0.0)
-
     def _map_readings(self, device: BermudaDevice, now: float) -> list[Reading]:
         """What the placed proxies currently measure to a device, as the solver wants it."""
         readings = []
         floor_height = self.map_floor_height()
         louder = self._map_louder(device)
         steady = self._map_steady(device)
-        quiet = self._map_quiet(device, now)
+        tracker = self._map_trackers.get(device.address)
+        stayed = tracker.stayed(now) if tracker is not None else 0.0
         for advert in self._map_heard(device, now):
             place = self.map_plan.get(advert.scanner_address)
             if place is None:
@@ -715,7 +729,16 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             rise = floor_height * abs(proxy_level - device.floor_level) if other_floor else 0.0  # type: ignore[operator]
             readings.append(
                 proxy_reading(
-                    advert, place, rise, now, other_floor=other_floor, louder_db=louder, steady=steady, quiet=quiet
+                    advert,
+                    place,
+                    rise,
+                    now,
+                    other_floor=other_floor,
+                    louder_db=louder,
+                    steady=steady,
+                    between=between_hearings(
+                        self.reception.usual_gap(device.address, advert.scanner_address, now), stayed
+                    ),
                 )
             )
         return readings
@@ -901,7 +924,6 @@ class BermudaMapMixin(BermudaMapKnownMixin):
                 self._map_silent(device, now),
                 # On a scanned floor every place is weighed, with the walls counted.
                 self._map_grids.grids.get(device.floor_id) if device.floor_id else None,
-                self._map_quiet(device, now),
             )
             if perf_counter() - started > LOCATE_BUDGET:
                 break  # at least one each cycle, however slow the machine

@@ -9,6 +9,27 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.7.5] (2026-12-08)
+
+### Fixed
+
+- **A device that lies still and is heard only now and then is placed by all its proxies.** 0.7.4 went half
+  way: on the house it was tried on, the thermometer came out 0.6 m off when its proxies had heard the same
+  advert and still 3 m off when they had heard different ones a few seconds apart, which is most of the time.
+  What matters is not when the others heard it but whether a newer reading could have been had. A reading's age
+  now counts only past three of the gaps its proxy usually leaves between two hearings of the device, for a
+  device that has kept to one place (within 2 m) for a minute and that the proxy hears less often than the map
+  places it (every 2 seconds). Everything else is as it was in 0.7.3: a phone, a device that is carried about,
+  and any device heard every second or two are placed exactly as before, and 0.7.4's rule is gone.
+
+  In the simulator this scores level with 0.7.3 (typically 2.6 m / 2.9 m off with three proxies, 1.9 m / 2.7 m
+  with six, still and walking), where 0.7.4 and two other ways of doing it scored up to 0.2 m worse.
+
+### Known
+
+- A proxy that has not heard a device for 15 seconds is still left out of its position altogether, however
+  seldom it hears it. For the thermometer above that is the nearest proxy about one fix in eight.
+
 ## [0.7.4] (2026-12-08)
 
 ### Fixed
