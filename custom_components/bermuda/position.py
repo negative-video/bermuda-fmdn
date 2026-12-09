@@ -36,7 +36,9 @@ something too: the device is probably not close to it. Each such proxy (``Silent
 places within its reach less likely, by no more than how sure one can be that it would have
 heard the device there (a quiet tag is missed often, a proxy that listens only part of the time
 misses more). With a row of proxies this is often what tells the two sides of the row apart.
-It only ever counts for a little: one real reading outweighs it.
+It only ever counts for a little: one real reading outweighs it, however many proxies are silent
+they weigh together no more than two of them would, and a position they lead to that the
+readings fit clearly worse than their own is not taken.
 
 A proxy's reach depends on how loud the device is, which is not known. So the reach is not used
 as a number of meters: it is used against the proxies that do hear the device. If a proxy hears
@@ -100,6 +102,18 @@ SILENT_SURE = 0.8
 # Silence counts in full while the readings agree with each other this well (see Fix.misfit),
 # and not at all once they disagree this badly; in between, in proportion.
 SILENT_MISFIT_FINE, SILENT_MISFIT_MOST = 0.4, 0.8
+# Proxies that hear nothing are not so many witnesses. What makes one's silence mislead (the device
+# is quieter than its settings say, lies in a pocket, the reach is out) makes them all mislead at
+# once. So however many are silent, together they cost a place no more than this many of them could,
+# each as sure as it gets: beyond that number every one's cost is cut to its share of that. One
+# budget, shared, and not each cut by the square root of how many there are: that would still grow
+# without end as proxies are added to a home, and with it what silence could overrule.
+SILENT_TOGETHER = 2.0
+# With the silent proxies counted in, the readings may fit worse than they did alone by no more than
+# readings may disagree and still count as agreeing (SILENT_MISFIT_FINE, on top of the misfit they
+# had: costs add up, so misfits add in squares). If they do, silence is trusted half as much and
+# the fit is done again, this many times in all; after that the position is the readings' own.
+SILENT_TRIES = 3
 
 
 @dataclass(frozen=True)
@@ -231,14 +245,40 @@ def _silence(
     return -2.0 * math.log(miss), pull, sx / sigma, sy / sigma
 
 
+def silence_trust(misfit: float) -> float:
+    """How far silence is trusted (0 to 1) when the readings agree with each other this well (``Fix.misfit``)."""
+    trust = (SILENT_MISFIT_MOST - misfit) / (SILENT_MISFIT_MOST - SILENT_MISFIT_FINE)
+    return min(max(trust, 0.0), 1.0)
+
+
+def silence_share(count: int) -> float:
+    """What each of ``count`` silent proxies' cost is multiplied by, so that together they keep to SILENT_TOGETHER."""
+    return min(1.0, SILENT_TOGETHER / count) if count > 0 else 0.0
+
+
+def silence_went_too_far(misfit: float, alone: float) -> bool:
+    """
+    Whether counting the silent proxies in made the readings fit clearly worse.
+
+    ``misfit``: the readings' own at the position found with silence, the device taken to be as
+    loud as it was found without; ``alone``: their misfit at the position found without.
+    """
+    return misfit > math.hypot(alone, SILENT_MISFIT_FINE)
+
+
 def _fit(
     readings: Sequence[Reading],
     distances: Sequence[float],
     prior: tuple[float, float, float],
     start: tuple[float, float],
     silent: Sequence[Silent] = (),
+    share: float = 1.0,
 ) -> tuple[float, float, float, float, float]:
-    """Best point from one start: returns (x, y, total cost, cost of the readings alone, error radius)."""
+    """
+    Best point from one start: returns (x, y, total cost, cost of the readings alone, error radius).
+
+    ``share``: what each silent proxy's cost is multiplied by (``silence_share``).
+    """
     prior_x, prior_y, prior_sigma = prior
     x, y = start
 
@@ -246,7 +286,7 @@ def _fit(
         return [math.log(d / _range(r, px, py)) / _sigma(r) for r, d in zip(readings, distances, strict=True)]
 
     def silence_at(px: float, py: float) -> float:
-        return sum(_silence(s, px, py, readings, distances)[0] for s in silent)
+        return share * sum(_silence(s, px, py, readings, distances)[0] for s in silent)
 
     def cost_at(px: float, py: float) -> float:
         return (
@@ -274,11 +314,11 @@ def _fit(
             gy += weight * jy * res
         for s in silent:
             _cost, pull, sx, sy = _silence(s, px, py, readings, distances)
-            a += pull * pull * sx * sx
-            b += pull * pull * sx * sy
-            c += pull * pull * sy * sy
-            gx += pull * sx
-            gy += pull * sy
+            a += share * pull * pull * sx * sx
+            b += share * pull * pull * sx * sy
+            c += share * pull * pull * sy * sy
+            gx += share * pull * sx
+            gy += share * pull * sy
         return a, b, c, gx, gy
 
     cost = cost_at(x, y)
@@ -369,20 +409,47 @@ def solve_position(
     :class:`Silent`). They never make a position on their own, and they count for less the worse
     the readings agree with each other (SILENT_MISFIT_FINE to SILENT_MISFIT_MOST): the position is
     first worked out from the readings alone to see.
+
+    However many proxies are silent, together they weigh no more than SILENT_TOGETHER of them
+    would. And the position they lead to has to be one the readings still fit about as well as
+    the one they found alone: if not, silence is trusted half as much and the fit done again
+    (SILENT_TRIES), and failing that the readings' own position stands.
     """
     fix = _solve(readings, prior, other, loudness=loudness)
     if fix is None or not silent:
         return fix
-    trust = (SILENT_MISFIT_MOST - fix.misfit) / (SILENT_MISFIT_MOST - SILENT_MISFIT_FINE)
-    trust = min(max(trust, 0.0), 1.0)
+    trust = silence_trust(fix.misfit)
     silent = [
-        replace(s, sure=min(s.sure, SILENT_SURE) * trust)
+        replace(s, sure=min(s.sure, SILENT_SURE))
         for s in silent
         if s.sure > 0 and s.reach > 0 and math.isfinite(s.reach)
     ]
     if trust <= 0 or not silent:
         return fix
-    return _solve(readings, prior, other, silent, loudness)
+    share = silence_share(len(silent))
+    for _ in range(SILENT_TRIES):
+        told = _solve(readings, prior, other, [replace(s, sure=s.sure * trust) for s in silent], loudness, share)
+        if told is not None and not silence_went_too_far(_misfit_at(readings, told, fix.loudness), fix.misfit):
+            return told
+        trust /= 2.0
+    return fix
+
+
+def _misfit_at(readings: Sequence[Reading], fix: Fix, loudness: float) -> float:
+    """
+    How well the readings fit a position (as ``Fix.misfit``), the device being as loud as ``loudness`` says.
+
+    A fit is free to take the device for quieter or louder, and with three proxies that alone lets
+    it move a long way with the readings still agreeing. Held to one loudness, they show how far
+    it went. Of two places that fit equally well, one is looked at.
+    """
+    readings = _usable(readings)
+    x, y = fix.side or (fix.x, fix.y)
+    cost = sum(
+        _loss(math.log(max(r.distance, CORE_METERS) / math.exp(loudness) / _range(r, x, y)) / _sigma(r))
+        for r in readings
+    )
+    return math.sqrt(cost / len(readings))
 
 
 def _solve(
@@ -391,6 +458,7 @@ def _solve(
     other: tuple[float, float] | None,
     silent: Sequence[Silent] = (),
     loudness: tuple[float, float] | None = None,
+    share: float = 1.0,
 ) -> Fix | None:
     """
     The point that best fits the proxies' distances, or None when there are no readings.
@@ -408,7 +476,8 @@ def _solve(
     the fit, and three or more proxies then correct it. Without it nothing is known: no factor,
     give or take SCALE_SIGMA.
 
-    ``silent``: see :func:`solve_position`, which is what to call.
+    ``silent`` and ``share`` (what each silent proxy's cost is multiplied by): see
+    :func:`solve_position`, which is what to call.
     """
     readings = _usable(readings)
     if not readings:
@@ -430,7 +499,7 @@ def _solve(
         start = (prior[0], prior[1])
 
     x, y, cost, data_cost, spread = min(
-        (_fit(readings, distances, prior, point, silent) for point in _starts(readings, distances, start)),
+        (_fit(readings, distances, prior, point, silent, share) for point in _starts(readings, distances, start)),
         key=lambda fit: fit[2],
     )
     factor = known
@@ -445,16 +514,16 @@ def _solve(
         factor = min(max(known + more, -SCALE_LIMIT), SCALE_LIMIT)
         distances = [d / math.exp(factor) for d in measured]
         silent = [replace(s, reach=s.reach * math.exp(known - factor)) for s in silent]
-        x, y, cost, data_cost, spread = _fit(readings, distances, prior, (x, y), silent)
+        x, y, cost, data_cost, spread = _fit(readings, distances, prior, (x, y), silent, share)
     # Is there a second place that fits as well? Either the mirror image of the answer in the line
     # of proxies, or what the other of two earlier candidates has become.
     mirror = _mirror(readings, x, y)
     if other is None:
-        rival = _fit(readings, distances, prior, mirror, silent)
+        rival = _fit(readings, distances, prior, mirror, silent, share)
     else:
         rival_prior = (other[0], other[1], prior[2])
         rival = min(
-            (_fit(readings, distances, rival_prior, point, silent) for point in (other, mirror)),
+            (_fit(readings, distances, rival_prior, point, silent, share) for point in (other, mirror)),
             key=lambda fit: fit[2],
         )
     half_gap = 0.0

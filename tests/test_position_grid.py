@@ -30,6 +30,8 @@ from custom_components.bermuda.position_grid import (
     Known,
     Look,
     Placed,
+    _add_prior,
+    _add_silence,
     build_shape,
     floor_grids,
     left_over_map,
@@ -263,6 +265,35 @@ def test_a_proxy_that_hears_nothing_tips_the_scales():
     # Readings that contradict each other are off for a reason the grid does not know, and the reach with them.
     muddled = [*readings, Reading(2.0, 3.0, 0.4, sigma=0.2, proxy="a"), Reading(2.0, 3.0, 9.0, sigma=0.2, proxy="a")]
     assert grid.fix(muddled, silent=[listening]).silent == 0
+
+
+def test_many_proxies_that_hear_nothing_do_not_outvote_the_ones_that_hear(monkeypatch):
+    # Three proxies around the device measure it exactly; six more, close by on one side, hear nothing.
+    hearing = {"a": (1.0, 1.0), "b": (7.0, 1.0), "c": (4.0, 5.5)}
+    truth = (4.375, 3.625)  # the middle of a square
+    quiet = {f"q{n}": (truth[0] - 0.6 - 0.5 * (n // 3), truth[1] - 1.0 + n % 3) for n in range(6)}
+    grid = Grid(_shape(wall=False, proxies={**hearing, **quiet}), rate=3.0)
+    readings = [
+        Reading(x, y, math.hypot(truth[0] - x, truth[1] - y, CORE_METERS), sigma=0.15, proxy=key)
+        for key, (x, y) in hearing.items()
+    ]
+    silent = [Silent(x, y, 3.0, proxy=key) for key, (x, y) in quiet.items()]
+    before = (truth[0] + 0.3, truth[1] - 0.2, 1.5)  # about where it was a moment ago, as a tracker has it
+    alone = grid.fix(readings, before)
+    assert math.hypot(alone.x - truth[0], alone.y - truth[1]) < 0.5
+    look = grid.look(readings, silent=silent)
+    assert (look.silent, look.trust) == (6, 1.0)
+    fix = look.fix(before)
+    assert fix.silent == 6
+    assert math.hypot(fix.x - truth[0], fix.y - truth[1]) < 1.0
+    assert math.hypot(fix.x - alone.x, fix.y - alone.y) < 0.5
+    # Each taken at its word and nobody asking the readings afterward, they push it a room's width away.
+    cost = _add_prior(look.cost, grid.shape.xs, grid.shape.ys, before, None)
+    pushed, _fit = look._read(_add_silence(cost, look.hush, look.trust, 1.0), 6, rough=False)
+    assert math.hypot(pushed.x - truth[0], pushed.y - truth[1]) > 1.5
+    # With no tries left for trusting silence less, the readings' own position stands.
+    monkeypatch.setattr(position_grid, "SILENT_TRIES", 1)
+    assert look.fix(before) == alone
 
 
 def test_a_lesser_patch_far_off_widens_the_radius_and_does_not_move_the_answer():

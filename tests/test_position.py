@@ -7,6 +7,7 @@ import random
 
 import pytest
 
+from custom_components.bermuda import position
 from custom_components.bermuda.position import (
     DRIFT_SPEED,
     FORGET_SECONDS,
@@ -16,6 +17,7 @@ from custom_components.bermuda.position import (
     SILENT_MISFIT_FINE,
     SILENT_MISFIT_MOST,
     SILENT_SURE,
+    SILENT_TOGETHER,
     RATIO_SIGMA,
     SCALE_SIGMA,
     Fix,
@@ -24,7 +26,10 @@ from custom_components.bermuda.position import (
     Silent,
     _mirror,
     _silence,
+    _solve,
     reading_sigma,
+    silence_share,
+    silence_went_too_far,
     solve_position,
 )
 
@@ -329,6 +334,33 @@ def test_silence_never_overrules_readings():
     fix = solve_position(readings, silent=[Silent(1.2, 1.0, reach=20.0)])
     assert math.hypot(fix.x - 1.0, fix.y - 1.0) < 0.6
     assert fix.misfit < 0.5  # how well the readings agree is judged on the readings alone
+
+
+def test_many_silent_proxies_do_not_outvote_the_ones_that_hear(monkeypatch):
+    # Three proxies around the device measure it exactly; three more, close by on one side, hear nothing.
+    triangle = [(0.0, 0.0), (6.0, 0.0), (3.0, 5.0)]
+    truth = (3.0, 2.0)
+    readings = _readings(truth, anchors=triangle)
+    silent = [Silent(2.0, y, reach=6.0) for y in (1.0, 2.0, 3.0)]
+    alone = solve_position(readings)
+    fix = solve_position(readings, silent=silent)
+    assert fix.silent == 3
+    assert math.hypot(fix.x - truth[0], fix.y - truth[1]) < 1.0
+    # Each taken at its word and nobody asking the readings afterward, they push it out of the triangle.
+    pushed = _solve(readings, None, None, silent)
+    assert math.hypot(pushed.x - truth[0], pushed.y - truth[1]) > 2.0
+    # However many are silent, together they weigh no more than SILENT_TOGETHER of them would.
+    assert [silence_share(count) for count in (0, 1, 2, 4, 8)] == [0.0, 1.0, 1.0, 0.5, 0.25]
+    assert all(count * silence_share(count) <= SILENT_TOGETHER for count in range(1, 40))
+    # The readings may fit a little worse for it, on top of how they fit alone, and no more.
+    assert not silence_went_too_far(SILENT_MISFIT_FINE, 0.0)
+    assert silence_went_too_far(SILENT_MISFIT_FINE + 0.01, 0.0)
+    assert not silence_went_too_far(0.6, 0.5)
+    assert silence_went_too_far(0.7, 0.5)
+    # Silence that cannot be had without that is trusted less and tried again; with no tries left
+    # the readings' own position stands.
+    monkeypatch.setattr(position, "SILENT_TRIES", 1)
+    assert solve_position(readings, silent=silent) == alone
 
 
 def test_silence_that_says_nothing_is_left_out():

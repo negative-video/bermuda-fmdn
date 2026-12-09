@@ -50,15 +50,17 @@ from .position import (
     SCALE_LIMIT,
     SCALE_MIN_PROXIES,
     SCALE_SIGMA,
-    SILENT_MISFIT_FINE,
-    SILENT_MISFIT_MOST,
     SILENT_SIGMA,
     SILENT_SURE,
+    SILENT_TRIES,
     WALL_KNEE,
     Fix,
     Reading,
     Silent,
     _usable,
+    silence_share,
+    silence_trust,
+    silence_went_too_far,
 )
 
 if TYPE_CHECKING:
@@ -282,15 +284,13 @@ class Grid:
         data, more, lean = _readings_cost([self.expected[r.proxy] for r in readings], logs, sigmas, known, unsure)
         cost = [d + (m / unsure) ** 2 for d, m in zip(data, more, strict=True)]
         # Silence counts for less the worse the readings agree at the place they fit best.
-        misfit = math.sqrt(max(min(data), 0.0) / len(readings))
-        trust = (SILENT_MISFIT_MOST - misfit) / (SILENT_MISFIT_MOST - SILENT_MISFIT_FINE)
-        trust = min(max(trust, 0.0), 1.0)
-        heeded = 0
-        for s in silent:
-            if trust > 0 and s.proxy in self.expected and s.sure > 0 and s.reach > 0 and math.isfinite(s.reach):
-                cost = _add_silence(cost, self.expected[s.proxy], lean, s, known, trust)
-                heeded += 1
-        return Look(self.shape, cost, data, more, len(readings), heeded, known)
+        trust = silence_trust(math.sqrt(max(min(data), 0.0) / len(readings)))
+        hush = [
+            (min(s.sure, SILENT_SURE), _would_hear(self.expected[s.proxy], lean, s, known))
+            for s in silent
+            if trust > 0 and s.proxy in self.expected and s.sure > 0 and s.reach > 0 and math.isfinite(s.reach)
+        ]
+        return Look(self.shape, cost, data, more, len(readings), len(hush), known, hush, trust)
 
     def fix(
         self,
@@ -311,12 +311,15 @@ class Look:
     """Every square of a floor scored against one moment's readings (``Grid.look``)."""
 
     shape: Shape
-    cost: list[float]  # each square's cost: the readings, the loudness it asks for, silence
+    cost: list[float]  # each square's cost before any silence: the readings and the loudness it asks for
     data: list[float]  # the readings' share of that
     more: list[float]  # the loudness each square asks for, beyond what was known
     proxies: int
-    silent: int
+    silent: int  # how many proxies that hear nothing there are to count in
     known: float
+    # Each of those proxies: how sure it is, and how likely it would be hearing a device in each square (0 to 1).
+    hush: list[tuple[float, list[float]]] = field(default_factory=list)
+    trust: float = 0.0  # how far their silence is trusted, by how well the readings agree where they fit best
 
     def fix(
         self,
@@ -330,9 +333,33 @@ class Look:
 
         ``prior`` and ``other`` mean what they do for ``position.solve_position``. ``rough`` leaves
         out the search for a second place: enough to see whether a device has moved.
+
+        The proxies that hear nothing are counted in as ``position.solve_position`` does it: all
+        together for no more than SILENT_TOGETHER of them, and only as far as the readings still
+        fit where that puts the device about as well as where they put it alone. A position here
+        is the middle of where the likelihood lies, so how well the readings fit is asked of all
+        those squares, each counted by how likely it is.
         """
         shape = self.shape
         cost = self.cost if prior is None else _add_prior(self.cost, shape.xs, shape.ys, prior, other)
+        alone, fit = self._read(cost, 0, rough=rough)
+        trust, share = self.trust, silence_share(len(self.hush))
+        for _ in range(SILENT_TRIES if self.hush else 0):
+            told, strained = self._read(_add_silence(cost, self.hush, trust, share), len(self.hush), rough=rough)
+            if not silence_went_too_far(strained, fit):
+                return told
+            trust /= 2.0
+        return alone
+
+    def _read(self, cost: list[float], silent: int, *, rough: bool) -> tuple[Fix, float]:
+        """
+        The position the squares' costs give (see ``fix``), and how well the readings fit where it lies.
+
+        ``silent``: how many proxies that hear nothing are counted into those costs. The second
+        figure is on the scale of ``Fix.misfit``: what the readings, and the loudness they ask
+        for, cost in the squares the position was read from, each counted by how likely it is.
+        """
+        shape = self.shape
         low = min(cost)
         # Only the squares that matter: the rest together hold a thousandth of the likelihood or so.
         live = [i for i, c in enumerate(cost) if c <= low + KEEP_COST]
@@ -365,7 +392,9 @@ class Look:
         # A square is as fine as the answer gets; readings that contradict each other widen it.
         error = math.hypot(max(spread, shape.cell / 2) * max(1.0, misfit), half_gap)
         factor = min(max(self.known + whole.more, -SCALE_LIMIT), SCALE_LIMIT)
-        return Fix(x, y, min(error, MAX_ERROR), self.proxies, round(misfit, 2), side, self.silent, round(factor, 3))
+        fit = sum(w * self.cost[i] for w, i in zip(weights, live, strict=True)) / (whole.mass * self.proxies)
+        fix = Fix(x, y, min(error, MAX_ERROR), self.proxies, round(misfit, 2), side, silent, round(factor, 3))
+        return fix, math.sqrt(max(fit, 0.0))
 
     def _valley_between(self, where: Mapping[int, float], first: _Patch, second: _Patch) -> bool:
         """Whether somewhere on the way from one patch's likeliest square to the other's it is much less likely."""
@@ -412,24 +441,35 @@ def _readings_cost(
     return data, more, [value / total for value in lean]
 
 
-def _add_silence(
-    cost: list[float], expected: Sequence[float], lean: Sequence[float], silent: Silent, known: float, trust: float
-) -> list[float]:
+def _would_hear(expected: Sequence[float], lean: Sequence[float], silent: Silent, known: float) -> list[float]:
     """
-    The costs with one listening proxy's silence counted in (see ``position._silence``).
+    How likely a proxy that hears nothing would be hearing a device in each square, were it sure to within its reach.
 
-    The same comparison of signal strengths between proxies: a square is within the silent proxy's
-    reach by as much as its reach exceeds the reading a device there would have, less how far the
-    proxies that do hear the device read beyond what that square gives them.
+    The same comparison of signal strengths between proxies as ``position._silence``: a square is
+    within the silent proxy's reach by as much as its reach exceeds the reading a device there
+    would have, less how far the proxies that do hear the device read beyond what that square
+    gives them.
     """
-    sure = min(max(silent.sure, 0.0), SILENT_SURE) * trust
     reach = math.log(silent.reach) - known
     scale = 1.0 / (RATIO_SIGMA * SILENT_SIGMA * math.sqrt(2.0))
-    erf, log = math.erf, math.log
-    return [
-        c - 2.0 * log(1.0 - sure * 0.5 * (1.0 + erf((reach - e - miss) * scale)))
-        for c, e, miss in zip(cost, expected, lean, strict=True)
-    ]
+    erf = math.erf
+    return [0.5 * (1.0 + erf((reach - e - miss) * scale)) for e, miss in zip(expected, lean, strict=True)]
+
+
+def _add_silence(
+    cost: list[float], hush: Sequence[tuple[float, Sequence[float]]], trust: float, share: float
+) -> list[float]:
+    """
+    The costs with the silence of the proxies that hear nothing counted in (see ``position._silence``).
+
+    ``hush``: for each of them, how sure it is and what ``_would_hear`` gives. ``trust`` scales how
+    sure each is taken to be, ``share`` what each one's silence costs (``position.silence_share``).
+    """
+    log = math.log
+    for sure, heard in hush:
+        level = sure * trust
+        cost = [c - 2.0 * share * log(1.0 - level * h) for c, h in zip(cost, heard, strict=True)]
+    return cost
 
 
 def _add_prior(
