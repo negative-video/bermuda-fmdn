@@ -108,6 +108,7 @@ LOCATE_BUDGET = 0.03  # seconds a cycle may spend on fixes; devices left over go
 # scanning: its silence says nothing. Shorter than a reading lasts (FRESH_SECONDS): a proxy must be
 # seen to listen now for what it does not hear to count.
 LISTENING_SECONDS = 10.0
+AROUND_SECONDS = 30.0  # a proxy heard from within this long was there when a spot was made (see ``map_listening``)
 SILENT_LEAST = 0.2  # a proxy this unsure it would have heard the device is left out of the fix
 FLOOR_EVERY = 60.0  # seconds between working out the weakest signal each proxy still reports
 FLOOR_DBM = -95.0  # that weakest signal, until a proxy has reported enough to show its own
@@ -1157,11 +1158,11 @@ class BermudaMapMixin(BermudaMapKnownMixin):
 
     def map_listening(self, now: float) -> set[str]:
         """
-        The proxies that are listening now: every one that reported anything in the last ``ALIVE_SECONDS``.
+        The proxies that are listening now: every one that reported anything in the last ``AROUND_SECONDS``.
 
         When none is known to be reporting (Bermuda has only just started), every proxy.
         """
-        alive = {scanner.address for scanner in self._scanners if now - scanner.last_seen <= ALIVE_SECONDS}
+        alive = {scanner.address for scanner in self._scanners if now - scanner.last_seen <= AROUND_SECONDS}
         return alive or {scanner.address for scanner in self._scanners}
 
     def _map_page_walls(self, floor_id: str) -> dict[str, Any] | None:

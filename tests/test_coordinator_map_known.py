@@ -29,7 +29,7 @@ from custom_components.bermuda.const import (
     LEARN_MIN_SAMPLES,
     SUBENTRY_TYPE_CALIBRATION,
 )
-from custom_components.bermuda.coordinator_map import ALIVE_SECONDS
+from custom_components.bermuda.coordinator_map import AROUND_SECONDS
 from custom_components.bermuda.coordinator_map_known import (
     FIXED_SAVE_EVERY,
     HEARD_WITHIN,
@@ -598,7 +598,7 @@ async def test_a_spot_knows_which_proxies_were_listening_when_it_was_made(
         live.map_here_start(PHONE, x, 1.5, "main_floor", teach=False)
         over = live.map_here["until"]
         for proxy in (kitchen, bedroom, lounge):
-            proxy.last_seen = over if proxy in reporting else over - ALIVE_SECONDS - 1
+            proxy.last_seen = over if proxy in reporting else over - AROUND_SECONDS - 1
         live.map_here["heard"] = {proxy: [-60.0] * MIN_READINGS for proxy in heard}
         live._known_sample(over)
         return live.map_spots[-1]
