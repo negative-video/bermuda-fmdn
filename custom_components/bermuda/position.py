@@ -87,6 +87,9 @@ SCALE_SIGMA = 0.35  # how much a device's own loudness typically shifts every di
 SCALE_LIMIT = math.log(2.0)  # never correct by more than a factor of two either way
 LOUDNESS_SECONDS = 300.0  # what was learned of a device's loudness fades over about this long
 NEW_PLACE_METERS = 2.0  # further than this from where it was, a device's readings are new evidence of its loudness
+# ...once every fix has put it that far off for this long. One fix that jumps is not a move: a still
+# tag heard now and then is put a few meters off by a single poor reading and is back the next time.
+AWAY_SECONDS = 10.0
 RING_STARTS = 4  # the fit is also started from this many points on the nearest proxy's ring
 NEAR_STARTS = 3  # ...and from this many of the nearest proxies themselves
 SAME_PLACE = 0.25  # m: two answers closer than this are the same answer
@@ -566,9 +569,17 @@ class PositionTracker:
     elsewhere: tuple[float, float] = (0.0, SCALE_SIGMA)
     place: tuple[float, float] | None = None
     place_since: float = field(default=-math.inf)
+    # Since when every fix has put it farther than NEW_PLACE_METERS from that place (None: the last
+    # one did not), and what was known of its loudness when that began.
+    away_since: float | None = None
+    left_with: tuple[float, float] = (0.0, SCALE_SIGMA)
 
     def stayed(self, now: float) -> float:
-        """How many seconds the device has kept within NEW_PLACE_METERS of where it is (0: no place yet)."""
+        """
+        How many seconds the device has kept within NEW_PLACE_METERS of where it is (0: no place yet).
+
+        Fixes that put it farther off do not end that until they have done so for AWAY_SECONDS.
+        """
         return max(now - self.place_since, 0.0) if self.place is not None else 0.0
 
     def update(
@@ -586,7 +597,7 @@ class PositionTracker:
         """
         elapsed = now - self.stamp
         if self.fix is not None and elapsed > FORGET_SECONDS:
-            self.fix, self.place = None, None
+            self.fix, self.place, self.away_since = None, None, None
         if not readings:
             return self.fix
         if grid is not None and not grid.covers(readings):
@@ -634,9 +645,17 @@ class PositionTracker:
             self.fix, self.stamp = fix, now
             if self.place is None:
                 self.place, self.place_since = (fix.x, fix.y), now
-            elif math.hypot(fix.x - self.place[0], fix.y - self.place[1]) > NEW_PLACE_METERS:
-                # Somewhere else now: what the last place said of its loudness is learned.
-                self.elsewhere, self.place, self.place_since = (self.loudness, self.loudness_sigma), (fix.x, fix.y), now
+            elif math.hypot(fix.x - self.place[0], fix.y - self.place[1]) <= NEW_PLACE_METERS:
+                self.away_since = None  # still there, or back after a fix that jumped
+            else:
+                if self.away_since is None:
+                    self.away_since, self.left_with = now, (self.loudness, self.loudness_sigma)
+                if now - self.away_since >= AWAY_SECONDS:
+                    # Somewhere else now: what the last place said of its loudness is learned (as it
+                    # stood when the device left, a little faded since).
+                    faded = math.exp(-(now - self.away_since) / LOUDNESS_SECONDS)
+                    self.elsewhere = _faded(*self.left_with, faded)
+                    self.place, self.place_since, self.away_since = (fix.x, fix.y), now, None
             if fix.proxies >= SCALE_MIN_PROXIES:
                 # Enough proxies to tell "it is quiet" from "it is far": keep what they said, as sure
                 # as one set of readings on top of the other places makes it.
@@ -651,3 +670,4 @@ class PositionTracker:
         self.stamp = -math.inf
         self.loudness, self.loudness_sigma, self.loudness_stamp = 0.0, SCALE_SIGMA, -math.inf
         self.elsewhere, self.place, self.place_since = (0.0, SCALE_SIGMA), None, -math.inf
+        self.away_since, self.left_with = None, (0.0, SCALE_SIGMA)

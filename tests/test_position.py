@@ -9,6 +9,7 @@ import pytest
 
 from custom_components.bermuda import position
 from custom_components.bermuda.position import (
+    AWAY_SECONDS,
     DRIFT_SPEED,
     FORGET_SECONDS,
     LOUDNESS_SECONDS,
@@ -292,6 +293,47 @@ def test_tracker_knows_how_long_a_device_has_stayed_where_it_is():
     tracker.update(_readings((1.0, 5.0)), 200.0 + FORGET_SECONDS)
     tracker.reset()
     assert tracker.stayed(300.0 + FORGET_SECONDS) == 0.0
+
+
+def test_a_fix_that_jumps_once_is_not_the_device_having_moved():
+    # A device lying still. Every ten seconds one fix puts it across the room, and the next has it back.
+    tracker = PositionTracker()
+    home, across = (5.0, 2.0), (1.5, 4.5)
+    jumps = 0
+    for step in range(61):
+        now = 2.0 * step
+        fix = tracker.update(_readings(across if step % 5 == 4 else home), now)
+        if math.hypot(fix.x - home[0], fix.y - home[1]) > NEW_PLACE_METERS:
+            jumps += 1
+            assert tracker.away_since == now
+        else:
+            assert tracker.away_since is None
+        assert tracker.stayed(now) == now  # it has stayed where it is all along
+    assert jumps == 12
+    assert math.hypot(tracker.place[0] - home[0], tracker.place[1] - home[1]) < 0.2
+    assert tracker.elsewhere == (0.0, SCALE_SIGMA)  # and nothing was learned as if at another place
+
+    # Carried across the room: for AWAY_SECONDS it could still be a jump, then the place follows.
+    for second in range(122, 122 + int(AWAY_SECONDS), 2):
+        tracker.update(_readings(across), float(second))
+        assert tracker.away_since == 122.0
+        assert math.hypot(tracker.place[0] - home[0], tracker.place[1] - home[1]) < 0.2
+        assert tracker.stayed(float(second)) == float(second)
+    tracker.update(_readings(across), 122.0 + AWAY_SECONDS)
+    assert tracker.away_since is None
+    assert math.hypot(tracker.place[0] - across[0], tracker.place[1] - across[1]) < 0.5
+    assert tracker.stayed(122.0 + AWAY_SECONDS + 4.0) == 4.0
+    assert tracker.elsewhere[1] < SCALE_SIGMA  # what the first place said of its loudness is now learned
+
+    # Put farther off once, then not heard for a long while: forgotten, with nothing left over.
+    tracker.update(_readings(home), 140.0)
+    assert tracker.away_since == 140.0
+    tracker.update([], 140.0 + FORGET_SECONDS + 1.0)
+    assert (tracker.place, tracker.away_since) == (None, None)
+    tracker.update(_readings(home), 300.0)
+    tracker.update(_readings(across), 302.0)
+    tracker.reset()
+    assert (tracker.away_since, tracker.left_with) == (None, (0.0, SCALE_SIGMA))
 
 
 def test_tracker_keeps_then_forgets_an_unheard_device():
