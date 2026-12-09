@@ -71,6 +71,7 @@ HEARD_WITHIN = 15.0  # a reading older than this was taken before the device was
 KEEP_READINGS = 90  # readings kept of a fixed device by one proxy: the newest, so a moved proxy is forgotten
 MAX_SPOTS = 80  # spots kept; the oldest go first
 OLD_SPOT_DB = 3.0  # a level is about this far above the middle reading a spot kept before levels were
+PIN_MOVED_METERS = 1.0  # a pin dragged further than this is a proxy that was moved: what it heard before is forgotten
 
 
 class BermudaMapKnownMixin:
@@ -87,6 +88,8 @@ class BermudaMapKnownMixin:
         map_walls: dict[str, ScannedFloor]
         _scanners: set[BermudaDevice]
         _training: dict[str, Any]
+        _map_grids_next: float
+        _map_model_next: float
 
         def map_pins(self) -> dict[str, tuple[float, float]]: ...  # noqa: D102
         def map_floor_height(self) -> float: ...  # noqa: D102
@@ -168,6 +171,31 @@ class BermudaMapKnownMixin:
         for spot in self.map_spots:
             if spot.get("floor_id") == floor_id:
                 spot["x"], spot["y"] = round(spot["x"] + dx, 3), round(spot["y"] + dy, 3)
+        self._known_store.async_delay_save(self._known_data, 1.0)
+
+    def _known_forget_proxy(self, address: str) -> None:
+        """
+        A proxy is no longer where it was: forget what it heard of the known places from there.
+
+        Its figure goes out of every spot, and a spot that nothing else heard goes altogether. What
+        it heard of the fixed devices, and of a device that is being listened to now, is collected
+        again from where it is.
+        """
+        spots = []
+        for spot in self.map_spots:
+            if address in spot["heard"]:
+                heard = {proxy: figure for proxy, figure in spot["heard"].items() if proxy != address}
+                if not heard:
+                    continue
+                spots.append({**spot, "heard": heard})
+            else:
+                spots.append(spot)
+        self.map_spots = spots
+        for kept in (self._known_heard, self._known_stamp):
+            for key in [key for key in kept if key[1] == address]:
+                del kept[key]
+        if self.map_here is not None:
+            self.map_here["heard"].pop(address, None)
         self._known_store.async_delay_save(self._known_data, 1.0)
 
     # --- it is here now ---------------------------------------------------------

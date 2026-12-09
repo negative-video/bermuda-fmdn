@@ -67,7 +67,7 @@ from .const import (
     DEFAULT_REF_POWER,
     DOMAIN,
 )
-from .coordinator_map_known import BermudaMapKnownMixin
+from .coordinator_map_known import PIN_MOVED_METERS, BermudaMapKnownMixin
 from .map_background import Background, BackgroundError, background_setting, load_background
 from .map_layout import MIN_SEPARATION, PairDistances, apply_pins, lay_out
 from .map_walls import ScannedFloor, WallsError, check_size, load_walls, match_floor, matched_rooms, parse_fml, plain
@@ -197,6 +197,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         def _require_device(self, value: str) -> BermudaDevice: ...
         def _update_options(self, **changes: Any) -> None: ...
         def async_update_listeners(self) -> None: ...  # noqa: D102
+        def forget_scanner(self, address: str) -> bool: ...  # noqa: D102
 
     def _map_init(self, hass: HomeAssistant, entry: BermudaConfigEntry) -> None:
         """Set up the store (loaded in the background), bookkeeping and the ``map`` service."""
@@ -1092,11 +1093,17 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         shows at once. A floor that is moved takes along what was put down on its drawing: the pins
         of its own proxies, its fixed devices and its spots. Raises ``ValueError`` for a proxy,
         device or floor that is not there.
+
+        A pin dragged further than ``PIN_MOVED_METERS``, or taken off, is a proxy that is no longer
+        where it was: what it heard from there is forgotten (``_map_forget_proxy``). A smaller
+        nudge only puts the pin right, a first pin is where the proxy has been all along, and a
+        floor that is moved takes its proxies with it: those forget nothing.
         """
         proxies = {scanner.address: scanner for scanner in self._scanners}
         placed = {address: list(place) for address, place in self.map_pins().items()}
         fixed = self._known_placed_changes(devices or {})
         changes: dict[str, Any] = {}
+        elsewhere: list[str] = []  # proxies that are no longer where their pin had them
         for floor_id, moved in (offsets or {}).items():
             drawn = self.map_walls.get(floor_id)
             scanned = next((floor for floor in self.map_walls_scan if drawn and floor.name == drawn.name), None)
@@ -1120,16 +1127,23 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             if address not in proxies:
                 msg = f"'{address}' is not a Bluetooth proxy Bermuda knows."
                 raise ValueError(msg)
+            was_at = placed.get(address)
             if pin is None:
                 placed.pop(address, None)
             else:
                 placed[address] = [round(pin[0], 3), round(pin[1], 3)]
+            if was_at is not None and (
+                pin is None or math.hypot(pin[0] - was_at[0], pin[1] - was_at[1]) > PIN_MOVED_METERS
+            ):
+                elsewhere.append(address)
         if placed != {address: list(place) for address, place in self.map_pins().items()}:
             changes[CONF_MAP_PINS] = placed
         if fixed != {address: list(place) for address, place in self.map_placed().items()}:
             changes[CONF_MAP_PLACED] = fixed
         if not changes:
             return
+        for address in elsewhere:
+            self._map_forget_proxy(address)
         self.options.update(changes)
         # What is saved here is applied already, so ``async_reload_entry`` lets one save pass for each
         # count. Counted before saving: Home Assistant may tell the listener while it is still saving.
@@ -1143,7 +1157,22 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         self._map_trackers = {}
         self._map_located = {}
         self.map_fixes = {}
+        # And the grids and the wall model are worked out from the pins and the known places as they are now.
+        self._map_grids_next = self._map_model_next = 0.0
         self.async_update_listeners()
+
+    def _map_forget_proxy(self, address: str) -> None:
+        """
+        A proxy is no longer where it was: forget everything that was measured from its old place.
+
+        That is what it heard of the known places (``_known_forget_proxy``), its distances to the
+        other proxies, and what the trained rooms heard through it. Read against where it is now,
+        all of that would quietly be wrong.
+        """
+        self._known_forget_proxy(address)
+        self.map_pairs.forget(address)
+        self._map_store.async_delay_save(self.map_pairs.to_dict, MAP_SAVE_DELAY)
+        self.forget_scanner(address)
 
     def map_diagnostics(self) -> dict[str, Any]:
         """Map state for the diagnostics download (no addresses or names)."""
@@ -1260,12 +1289,21 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         return {"forgotten": await self.map_forget(address)}
 
     async def map_forget(self, address: str | None) -> int:
-        """Forget the distances to one proxy, or all of them; returns how many pairs were forgotten."""
+        """
+        Forget the distances between the proxies, or everything one proxy measured from where it was.
+
+        With a proxy named (it was moved) that is its distances to the others, what it heard at
+        the known places and what the trained rooms heard through it, as when its pin is dragged
+        away (``_map_forget_proxy``). Returns how many proxy-to-proxy pairs were forgotten.
+        """
         before = len(self.map_pairs.samples)
-        self.map_pairs.forget(address)
+        if address is None:
+            self.map_pairs.forget()
+        else:
+            self._map_forget_proxy(address)
         for tracker in self._map_trackers.values():
             tracker.reset()
-        self._map_plan_next = 0.0
+        self._map_plan_next = self._map_grids_next = self._map_model_next = 0.0
         await self._map_store.async_save(self.map_pairs.to_dict())
         return before - len(self.map_pairs.samples)
 

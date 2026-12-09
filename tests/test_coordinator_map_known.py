@@ -28,9 +28,11 @@ from custom_components.bermuda.coordinator_map_known import (
     HERE_TEACH_GRACE,
     MAX_SPOTS,
     OLD_SPOT_DB,
+    PIN_MOVED_METERS,
 )
 from custom_components.bermuda.map_calibrate import MIN_READINGS
 from custom_components.bermuda.position import Fix
+from custom_components.bermuda.room_learning import RoomProfile
 from tests.test_coordinator_map import A, B, C, _device, _hear, _proxy, _put_on, _set_walls, coordinator, home, plans  # noqa: F401
 
 PHONE, TV, RELAY = "aa:00:00:00:00:01", "aa:00:00:00:00:02", "aa:00:00:00:00:03"
@@ -408,6 +410,142 @@ async def test_a_room_said_to_be_an_area_is_taught_as_that_area(hass, setup_berm
     here = live.map_page(plan=False)["here"]
     assert (here["room"], here["teaching"]) == ("Sitting Room", True)
     assert live.training_status(PHONE)["area_id"] == "sitting_room"
+
+
+def _spot(number: int, heard: dict, **more) -> dict:
+    """A spot as "it is here now" keeps one: the phone in the kitchen, heard by these proxies."""
+    return {
+        "id": f"spot{number}",
+        "device": PHONE,
+        "name": "Phone",
+        "x": 2.0,
+        "y": 1.5,
+        "floor_id": "main_floor",
+        "at": "2026-12-08T12:00:00+00:00",
+        "heard": {proxy: [-60.0, 12] for proxy in heard},
+        "levels": True,
+        **more,
+    }
+
+
+def _taught(live, area: str, label: str, proxies) -> None:
+    """A room spot taught through these proxies."""
+    profile = RoomProfile(area, label)
+    for _ in range(6):
+        profile.add_sample(dict.fromkeys(proxies, -60.0))
+    live.room_profiles.add_spot(profile)
+
+
+async def test_a_proxy_that_is_moved_forgets_what_it_heard_from_its_old_place(
+    hass, setup_bermuda_entry, coordinator, plans, home
+):  # noqa: F811
+    entry = setup_bermuda_entry
+    live, _kitchen, _bedroom, _lounge = await _house(hass, entry, home)  # A at 1, 1 and B at 3, 1; C not pinned
+    _device(live, TV, "TV")
+    live.map_place(devices={TV: [4.0, 2.0, "main_floor"]})
+
+    def remember() -> None:
+        """Everything that is kept of what the three proxies heard and measured."""
+        live.map_spots = [_spot(1, [A, B, C]), _spot(2, [A]), _spot(3, [B]), _spot(4, [C])]
+        for proxy in (A, B, C):
+            live._known_heard[(TV, proxy)] = deque([-70.0] * 8)
+            live._known_stamp[(TV, proxy)] = 100.0
+        live.map_pairs.samples = {f"{A}|{B}": [2.0], f"{A}|{C}": [5.0], f"{B}|{C}": [4.0]}
+        live.room_profiles.forget()
+        _taught(live, "kitchen", "Table", [A, B, C])
+        _taught(live, "kitchen", "Sink", [A])
+        _taught(live, "bedroom", "Bed", [B])
+        _taught(live, "lounge", "Sofa", [C])
+
+    def kept() -> tuple:
+        return (
+            {spot["id"]: sorted(spot["heard"]) for spot in live.map_spots},
+            sorted(proxy for _tv, proxy in live._known_heard),
+            sorted(proxy for _tv, proxy in live._known_stamp),
+            sorted(live.map_pairs.samples),
+            {
+                f"{area} {spot.label}": sorted(spot.stats)
+                for area, spots in live.room_profiles.rooms().items()
+                for spot in spots
+            },
+        )
+
+    remember()
+    everything = kept()
+    assert everything[0] == {"spot1": [A, B, C], "spot2": [A], "spot3": [B], "spot4": [C]}
+
+    # A nudge puts the pin right: the proxy is where it was. So is one that is pinned for the first time,
+    # and one whose whole floor is dragged: its pin goes with the walls.
+    live._map_grids_next = live._map_model_next = 999.0
+    live.map_place(pins={A: [1.0 + PIN_MOVED_METERS, 1.0]})
+    assert kept() == everything
+    assert (live._map_grids_next, live._map_model_next) == (0.0, 0.0)  # the grids go by the pins as they are now
+    live.map_place(pins={C: [6.0, 1.0]})
+    assert kept() == everything
+    live.map_place(offsets={"main_floor": [5.0, 3.0]})
+    assert live.map_pins() == {A: (7.0, 4.0), B: (3.0, 1.0), C: (11.0, 4.0)}
+    assert kept()[1:] == everything[1:]
+    assert {spot["id"]: sorted(spot["heard"]) for spot in live.map_spots} == everything[0]
+    live.map_place(offsets={"main_floor": [0.0, 0.0]})
+
+    # Dragged further than a nudge, the kitchen proxy is somewhere else: what it heard from where it was is
+    # forgotten. A spot and a room spot that nothing else heard go with it.
+    _device(live, PHONE, "Phone")
+    live.map_here_start(PHONE, 6.0, 1.5, "main_floor")
+    live.map_here["heard"] = {A: [-60.0] * 3, C: [-50.0] * 3}
+    for proxy in (A, C):
+        live._training[PHONE].profile.add_sample({proxy: -60.0})
+    live.map_place(pins={A: [2.0, 1.0 + PIN_MOVED_METERS + 0.01]})
+    assert kept() == (
+        {"spot1": [B, C], "spot3": [B], "spot4": [C]},
+        [B, C],
+        [B, C],
+        [f"{B}|{C}"],
+        {"kitchen Table": [B, C], "bedroom Bed": [B], "lounge Sofa": [C]},
+    )
+    assert sorted(live.map_here["heard"]) == [C]  # nor does the listening that is going on keep it
+    assert sorted(live._training[PHONE].profile.stats) == [C]
+    live.map_here_stop()
+    assert PHONE not in live._training
+
+    # Unpinned: the same. Taking the pin off a proxy that has none changes nothing.
+    live.map_place(pins={B: None})
+    assert kept() == (
+        {"spot1": [C], "spot4": [C]},
+        [C],
+        [C],
+        [],
+        {"kitchen Table": [C], "lounge Sofa": [C]},
+    )
+    live.map_place(pins={B: None})
+    assert len(live.map_spots) == 2
+
+    # Spots are saved as they are now.
+    await hass.async_block_till_done()
+    saved = [spot["id"] for spot in live.map_spots]
+    await live._known_save()
+    live.map_spots = []
+    await live._known_load()
+    assert [spot["id"] for spot in live.map_spots] == saved
+
+    # ``bermuda.reset_map`` with a proxy named forgets the same; without one, only the distances between them.
+    remember()
+    live._map_grids_next = live._map_model_next = 999.0
+    assert await hass.services.async_call(
+        DOMAIN, "reset_map", {"proxy": "Lounge"}, blocking=True, return_response=True
+    ) == {"forgotten": 2}
+    assert kept() == (
+        {"spot1": [A, B], "spot2": [A], "spot3": [B]},
+        [A, B],
+        [A, B],
+        [f"{A}|{B}"],
+        {"kitchen Table": [A, B], "kitchen Sink": [A], "bedroom Bed": [B]},
+    )
+    assert (live._map_grids_next, live._map_model_next) == (0.0, 0.0)
+    remember()
+    assert await live.map_forget(None) == 3
+    assert kept() == (*everything[:3], [], everything[4])
+    await hass.async_block_till_done()
 
 
 def _strength(meters: float, power: float, hears: float, rate: float = 2.5) -> float:

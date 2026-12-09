@@ -314,6 +314,26 @@ async def test_spots_are_named_retrained_by_name_and_forgotten_one_at_a_time(has
     assert store.rooms() == {}  # a room with no spots left is gone
 
 
+async def test_a_scanner_that_was_moved_is_forgotten_by_every_spot(hass):
+    store = ProfileStore(hass)
+    for area, label, readings in (
+        ("living", "Sofa", {"s1": -50.0, "s2": -60.0}),
+        ("living", "Door", {"s1": -55.0}),  # heard by nothing else: goes with the scanner
+        ("hall", "Stairs", {"s1": -70.0}),
+        ("study", "Desk", {"s2": -48.0, "s3": -66.0}),
+    ):
+        profile = _profile(area, readings)
+        profile.label = label
+        store.add_spot(profile)
+
+    assert store.forget_scanner("s1") is True
+    assert store.labels() == {"living": ["Sofa"], "study": ["Desk"]}  # a room with no spots left is gone
+    assert sorted(store.spots("living")[0].stats) == ["s2"]
+    assert sorted(store.spots("study")[0].stats) == ["s2", "s3"]
+    assert store.forget_scanner("s1") is False
+    assert store.forget_scanner("nobody") is False
+
+
 def test_labels_survive_the_roundtrip_and_old_data_gets_none():
     profile = _profile("kitchen", {"s1": -50.0})
     profile.label = "table"

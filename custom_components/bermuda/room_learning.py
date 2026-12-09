@@ -213,6 +213,10 @@ class RoomProfile:
             self.stats.setdefault(scanner, _Stat()).add(rssi)
         self.samples += 1
 
+    def forget_scanner(self, scanner: str) -> bool:
+        """Forget what one scanner heard at this spot (it was moved). Returns whether it had heard anything."""
+        return self.stats.pop(scanner, None) is not None
+
     def to_dict(self) -> dict[str, Any]:
         """Serialize for the Store."""
         return {
@@ -462,6 +466,27 @@ class ProfileStore:
         if existed:
             self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
         return existed
+
+    def forget_scanner(self, scanner: str) -> bool:
+        """
+        Forget what one scanner heard at every trained spot: it was moved, and hears each of them differently now.
+
+        The spots stay, taught by their other scanners; one that nothing else heard goes with it.
+        Returns whether any spot had heard through that scanner.
+        """
+        changed = False
+        for area_id, spots in list(self._items.items()):
+            if not [spot for spot in spots if spot.forget_scanner(scanner)]:
+                continue
+            changed = True
+            kept = [spot for spot in spots if spot.stats]
+            if kept:
+                self._items[area_id] = kept
+            else:
+                del self._items[area_id]
+        if changed:
+            self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
+        return changed
 
     def labels(self) -> dict[str, list[str]]:
         """Every trained room's spot labels, for display."""

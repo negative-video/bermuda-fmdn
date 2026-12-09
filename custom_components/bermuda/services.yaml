@@ -315,7 +315,9 @@ reset_map:
   name: Reset the map
   description: >-
     Forgets the proxy-to-proxy distances Bermuda has collected, so the plan is measured again.
-    Name a proxy to forget only its distances after moving it. Pins are kept.
+    Name a proxy after moving it to forget only what it measured from its old place: its distances
+    to the other proxies, what it heard at the spots and fixed devices on the map, and what the
+    trained rooms heard through it. Pins are kept.
   fields:
     proxy:
       name: Proxy

@@ -369,6 +369,15 @@ data:
 `bermuda.reset_map` (*Measure again*) forgets the collected distances, for one proxy after you moved it or for all
 of them.
 
+**When a proxy is moved.** What a proxy heard belongs to where it was. Drag its pin more than a meter on the
+[map page](#the-map-page), or unpin it there, and Bermuda forgets what that proxy measured from its old place: its
+figure in every [spot](#known-places) (a spot nothing else heard goes altogether), its readings of the devices
+that stay in place, its distances to the other proxies, and what the [trained rooms](#room-learning) heard
+through it. A smaller nudge only puts the pin right and forgets nothing; neither does pinning a proxy for the
+first time, or moving a whole floor with **Line up floors**. `bermuda.reset_map` with the proxy named forgets the
+same: use it after moving a pin with `bermuda.pin_proxy` or on the *Pin proxies* screen, which forget nothing by
+themselves.
+
 **How a device is placed**
 
 Each proxy's distance to the device is a ring around that proxy, and the device is where the rings agree best.

@@ -487,6 +487,17 @@ class BermudaLearningMixin:
         self._forget_levels(area_id)
         return self.room_profiles.forget(area_id, label)
 
+    def forget_scanner(self, address: str) -> bool:
+        """
+        A proxy was moved: forget what the trained rooms heard through it, and a training that is running too.
+
+        The rooms stay trained by their other proxies. Teaching a spot again adds this proxy from
+        where it is now. Returns whether any trained spot had heard through it.
+        """
+        for run in self._training.values():
+            run.profile.forget_scanner(address)
+        return self.room_profiles.forget_scanner(address)
+
     def learning_diagnostics(self) -> dict[str, Any]:
         """Learning state for the diagnostics download."""
         return {
