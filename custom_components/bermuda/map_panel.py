@@ -75,7 +75,8 @@ def ws_map_place(hass: HomeAssistant, connection: websocket_api.ActiveConnection
     Save what was dropped on the page; answers with the new map.
 
     ``pins``: proxies where they are (nothing: unpin). ``offsets``: scanned floors moved.
-    ``devices``: devices that stay where they are (nothing: off the map). ``forget``: spots to forget.
+    ``devices``: devices that stay where they are (nothing: off the map). ``forget``: spots to forget,
+    each with the room spot it taught.
     """
     if (coordinator := _coordinator(hass, connection, msg)) is None:
         return

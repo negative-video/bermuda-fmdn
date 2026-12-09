@@ -328,6 +328,11 @@ heard then, a proxy that is new adds its figure, and a proxy that does not hear 
 If the visit teaches the room, it teaches the same room spot again, so the room does not end up with two. The
 page says beforehand that the spot will be refreshed, and *spot refreshed* when it is done.
 
+The **×** beside a spot forgets it, and with it the room spot it taught, so a spot made in the wrong place leaves
+nothing behind. **Forget spots…** above the list does the same for this floor's spots, for all of them, or for
+only the ones a pinned proxy is missing from, after saying how many those are. (A spot made before Bermuda kept
+which room spot it taught is only taken off the map: forget what it taught with `bermuda.reset_learning`.)
+
 **Distances from known places** at the bottom of the list then shows what all of that says: the fade rate of your
 home, a correction for each proxy that hears louder or quieter than the others, and each placed device's own
 strength at 1 m, beside what they are now, with how far off Bermuda's distances to those places are before and

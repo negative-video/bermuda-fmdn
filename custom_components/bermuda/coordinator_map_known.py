@@ -349,15 +349,24 @@ class BermudaMapKnownMixin:
         }
 
     def _known_forget_taught(self, spot: Mapping[str, Any]) -> None:
-        """Forget the room spot a spot taught and no longer does, unless another spot teaches that same one."""
+        """Forget the room spot that a spot taught and no longer does, unless another spot taught that same one."""
         taught = (spot.get("area_id"), spot.get("label"))
         if all(taught) and not any((other.get("area_id"), other.get("label")) == taught for other in self.map_spots):
             self.reset_learning(*taught)
 
     def map_forget_spots(self, ids: list[str]) -> None:
-        """Forget spots (by their id)."""
+        """
+        Forget spots (by their id), and with each the room spot it taught.
+
+        A spot kept before spots said what they taught is only taken off the map: its room spot,
+        if it taught one, is forgotten with ``bermuda.reset_learning``.
+        """
+        gone = [spot for spot in self.map_spots if spot["id"] in ids]
         self.map_spots = [spot for spot in self.map_spots if spot["id"] not in ids]
+        for spot in gone:
+            self._known_forget_taught(spot)
         self._known_store.async_delay_save(self._known_data, 1.0)
+        self._map_grids_next = self._map_model_next = 0.0  # the wall model goes by the known places that are left
 
     # --- what the proxies hear ----------------------------------------------------
 

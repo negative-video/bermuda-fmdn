@@ -735,6 +735,33 @@ async def test_putting_the_phone_down_again_near_a_spot_refreshes_that_spot(
     await hass.async_block_till_done()
 
 
+async def test_forgetting_a_spot_also_forgets_what_it_taught(hass, setup_bermuda_entry, coordinator, plans, home):  # noqa: F811
+    entry = setup_bermuda_entry
+    live, _kitchen, _bedroom, _lounge = await _house(hass, entry, home)
+    for area, label in (("kitchen", "Map 2.0, 1.5"), ("kitchen", "Sofa"), ("lounge", "Map 6.0, 1.5")):
+        _taught(live, area, label, [A, B])
+    live.map_spots = [
+        _spot(1, [A], area_id="kitchen", label="Map 2.0, 1.5"),
+        _spot(2, [A], area_id="kitchen", label="Map 2.0, 1.5", device=TV),  # taught the same room spot
+        _spot(3, [A], area_id="lounge", label="Map 6.0, 1.5"),
+        _spot(4, [A]),  # kept before spots said what they taught
+        _spot(5, [A], area_id="bedroom", label="Bed"),  # its room spot was forgotten some other way since
+    ]
+
+    # The room spot goes with the last spot that taught it, and only that room spot.
+    live.map_forget_spots(["spot1"])
+    assert live.room_profiles.labels() == {"kitchen": ["Map 2.0, 1.5", "Sofa"], "lounge": ["Map 6.0, 1.5"]}
+    live._map_grids_next = live._map_model_next = 999.0
+    live.map_forget_spots(["spot2", "spot4", "spot5", "nothing"])
+    assert [spot["id"] for spot in live.map_spots] == ["spot3"]
+    assert live.room_profiles.labels() == {"kitchen": ["Sofa"], "lounge": ["Map 6.0, 1.5"]}
+    assert (live._map_grids_next, live._map_model_next) == (0.0, 0.0)  # the wall model is fitted again at once
+    live.map_forget_spots(["spot3"])
+    assert live.map_spots == []
+    assert live.room_profiles.labels() == {"kitchen": ["Sofa"]}
+    await hass.async_block_till_done()
+
+
 def _strength(meters: float, power: float, hears: float, rate: float = 2.5) -> float:
     return power - hears - 10 * rate * math.log10(meters)
 

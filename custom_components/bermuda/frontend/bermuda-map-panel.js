@@ -173,6 +173,7 @@ class BermudaMapPanel extends HTMLElement {
     this._teach = true; // "it is here now" also teaches the room
     this._cal = undefined; // what the known places say the distance settings should be (undefined: not asked yet)
     this._calOpen = false;
+    this._forgetOpen = false; // "Forget spots…" is showing its choices
     this._unit = null; // "m" or "ft": what the grid and the numbers are in
     this._error = "";
     this._busy = false;
@@ -323,6 +324,11 @@ class BermudaMapPanel extends HTMLElement {
     if ((hit = on("unpin"))) this._place({ pins: { [hit.dataset.unpin]: null } });
     else if ((hit = on("lift"))) this._place({ devices: { [hit.dataset.lift]: null } });
     else if ((hit = on("forget"))) this._place({ forget: [hit.dataset.forget] });
+    else if ((hit = on("forget-many"))) this._forgetMany(hit.dataset.forgetMany);
+    else if (on("forget-open") || on("forget-close")) {
+      this._forgetOpen = !!on("forget-open");
+      this._drawSide();
+    }
     else if ((hit = on("floor"))) this._show(hit.dataset.floor);
     else if (on("reset")) this._place({ offsets: { [this._floor]: [0, 0] } });
     else if (on("stay") && this._pending) {
@@ -611,6 +617,24 @@ class BermudaMapPanel extends HTMLElement {
     if (!missing.length) return "";
     const one = missing.length === 1;
     return `${missing.join(", ")} ${one ? "was" : "were"} not listening when this spot was made. Set ${spot.name} down here again to add ${one ? "it" : "them"}.`;
+  }
+
+  /** The spots one choice of "Forget spots…" is about: this floor's, the ones missing a proxy, or all of them. */
+  _spots(which) {
+    const all = this._data.spots || [];
+    if (which === "floor") return all.filter((spot) => spot.floor_id === this._floor);
+    return which === "lacking" ? all.filter((spot) => (spot.missing || []).length) : all;
+  }
+
+  /** Forget those spots, once it is said how many they are and that it is meant. */
+  _forgetMany(which) {
+    const spots = this._spots(which);
+    const one = spots.length === 1;
+    const where = which === "floor" ? ` on ${this._here_.name}` : which === "lacking" ? " that a pinned proxy is missing from" : "";
+    const ask = `Forget ${one ? "the one spot" : `${which === "all" ? "all" : "the"} ${spots.length} spots`}${where}? What ${one ? "it taught its room" : "they taught their rooms"} is forgotten too. This cannot be undone.`;
+    if (!spots.length || !window.confirm(ask)) return;
+    this._forgetOpen = false;
+    this._place({ forget: spots.map((spot) => spot.id) });
   }
 
   /** Would a device put down here refresh a spot of its own: is one of them on this floor close enough? */
@@ -1233,15 +1257,26 @@ class BermudaMapPanel extends HTMLElement {
     }
     out.push("</ul>");
 
-    const spots = (this._data.spots || []).filter((spot) => spot.floor_id === this._floor);
-    if (spots.length) {
-      out.push("<h3>Spots on this floor</h3><ul>");
+    const spots = this._spots("floor");
+    const elsewhere = this._spots("all").length - spots.length;
+    if (spots.length || (admin && elsewhere)) {
+      out.push("<h3>Spots on this floor</h3>");
+      if (admin && !this._forgetOpen) out.push('<p><button class="small" data-forget-open>Forget spots…</button></p>');
+      else if (admin) {
+        const choice = (which, label) => (this._spots(which).length ? `<button class="small" data-forget-many="${which}">${label} (${this._spots(which).length})</button>` : "");
+        out.push(
+          `<div class="card"><b>Forget spots</b><p>What a spot taught its room is forgotten with it. Which ones?</p><div class="buttons">` +
+            `${choice("floor", "On this floor")}${choice("all", "All of them")}${choice("lacking", "Missing a proxy")}<button class="small" data-forget-close>Cancel</button></div></div>`,
+        );
+      }
+      if (!spots.length) out.push(`<p>None on this floor; ${elsewhere} on ${elsewhere === 1 ? "another floor" : "other floors"}.</p>`);
+      out.push("<ul>");
       for (const spot of spots) {
         const lacks = this._lacks(spot);
         const heard = lacks ? `<span title="${esc(lacks)}">heard by ${spot.counted} of ${spot.of}</span>` : `${spot.proxies} ${spot.proxies === 1 ? "proxy" : "proxies"}`;
         out.push(
           `<li class="plain"><span>${esc(spot.name)} at x ${this._n(spot.x)}, y ${this._n(spot.y)}</span><span>${heard}` +
-            (admin ? ` <button class="small" data-forget="${esc(spot.id)}" title="Forget this spot">×</button>` : "") +
+            (admin ? ` <button class="small" data-forget="${esc(spot.id)}" title="Forget this spot, and what it taught its room">×</button>` : "") +
             "</span></li>",
         );
       }
