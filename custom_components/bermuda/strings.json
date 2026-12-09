@@ -747,7 +747,7 @@
     },
     "reception": {
       "name": "Reception",
-      "description": "Returns how often each proxy hears each tracked device over the last quarter of an hour: how often the device advertises, the share of those adverts each proxy heard and how strongly. For each proxy it says whether it seems to listen all the time or only part of the time (a short scan window in its ESPHome settings, or Wi-Fi on the same radio), which makes slowly advertising tags hard to place."
+      "description": "Returns how often each proxy hears each tracked device over the last quarter of an hour: how many times it heard it, the average time between hearings and how strongly. It also estimates how often the device advertises and the share of those adverts each proxy heard, and says of each proxy whether it seems to listen all the time or only part of the time. Take those as a hint: the device's own rate is only estimated, and proxies on the same Wi-Fi tend to miss the same adverts."
     },
     "pin_proxy": {
       "name": "Pin a proxy on the map",

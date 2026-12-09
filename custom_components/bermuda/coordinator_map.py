@@ -29,7 +29,7 @@ says otherwise.
 **Proxies that hear nothing.** A placed proxy that is listening and does not hear a device also
 says where it is not (``_map_silent``, see ``position.Silent``). How much that is worth rests on
 how often each proxy hears each tracked device (``reception``), which the ``reception`` action
-also reports: it shows a proxy that listens only part of the time.
+also reports, as a hint at a proxy that listens only part of the time.
 
 Nothing here changes a device's Area: the room logic stays in charge of rooms, and the map is an
 extra. Until the proxies have heard enough to be placed (or been pinned), devices simply have

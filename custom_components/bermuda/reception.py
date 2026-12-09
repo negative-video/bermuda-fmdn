@@ -1,11 +1,11 @@
 """
 How often each proxy hears each tracked device.
 
-A Bluetooth proxy does not listen all the time. An ESPHome proxy on its default settings listens
-for 30 ms out of every 320 ms, and one that shares its radio with Wi-Fi loses more. A phone
-advertises many times a second, so a proxy that listens a tenth of the time still hears it every
-second or so. A Google Find Hub tag advertises once every two seconds: the same proxy then hears
-it about once every twenty seconds, and its readings arrive too sparsely to place it.
+A Bluetooth proxy does not hear every advert. One on Wi-Fi has a single radio for both and
+listens only while Wi-Fi is not using it. A phone advertises many times a second, so a proxy
+that catches a fifth of its adverts still hears it every second or so. A Google Find Hub tag
+advertises once every two seconds: the same proxy then hears it about once every ten seconds,
+and its readings arrive too sparsely to place it.
 
 So this keeps, for each tracked device and proxy, when the proxy heard it lately, and works out:
 
@@ -21,6 +21,13 @@ So this keeps, for each tracked device and proxy, when the proxy heard it lately
 
 The same numbers say what a proxy's silence is worth (:meth:`ReceptionLog.chance_heard`): a
 proxy that hears a tenth of a tag's adverts may well have missed all of them for half a minute.
+
+What these numbers are not. ``every`` is rough: it is read off the shortest gaps at the
+resolution of the update cycle, and one lucky pair of hearings moves it and every share with
+it; the average gap is the measurement, the share an estimate from it. And a low share does not
+show that the proxy is at fault. Proxies on the same Wi-Fi access point were seen to hear the
+same adverts of a device and miss the same ones (2026-12-08, four proxies, one thermometer),
+which each proxy's share on its own cannot tell from a proxy that listens too little.
 
 Pure maths: nothing here touches Home Assistant.
 """

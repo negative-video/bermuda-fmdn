@@ -9,12 +9,25 @@ This fork ([negative-video/bermuda-fmdn](https://github.com/negative-video/bermu
 from 0.1. The sections from 0.14.3 downwards are the history of [foXaCe/bermuda](https://github.com/foXaCe/bermuda),
 which the fork was taken from.
 
+## [0.6.9] (2026-12-08)
+
+### Fixed
+
+- **What `bermuda.reception` can and cannot tell you is now described as it is.** The 0.6.8 notes and the README
+  said ESPHome proxies listen for 30 ms in every 320 ms by default and suggested a longer scan window. That is
+  out of date: ESPHome 2026.8 and later already scan for the whole interval on a Wi-Fi proxy, and a shorter scan
+  interval changed nothing when tried. The README now says to go by `gap` (the time between hearings), and that
+  `share` and the `all the time` / `part of the time` verdict are a hint: they rest on a rough estimate of how
+  often the device advertises, and proxies on the same Wi-Fi access point miss the same adverts, which the
+  verdict cannot tell from a proxy at fault. The action's own description says the same. Nothing in how
+  positions are worked out has changed.
+
 ## [0.6.8] (2026-12-08)
 
 ### Added
 
 - **`bermuda.reception`: see how often each proxy really hears each device.** A proxy does not listen all the
-  time (ESPHome's default is 30 ms in every 320 ms, and Wi-Fi takes its share of the radio). A phone advertises
+  time (on Wi-Fi it shares its radio; see 0.6.9 for a correction to what stood here). A phone advertises
   often enough for that not to matter; a Find Hub tag advertises every two seconds, so a proxy listening a tenth
   of the time hears it once in twenty seconds. The action lists, for each tracked device, how often it advertises
   and what share of those adverts each proxy heard over the last quarter of an hour, and says of each proxy
