@@ -444,6 +444,41 @@ async def test_reception_is_logged_and_reported(hass, coordinator):
     assert coordinator.reception_snapshot()["devices"][0]["name"] == hub.address
 
 
+async def test_a_phone_that_changes_its_address_gives_each_proxy_one_reading(coordinator):
+    (a, b, _c), _tag, now = _row_with_one_aside(coordinator)
+    phone = _device(coordinator, "ec:00:00:00:00:07", "Phone")
+    old = _device(coordinator, "4a:00:00:00:00:01", "Its last address", tracked=False)
+    new = _device(coordinator, "4a:00:00:00:00:02", "Its address now", tracked=False)
+    # The Kitchen heard the old address 6 s ago and hears the new one now; the Lounge has only heard the old one.
+    _hear(old, a, 9.0, now - 6.0)
+    _hear(old, b, 3.0, now - 6.0)
+    _hear(new, a, 2.0, now)
+    for source in (old, new):  # the phone has the adverts of each of its addresses, as a metadevice does
+        phone.adverts.update(source.adverts)
+    assert len(phone.adverts) == 3
+
+    heard = coordinator._map_heard(phone, now)
+    assert [(advert.scanner_address, advert.rssi_distance, advert.stamp) for advert in heard] == [
+        (A, 2.0, now),
+        (B, 3.0, now - 6.0),
+    ]
+    readings = coordinator._map_readings(phone, now)
+    assert [(reading.proxy, reading.distance) for reading in readings] == [(A, 2.0), (B, 3.0)]
+    # Whichever of the two the phone's adverts list first.
+    phone.adverts = dict(reversed(phone.adverts.items()))
+    assert sorted((advert.scanner_address, advert.rssi_distance) for advert in coordinator._map_heard(phone, now)) == [
+        (A, 2.0),
+        (B, 3.0),
+    ]
+    # Too old to be a reading, the newest is not replaced by the one before it.
+    assert [advert.scanner_address for advert in coordinator._map_heard(phone, now + FRESH_SECONDS - 1.0)] == [A]
+
+    # Reception takes one hearing a proxy from it, the newest, and not the old address's after it.
+    coordinator._reception_note(now)
+    assert list(coordinator.reception.links[(phone.address, A)].stamps) == [now]
+    assert list(coordinator.reception.links[(phone.address, B)].stamps) == [now - 6.0]
+
+
 async def test_each_proxys_weakest_signal_is_worked_out_from_what_it_hears(coordinator):
     a, b = _proxy(coordinator, A, "Kitchen"), _proxy(coordinator, B, "Lounge")
     now = 1000.0
@@ -454,6 +489,14 @@ async def test_each_proxys_weakest_signal_is_worked_out_from_what_it_hears(coord
         if n < 3:
             other.process_advertisement(b, _ad(-99))
             other.get_scanner(B).stamp = now
+    # A phone the Lounge hears under six addresses, each a device of its own sharing its adverts
+    # with the phone: six hearings, not twelve.
+    phone = _device(coordinator, "ec:00:00:00:00:07", "Phone")
+    for n in range(6):
+        source = _device(coordinator, f"4a:00:00:00:02:{n:02x}", f"Address {n}", tracked=False)
+        source.process_advertisement(b, _ad(-99))
+        source.get_scanner(B).stamp = now
+        phone.adverts.update(source.adverts)
     coordinator._map_floors_next = 0.0
     coordinator._reception_note(now)
     assert coordinator._map_floors == {A: -87.0}  # the weakest tenth; too few at the Lounge to say

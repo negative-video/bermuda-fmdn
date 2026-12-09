@@ -181,6 +181,21 @@ def between_hearings(usual_gap: float, stayed: float) -> float:
     return BETWEEN_GAPS * max(usual_gap - LOCATE_EVERY, 0.0) if stayed >= STAY_SECONDS else 0.0
 
 
+def _newest_by_proxy(device: BermudaDevice) -> dict[str, BermudaAdvert]:
+    """
+    Each proxy's newest advert of a device.
+
+    A device that changes its address (a phone, a tag that rotates) has an advert per address and
+    proxy. One proxy's two are the same transmitter heard twice, and count as one.
+    """
+    newest: dict[str, BermudaAdvert] = {}
+    for advert in device.adverts.values():
+        other = newest.get(advert.scanner_address)
+        if other is None or (advert.stamp or 0.0) > (other.stamp or 0.0):
+            newest[advert.scanner_address] = advert
+    return newest
+
+
 class BermudaMapMixin(BermudaMapKnownMixin):
     """Lay the proxies out on a plan and put the tracked devices on it."""
 
@@ -642,11 +657,16 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         self._map_locate(now)
 
     def _map_heard(self, device: BermudaDevice, now: float) -> list[BermudaAdvert]:
-        """The device's current readings: one per proxy that heard it lately and gave a distance."""
+        """
+        The device's current readings: one per proxy that heard it lately and gave a distance.
+
+        A phone that changes its address is, for a while, heard by a proxy under the old one and
+        the new one: the newer of the two is the proxy's reading, not both.
+        """
         proxies = {scanner.address for scanner in self._scanners}
         return [
             advert
-            for advert in device.adverts.values()
+            for advert in _newest_by_proxy(device).values()
             if advert.rssi_distance is not None
             and advert.rssi_distance > 0
             and advert.scanner_address in proxies
@@ -879,7 +899,7 @@ class BermudaMapMixin(BermudaMapKnownMixin):
             follow = device.create_sensor and not device.is_scanner
             if follow:
                 tracked.add(device.address)
-            for advert in device.adverts.values():
+            for advert in _newest_by_proxy(device).values():
                 if advert.scanner_address in proxies and advert.stamp:
                     newest[advert.scanner_address] = max(newest.get(advert.scanner_address, 0.0), advert.stamp)
                     if follow:
@@ -892,8 +912,12 @@ class BermudaMapMixin(BermudaMapKnownMixin):
         if now >= self._map_floors_next:
             self._map_floors_next = now + FLOOR_EVERY
             levels: dict[str, list[float]] = {}
+            counted: set[int] = set()  # a phone and each of its addresses are devices here, sharing their adverts
             for device in self.devices.values():
                 for advert in device.adverts.values():
+                    if id(advert) in counted:
+                        continue
+                    counted.add(id(advert))
                     if advert.rssi is not None and now - (advert.stamp or 0.0) <= FLOOR_EVERY:
                         levels.setdefault(advert.scanner_address, []).append(advert.rssi)
             # The weakest tenth of what a proxy hears right now is about where it stops hearing.
