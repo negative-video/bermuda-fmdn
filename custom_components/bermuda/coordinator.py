@@ -30,12 +30,14 @@ from homeassistant.helpers import (
 from homeassistant.helpers import (
     floor_registry as fr,
 )
+from homeassistant.helpers.area_registry import EVENT_AREA_REGISTRY_UPDATED
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.device_registry import (
     EVENT_DEVICE_REGISTRY_UPDATED,
     EventDeviceRegistryUpdatedData,
 )
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.floor_registry import EVENT_FLOOR_REGISTRY_UPDATED
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util.dt import get_age, now
 
@@ -253,6 +255,10 @@ class BermudaDataUpdateCoordinator(
         self.config_entry.async_on_unload(
             self.hass.bus.async_listen(EVENT_DEVICE_REGISTRY_UPDATED, self.handle_devreg_changes)
         )
+        # A proxy keeps its area's floor and that floor's level. Moving an area to another floor, or
+        # giving a floor a level, changes them with no change to any device: look again then.
+        for changed in (EVENT_AREA_REGISTRY_UPDATED, EVENT_FLOOR_REGISTRY_UPDATED):
+            self.config_entry.async_on_unload(self.hass.bus.async_listen(changed, self.handle_floors_changed))
 
         self.options: dict[str, Any] = {}
 
@@ -369,6 +375,14 @@ class BermudaDataUpdateCoordinator(
             self.member_uuids, self.company_uuids = await load_manufacturer_ids(self.hass)
         finally:
             self._waitingfor_load_manufacturer_ids = False
+
+    @callback
+    def handle_floors_changed(self, _ev: Event[Any]) -> None:
+        """An area or a floor was changed: every proxy and device looks up its floor and level again."""
+        self._refresh_scanners(force=True)
+        for device in self.devices.values():
+            if not device.is_scanner and device.area_id is not None:
+                device._update_area_and_floor(device.area_id)  # noqa: SLF001
 
     @callback
     def handle_devreg_changes(self, ev: Event[EventDeviceRegistryUpdatedData]) -> None:

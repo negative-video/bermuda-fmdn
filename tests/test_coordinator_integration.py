@@ -356,3 +356,22 @@ async def test_update_cycle_logs_warning_when_moderately_slow(
         await coordinator._async_update_data_internal()
 
     assert "Update cycle took" in caplog.text
+
+
+async def test_a_floor_given_a_level_reaches_the_proxies_and_devices_at_once(
+    hass: HomeAssistant, setup_bermuda_entry
+) -> None:
+    """Changing an area's floor, or a floor's level, changes no device: Bermuda looks again all the same."""
+    coordinator = setup_bermuda_entry.runtime_data.coordinator
+    tag = coordinator._get_or_create_device("aa:bb:cc:dd:ee:01")
+    tag.area_id = "kitchen"
+    with (
+        patch.object(coordinator, "_refresh_scanners") as refresh,
+        patch.object(tag, "_update_area_and_floor") as looked,
+    ):
+        hass.bus.async_fire("floor_registry_updated", {"action": "update", "floor_id": "main"})
+        hass.bus.async_fire("area_registry_updated", {"action": "update", "area_id": "kitchen"})
+        await hass.async_block_till_done()
+    assert refresh.call_count == 2
+    refresh.assert_called_with(force=True)
+    looked.assert_called_with("kitchen")
