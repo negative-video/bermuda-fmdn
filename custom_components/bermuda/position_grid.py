@@ -40,7 +40,7 @@ import math
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
-from .map_calibrate import Observation, WallModel, wall_model
+from .map_calibrate import MIN_READINGS, Observation, WallModel, wall_model
 from .map_walls import BESIDE_WALL, ScannedFloor, _to_stretch, solid_walls, walls_between
 from .position import (
     CORE_METRES,
@@ -79,6 +79,12 @@ FLOOR_KNOWN_SIGMA = 1.3
 TWO_SHARE = 0.25  # a second patch holding at least this share of the likelihood is a second place
 VALLEY = 0.3  # ...if somewhere between the two it is this much less likely than at either
 LN10 = math.log(10.0)
+# What the wall model leaves over at a known place (furniture, a fridge, a thicker wall) is taken
+# to hold around that place too, less and less with distance (``left_over_map``).
+SHADOW_METRES = 2.0  # how far it holds: at this distance about 60 % of it is left
+SHADOW_DB = 3.5  # how much a place's surroundings typically shift a reading
+SHADOW_NOISE_DB = 2.5  # how far off the figure from one known place typically is in itself
+SHADOW_MOST = 60  # known places taken into account per proxy and floor: the newest
 
 
 @dataclass(frozen=True)
@@ -503,6 +509,33 @@ def _two_patches(
     return (first, second) if mass_a >= mass_b else (second, first)
 
 
+# --- what is left over at known places -------------------------------------------------------
+
+
+def left_over_map(
+    points: Sequence[tuple[float, float, float]], xs: Sequence[float], ys: Sequence[float]
+) -> list[float]:
+    """
+    How many dB louder than the wall model one proxy hears a device, for every square.
+
+    ``points`` are known places with what was left over there: ``(x, y, dB louder than the fit)``.
+    A square gets the average of them, each counting for less the farther it is, and the whole
+    held towards nothing: far from every known place the wall model alone holds, and right at a
+    lone one only part of its figure is believed. Two known places side by side count as one
+    better figure, not as twice the shift.
+
+    (A Gaussian process with the wall model as its mean was tried in its place and placed devices
+    no better in the simulator; this is the simpler of the two.)
+    """
+    reach = 2.0 * SHADOW_METRES**2
+    top, bottom = [0.0] * len(xs), [(SHADOW_NOISE_DB / SHADOW_DB) ** 2] * len(xs)
+    for px, py, left in list(points)[-SHADOW_MOST:]:
+        near = [math.exp(-((x - px) ** 2 + (y - py) ** 2) / reach) for x, y in zip(xs, ys, strict=True)]
+        top = [so_far + n * left for so_far, n in zip(top, near, strict=True)]
+        bottom = [so_far + n for so_far, n in zip(bottom, near, strict=True)]
+    return [t / b for t, b in zip(top, bottom, strict=True)]
+
+
 # --- a home's grids -----------------------------------------------------------------------
 
 
@@ -547,6 +580,7 @@ def floor_grids(
     offsets: Mapping[str, float],
     typical: float,
     shapes: Mapping[str, Shape] | None = None,
+    left_over: bool = True,
 ) -> FloorGrids:
     """
     A grid for every scanned floor, with the wall model the known places give.
@@ -554,7 +588,8 @@ def floor_grids(
     ``plans`` and ``levels`` are the scanned floors by id; ``height`` is one storey in metres;
     ``rate``, ``offsets`` (per proxy) and ``typical`` (a device's usual strength at 1 m) are the
     settings in use. ``shapes`` are floors' squares worked out before that still hold (same plan,
-    same proxies): passing them saves the slow part.
+    same proxies): passing them saves the slow part. ``left_over`` is whether what the wall model
+    leaves over at the known places is mapped and used too (``left_over_map``).
 
     Slow without ``shapes`` (see ``build_shape``): call it off the event loop.
     """
@@ -578,7 +613,7 @@ def floor_grids(
             on_grid.append(GridProxy(proxy.key, proxy.x, proxy.y, height * between, between, there))
         out.shapes[floor] = build_shape(plan, on_grid)
 
-    seen = []
+    seen, places = [], []
     for one in known:
         heard_by = by_key.get(one.seen.proxy)
         if heard_by is None or one.floor not in solid:
@@ -587,11 +622,23 @@ def floor_grids(
         there = solid.get(heard_by.floor or "", solid[one.floor]) if between else None
         walls = walls_on_the_way(solid[one.floor], there, (heard_by.x, heard_by.y), (one.x, one.y))
         seen.append(replace(one.seen, walls=walls, floors=between))
+        places.append(one)
     out.model = wall_model(seen, offsets=offsets, typical=typical)
     for floor, shape in out.shapes.items():
         if out.model is None:
             out.grids[floor] = Grid(shape, rate=rate)
         else:
+            # The model only says something of the readings it was fitted to (those heard often enough).
+            fitted = [one for one in places if one.seen.count >= MIN_READINGS and one.seen.metres > 0]
+            shifts: dict[str, list[float]] = {}
+            for key in shape.log_range if left_over else ():
+                points = [
+                    (one.x, one.y, left)
+                    for one, left in zip(fitted, out.model.left_over, strict=True)
+                    if one.floor == floor and one.seen.proxy == key
+                ]
+                if points:
+                    shifts[key] = left_over_map(points, shape.xs, shape.ys)
             out.grids[floor] = Grid(
                 shape,
                 rate=rate,
@@ -599,5 +646,6 @@ def floor_grids(
                 wall_db=out.model.wall_db,
                 floor_db=out.model.floor_db,
                 offsets={proxy: offset - offsets.get(proxy, 0.0) for proxy, offset in out.model.offsets.items()},
+                shifts=shifts,
             )
     return out

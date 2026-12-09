@@ -23,6 +23,8 @@ from custom_components.bermuda.position_grid import (
     FLOOR_KNOWN_SIGMA,
     LN10,
     MARGIN,
+    SHADOW_DB,
+    SHADOW_NOISE_DB,
     Grid,
     GridProxy,
     Known,
@@ -30,6 +32,7 @@ from custom_components.bermuda.position_grid import (
     Placed,
     build_shape,
     floor_grids,
+    left_over_map,
     walls_on_the_way,
 )
 
@@ -281,6 +284,23 @@ def test_a_tracker_follows_a_device_on_a_grid():
     assert fallback.update(stranger, 100.0, grid=grid) == solve_position(stranger)
 
 
+def test_what_is_left_over_at_known_places_is_filled_in_around_them():
+    xs, ys = [2.0, 2.5, 4.0, 12.0], [3.0, 3.0, 3.0, 3.0]
+    assert left_over_map([], xs, ys) == [0.0] * 4
+    one = left_over_map([(2.0, 3.0, 6.0)], xs, ys)
+    # At the place itself most of it is believed (one place's figure is only so sure), fading with distance.
+    assert one[0] == pytest.approx(6.0 * SHADOW_DB**2 / (SHADOW_DB**2 + SHADOW_NOISE_DB**2))
+    assert one[0] > one[1] > one[2] > one[3]
+    assert one[3] == pytest.approx(0.0, abs=1e-3)
+    # Two places side by side that say the same are believed more, and are not added up.
+    two = left_over_map([(2.0, 3.0, 6.0), (2.1, 3.0, 6.0)], xs, ys)
+    assert one[0] < two[0] < 6.0
+    # Each side of the floor keeps its own.
+    both = left_over_map([(2.0, 3.0, 6.0), (12.0, 3.0, -4.0)], xs, ys)
+    assert both[0] == pytest.approx(one[0], abs=0.01)
+    assert both[3] < -2.0
+
+
 def _known(model: dict[str, float], floor: str = "down", count: int = 20) -> list[Known]:
     """What four proxies hear of a phone set down on twelve spots, in a home with the given wall loss."""
     solid = solid_walls(_floor())
@@ -332,3 +352,12 @@ def test_a_homes_grids_come_with_the_wall_model_its_known_places_give():
     assert len(built.model.left_over) == 48
     down = built.grids["down"]
     assert down.slope == pytest.approx(built.model.rate / 3.0)
+    # The spot where one proxy heard the phone louder than the model has it: a device there reads nearer at
+    # it (by a little: the spots around it, where nothing was left over, have their say too).
+    flat = floor_grids(plans, levels, proxies, known, shapes=plain.shapes, left_over=False, **settings)
+    spot = down.shape.cell_at(0.8 + 6.4 / 3, 0.8 + 2.2)
+    assert down.expected["b"][spot] < flat.grids["down"].expected["b"][spot] - 0.03
+    far = down.shape.cell_at(7.0, 5.5)
+    assert down.expected["b"][far] == pytest.approx(flat.grids["down"].expected["b"][far], abs=0.05)
+    # Upstairs nothing was put down: the model holds there as it is.
+    assert built.grids["up"].expected["b"] == flat.grids["up"].expected["b"]

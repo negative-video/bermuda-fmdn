@@ -84,6 +84,7 @@ class Arm:
     # Not something Bermuda can do: every wall's real loss is known. It shows how much a wall model
     # could give at best, to tell a poor model from a poor use of it.
     oracle: bool = False
+    left_over: bool = False  # what the wall model leaves over at the known places is mapped and used too
 
 
 BASELINE = Arm("baseline")
@@ -92,7 +93,8 @@ SIGMA = Arm("2 sigma", level=True, sigma=True)
 LOUDNESS = Arm("3 loudness", level=True, sigma=True, loudness=True)
 GRID = Arm("4a grid", level=True, sigma=True, loudness=True, grid=True)
 WALLS = Arm("4 walls", level=True, sigma=True, loudness=True, grid=True, walls=True)
-ARMS = [BASELINE, LEVEL, SIGMA, LOUDNESS, GRID, WALLS]  # each adds one change to the one before
+LEFT_OVER = Arm("5 left over", level=True, sigma=True, loudness=True, grid=True, walls=True, left_over=True)
+ARMS = [BASELINE, LEVEL, SIGMA, LOUDNESS, GRID, WALLS, LEFT_OVER]  # each adds one change to the one before
 ORACLE = Arm("oracle walls", level=True, sigma=True, loudness=True, grid=True, walls=True, oracle=True)
 
 
@@ -315,6 +317,7 @@ def _grids(house: House, settings: Settings, arm: Arm) -> dict[int, Grid]:
             rate=settings.attenuation,
             offsets=settings.offsets,
             typical=settings.ref_power,
+            left_over=arm.left_over,
         )
         if arm.oracle:
             model = settings.walls
